@@ -1,0 +1,56 @@
+# BTC Master Command Bot (`v2.3`) — Public Unlimited Runner
+
+Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.3`** (100% API publik gratis, tanpa API key, tanpa leverage, *non-repainting closed-bar*). Dipisahkan ke repository **public** agar GitHub Actions berjalan dengan kuota **UNLIMITED gratis** tanpa memotong kuota 2.000 menit/bulan repo private.
+
+> **Disclaimer:** Untuk riset sistematis & jurnal *forward-paper* L9. Tidak mengeksekusi order apa pun. Bukan nasihat finansial.
+
+---
+
+## Fitur `v2.3`
+- **`[0]` Bear Market Radar (`0–100` + Lampu 🟢 HIJAU / 🟡 KUNING / 🟠 ORANYE / 🔴 MERAH):** `1D Supertrend(10,3)` + `1D TV-1` + `MVRV < 90D SMA & < 1D EMA50` + `1D SMA200 −3%` + *Liquidity/Stablecoin Stress*.
+- **`[1]` Book 1 Invest:** `1D SMA200 ±3%` Hysteresis + `MVRV < 1.00 / < 0.85` Deep Value + Adaptive 4Y MVRV Top Lock (`>= p90`).
+- **`[2]` Book 2 Trade:** `60% Engine 1B (4H)` + `40% TV-1 (Daily 00:00 UTC) × Macro Throttle` + `Engine 2` Idle Carry Gate + opsi `--bear-gold` (`PAXGUSDT`).
+- **`[3]` Macro Liquidity Trinity:** FRED (`WALCL − TGA − RRP`, `US 2Y`) + Yahoo (`DXY`).
+- **`[4]` Options & Smart Money Radar:** Deribit `DVOL` & `15–45D OTM Put-Call Skew` + Wyckoff `CMF 30D` + DefiLlama Stablecoins + OKX Retail `L/S`.
+- **`[5]` Confluence Intelligence (`v2.3`):** Hyperliquid live on-chain cohorts (*Smart Money vs Rekt Traders vs Retail*), real-time BTC *Supply in Profit/Loss %*, *Crypto Fear & Greed*, dan *Short-Squeeze Risk Gauge*.
+
+---
+
+## Setup Cepat (2 Langkah)
+
+### 1. Pasang Secret Telegram di Repo Ini
+Buka **Settings → Secrets and variables → Actions → Secrets → New repository secret**:
+- `TG_BOT_TOKEN` = token bot Telegram kamu
+- `TG_CHAT_ID` = chat ID Telegram kamu
+
+*(Opsional)* Di tab **Variables** (bukan Secrets), kamu bisa atur:
+- `CAPITAL` (default `10000`)
+- `INVEST_PCT` (default `50`)
+- `TRADE_PCT` (default `50`)
+- `BEAR_GOLD` (`true` untuk aktifkan rotasi 50% idle ke `PAXGUSDT` saat emas uptrend, default `false`)
+
+Untuk tes langsung: buka tab **Actions → `btc-master-v2-bot` → Run workflow → centang `force_notify = true`**.
+
+### 2. (Opsional, Direkomendasikan) Pemicu Tepat Waktu via `cron-job.org` (Gratis)
+Cron bawaan GitHub kadang *delay* di jam sibuk. Supaya selalu tepat di `00:05, 04:05, 08:05, 12:05, 16:05, 20:05 UTC`:
+1. Buat *Fine-grained Personal Access Token* di GitHub (`Settings → Developer settings → Fine-grained tokens`):
+   - Repository access: **Only select repositories → `btc-master-bot`**
+   - Permissions: **Actions → Read and write**
+2. Di **[cron-job.org](https://cron-job.org)** (gratis), buat 1 cronjob:
+   - **URL:** `https://api.github.com/repos/hanneslowan-max/btc-master-bot/actions/workflows/btc-master-bot.yml/dispatches`
+   - **Method:** `POST`
+   - **Schedule:** Every day at hours `0, 4, 8, 12, 16, 20`, minute `5` (Timezone: **UTC**)
+   - **Headers:**
+     - `Authorization: Bearer <GITHUB_FINE_GRAINED_TOKEN>`
+     - `Accept: application/vnd.github+json`
+     - `Content-Type: application/json`
+   - **Body:** `{"ref":"main"}`
+3. *Anti-Duplicate Guard:* Jika `cron-job.org` sudah memicu bar `4H` terbaru, fallback `schedule` GitHub otomatis mendeteksi `new_bar_logged = false` dan **tidak mengirim duplikat Telegram**.
+
+---
+
+## Jalankan Lokal
+```bash
+node btc_master_engine.mjs --capital=10000 --invest=50 --trade=50
+node btc_master_engine.mjs --capital=10000 --bear-gold
+```
