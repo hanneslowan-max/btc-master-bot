@@ -1,3 +1,4 @@
 bar_close_utc,btc_price,signal_change,bear_score,bear_light,invest_regime,invest_btc_pct,trade_action,trade_btc_pct,trade_carry_pct,macro_trinity,dvol_iv,put_call_skew,sm_phase,mvrv,okx_ls_pct,fng,supply_profit_pct,hl_sm_short_avg,hl_short_profit_pct
 2026-12-03 08:00Z,52518.4,false,100,MERAH,BEAR_SHIELD,0,"FLAT_NO_TRADE (E1B=0% | TV1=0%)",0,100,52.4,70,21.58,STEALTH_ABSORPTION,1.116,100,13,43.6,58691,100
 2026-12-04 04:00Z,50625.2,false,100,MERAH,BEAR_SHIELD,0,"FLAT_NO_TRADE (E1B=0% | TV1=0%)",0,100,50.2,87.1,29.29,NET_DISTRIBUTION,1.011,99.4,6,42.4,58475,83.3
+2026-12-04 16:00Z,48779.9,false,100,MERAH,BEAR_SHIELD,0,"FLAT_NO_TRADE (E1B=0% | TV1=0%)",0,100,50.2,87.7,24.21,NET_DISTRIBUTION,1.011,98.9,6,42.4,57195,92.3
