@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run BTC Master Command Engine v2.4 + Log L9 Paper Journal
+      - name: Run BTC Master Command Engine v2.5 + Log L9 Paper Journal
         id: run_engine
         env:
           CAPITAL: ${{ vars.CAPITAL || '10000' }}
@@ -53,6 +53,7 @@ jobs:
           echo "changed=$(jq -r '.signal_change' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "radar_changed=$(jq -r '.bear_market_radar.changed' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "top_radar_changed=$(jq -r '.top_distribution_radar.changed' snap_v2.json)" >> "$GITHUB_OUTPUT"
+          echo "chasing_4of4=$(jq -r '.confluence_intelligence.chasing_bounce_monitor.just_triggered_4of4' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "daily_brief=$(jq -r '.daily_brief_due' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "new_bar=$(jq -r '.new_bar_logged' snap_v2.json)" >> "$GITHUB_OUTPUT"
 
@@ -73,6 +74,7 @@ jobs:
             steps.run_engine.outputs.changed == 'true' ||
             steps.run_engine.outputs.radar_changed == 'true' ||
             steps.run_engine.outputs.top_radar_changed == 'true' ||
+            steps.run_engine.outputs.chasing_4of4 == 'true' ||
             steps.run_engine.outputs.daily_brief == 'true'
           ))
         env:
@@ -84,10 +86,11 @@ jobs:
             exit 0
           fi
           TEXT=$(jq -r '
-            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.4.2"
-             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.4.2"
-             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.4.2"
-             else "📊 DAILY BRIEF — BTC MASTER v2.4.2" end)
+            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.5.0"
+             elif .confluence_intelligence.chasing_bounce_monitor.just_triggered_4of4 then "🚀 REAL CHASING BREAKOUT 4/4 — BTC MASTER v2.5.0"
+             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.5.0"
+             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.5.0"
+             else "📊 DAILY BRIEF — BTC MASTER v2.5.0" end)
             + "\nBTC: $" + (.book_2_trade_v2.price | tostring) + " (4H Close " + .book_2_trade_v2.bar_close_utc + ")"
             + "\nVerdict: " + .master_verdict
             + "\n\n[0] BEAR RADAR: " + .bear_market_radar.emoji + " " + .bear_market_radar.light + " (" + (.bear_market_radar.score_0_100 | tostring) + "/100) — " + .bear_market_radar.status
@@ -97,11 +100,14 @@ jobs:
             + "\n[2] TRADE: " + .book_2_trade_v2.action
             + "\n    Idle: " + .book_2_trade_v2.idle_router
             + "\n[3] MACRO Trinity: " + ((.macro_liquidity_trinity.trinity_score_0_100 // "n/a") | tostring) + "/100 (" + .macro_liquidity_trinity.regime + ")"
+            + "\n    Credit: " + .confluence_intelligence.macro_credit_stress.emoji + " " + .confluence_intelligence.macro_credit_stress.label + "\n      " + .confluence_intelligence.macro_credit_stress.summary
             + "\n[4] OPTIONS: DVOL " + ((.options_and_smart_money_radar.deribit_dvol_iv_pct // "n/a") | tostring) + "% | Skew " + ((.options_and_smart_money_radar.deribit_otm_put_minus_call_skew_pts // "n/a") | tostring) + " pts"
             + "\n    OKX Fund: 14D " + ((.options_and_smart_money_radar.okx_funding_14d_gross_pct // "n/a") | tostring) + "% ann | Live8H " + ((.options_and_smart_money_radar.okx_funding_latest_8h_pct // "n/a") | tostring) + "% | Wyckoff: " + .options_and_smart_money_radar.smart_money_phase
             + "\n[5] CONFLUENCE: F&G " + ((.confluence_intelligence.fear_and_greed.value // "n/a") | tostring) + "/100 | SupplyProfit " + ((.confluence_intelligence.onchain_supply_pl.supply_in_profit_pct // "n/a") | tostring) + "% | Composite " + ((.confluence_intelligence.composite_sentiment_0_100 // "n/a") | tostring) + "/100"
             + "\n    Squeeze Risk: " + .confluence_intelligence.short_squeeze_risk
             + "\n    WhaleFlow: " + .confluence_intelligence.whale_flow_monitor.emoji + " " + .confluence_intelligence.whale_flow_monitor.label + "\n      " + .confluence_intelligence.whale_flow_monitor.summary
+            + "\n    ETF Flow: " + .confluence_intelligence.us_spot_etf_flow.emoji + " " + .confluence_intelligence.us_spot_etf_flow.label + "\n      " + .confluence_intelligence.us_spot_etf_flow.summary
+            + "\n    Chasing: " + .confluence_intelligence.chasing_bounce_monitor.emoji + " " + .confluence_intelligence.chasing_bounce_monitor.label + "\n      " + .confluence_intelligence.chasing_bounce_monitor.summary
             + "\n[6] PEMICU BERIKUTNYA:"
             + "\n  • Invest 60% (MVRV<0.85): <= $" + (.next_action_triggers_usd.invest_extreme_value_buy_60pct_usd | tostring)
             + "\n  • Bear Radar Turun (1D ST): > $" + ((.next_action_triggers_usd.bear_radar_1d_supertrend_flip_usd // "n/a") | tostring)
