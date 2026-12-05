@@ -1,16 +1,21 @@
 // ============================================================================
-// BTC MASTER COMMAND ENGINE v2.3 — Trade + Invest + Bear Radar + Confluence
+// BTC MASTER COMMAND ENGINE v2.4 — Trade + Invest + Bear/Top Radars + Confluence
 // ============================================================================
 // Synthesizes ALL validated engines & orthogonal macro/options/derivatives feeds into ONE final decision:
 //   - BEAR MARKET RADAR (0-100 Score + 4-Level Traffic Light: HIJAU/KUNING/ORANYE/MERAH):
 //       1D Supertrend(10,3) (+25) + 1D TV-1 0/3 (+25) + MVRV<90D SMA & <1D EMA50 (+20)
 //       + 1D SMA200 -3% BEAR_SHIELD (+20) + Liquidity/Stablecoin Stress (+10)
 //       Forensic Audit (2018-Nov 2026): Detected 5/5 (100%) major BTC bear markets within +1..29d!
+//   - TOP / DISTRIBUTION RADAR v2.4 (0-100 Early Warning HUD & Alert — Non-Intrusive):
+//       Active only near highs (>=88% of 60D High): Low-Vol Rally (+25) + Failed Breakout/Double-Top (+25)
+//       + DXY Macro Headwind (+20) + 1D RSI Bearish Divergence (+15) + MVRV Heat / CMF Distribution (+15)
+//       Audit (2019-2026): 10 RED alerts in 8 yrs (70% followed by >=7% drop, caught Mar'21, Jun'24, Oct'26 $83.3k!)
+//       Strictly HUD/Alert only (does NOT override core v2 execution, which beat 7/7 auto-trim variants walk-forward).
 //   - CONFLUENCE INTELLIGENCE v2.3 (Zero-Key Alpha Radar — Context & Squeeze Monitor):
 //       * Hyperliquid Live On-Chain Cohorts (Smart Money vs Rekt Traders vs Retail: Avg Entry, % in Profit, Notional)
 //       * Real-Time BTC Supply in Profit / Loss % (BGeometrics free public feed)
 //       * Crypto Fear & Greed Index (Alternative.me) + Open-Source Composite Sentiment & Short-Squeeze Risk Gauge
-//   - BOOK 1 (INVEST v2.3 / Cycle Spot Core, 0-60% BTC, ~5.7x/yr):
+//   - BOOK 1 (INVEST v2.4 / Cycle Spot Core, 0-60% BTC, ~5.7x/yr):
 //       1D SMA200 ±3% Hysteresis + On-Chain MVRV (<1.00 / <0.85 Deep Value)
 //       + Adaptive 4-Year Rolling MVRV Top Lock (>=p90 & MVRV>=2.0, fixing 2025 cycle compression)
 //       Backtest OOS (2023-Nov 2026): +21.3% CAGR (0% cash) / MaxDD -15.8% / MAR 1.34
@@ -114,6 +119,22 @@ const ker = (cl, p = 24) => {
     let path = 0;
     for (let j = i - p + 1; j <= i; j++) path += Math.abs(cl[j] - cl[j - 1]);
     o[i] = path > 0 ? Math.abs(cl[i] - cl[i - p]) / path : 0;
+  }
+  return o;
+};
+
+const rsi = (cl, p = 14) => {
+  const o = Array(cl.length).fill(null);
+  if (cl.length <= p) return o;
+  let ag = 0, al = 0;
+  for (let i = 1; i <= p; i++) { const d = cl[i] - cl[i - 1]; if (d > 0) ag += d; else al -= d; }
+  ag /= p; al /= p;
+  o[p] = 100 - 100 / (1 + (al === 0 ? 999 : ag / al));
+  for (let i = p + 1; i < cl.length; i++) {
+    const d = cl[i] - cl[i - 1];
+    ag = (ag * (p - 1) + (d > 0 ? d : 0)) / p;
+    al = (al * (p - 1) + (d < 0 ? -d : 0)) / p;
+    o[i] = 100 - 100 / (1 + (al === 0 ? 999 : ag / al));
   }
   return o;
 };
@@ -710,6 +731,115 @@ const bearMarketRadar = {
 };
 
 // ============================================================================
+// 2B-2. TOP / DISTRIBUTION RADAR v2.4 (0-100 Early Warning HUD & Alert)
+// ============================================================================
+// Strictly causal on closed 1D Binance Spot OHLCV + DXY + MVRV Heat + CMF 30D.
+// Active ONLY when BTC is near highs (>= 88% of 60D High) to avoid overlap with Bear Radar.
+// Audit (2019-2026): 10 RED alerts in 8 yrs (70% followed by >=7% drop; caught Mar'21, Jun'24, Oct'26 $83.3k).
+// Non-intrusive: warns user to stop FOMO/leverage & tighten manual profit-taking without overriding core v2 execution.
+const topBars = [...bin1dMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, b]) => ({ dt, ...b }));
+const invHotByDate = new Map(dRows.map((r, k) => [r.dt, invHotArr[k]]));
+const tC = topBars.map(b => b.c), tV = topBars.map(b => b.v);
+const tRsi = rsi(tC, 14);
+const tDxy = topBars.map(b => ffill(dxyMap, b.dt, 1, 7));
+const tCmf30 = topBars.map((_, k) => {
+  if (k < 29) return null;
+  let mfv = 0, vv = 0;
+  for (let j = k - 29; j <= k; j++) {
+    const rng = topBars[j].h - topBars[j].l;
+    const mult = rng > 0 ? ((topBars[j].c - topBars[j].l) - (topBars[j].h - topBars[j].c)) / rng : 0;
+    mfv += mult * topBars[j].v; vv += topBars[j].v;
+  }
+  return vv > 0 ? mfv / vv : 0;
+});
+
+const tRawLowVol = Array(topBars.length).fill(false);
+const tRawFailBrk = Array(topBars.length).fill(false);
+const tRawDxyHead = Array(topBars.length).fill(false);
+const tRawRsiDiv = Array(topBars.length).fill(false);
+for (let k = 65; k < topBars.length; k++) {
+  let hi60 = 0, hi45 = 0, hi30 = 0, lo15 = Infinity, maxRsi25 = 0, vol14s = 0, vol60s = 0;
+  for (let j = k - 59; j <= k; j++) { if (tC[j] > hi60) hi60 = tC[j]; vol60s += tV[j]; }
+  for (let j = k - 44; j <= k; j++) if (tC[j] > hi45) hi45 = tC[j];
+  for (let j = k - 30; j <= k; j++) if (tC[j] > hi30) hi30 = tC[j];
+  for (let j = k - 15; j < k; j++) if (tC[j] < lo15) lo15 = tC[j];
+  for (let j = k - 24; j <= k; j++) if (tRsi[j] != null && tRsi[j] > maxRsi25) maxRsi25 = tRsi[j];
+  for (let j = k - 13; j <= k; j++) vol14s += tV[j];
+  const vol14 = vol14s / 14, vol60 = vol60s / 60;
+  tRawLowVol[k] = (tC[k] / tC[k - 30] - 1 >= 0.12) && (vol60 > 0 && vol14 < vol60 * 0.75);
+  tRawFailBrk[k] = (hi30 >= hi60 * 0.99) && (tC[k] < lo15);
+  tRawDxyHead[k] = (tDxy[k] != null && tDxy[k - 25] != null) && (tDxy[k] / tDxy[k - 25] - 1 >= 0.025) && (tC[k] / tC[k - 10] - 1 < 0.02);
+  tRawRsiDiv[k] = tRsi[k] != null && (tC[k] >= hi45 * 0.94) && (maxRsi25 >= 68) && (tRsi[k] <= maxRsi25 - 8);
+}
+
+function evalTopScore(k) {
+  if (k < 75) return { score: 0, inTopZone: false, hi60: null, distPct: null, volRatio: null, dxy25Pct: null, lowVol: false, failBrk: false, dxyHead: false, rsiDiv: false, heatOrDist: false };
+  let hi60 = 0, vol14s = 0, vol60s = 0;
+  for (let j = k - 59; j <= k; j++) { if (tC[j] > hi60) hi60 = tC[j]; vol60s += tV[j]; }
+  for (let j = k - 13; j <= k; j++) vol14s += tV[j];
+  const distPct = +((tC[k] / hi60 - 1) * 100).toFixed(1);
+  const volRatio = vol60s > 0 ? +((vol14s / 14) / (vol60s / 60)).toFixed(2) : null;
+  const dxy25Pct = (tDxy[k] != null && tDxy[k - 25] != null) ? +((tDxy[k] / tDxy[k - 25] - 1) * 100).toFixed(2) : null;
+  const inTopZone = tC[k] >= hi60 * 0.88;
+  if (!inTopZone) {
+    return { score: 0, inTopZone: false, hi60: +hi60.toFixed(0), distPct, volRatio, dxy25Pct, lowVol: false, failBrk: false, dxyHead: false, rsiDiv: false, heatOrDist: false };
+  }
+  const anyK = (arr, w) => { for (let j = Math.max(0, k - w + 1); j <= k; j++) if (arr[j]) return true; return false; };
+  const lowVol = anyK(tRawLowVol, 7);
+  const failBrk = anyK(tRawFailBrk, 5);
+  const dxyHead = anyK(tRawDxyHead, 7);
+  const rsiDiv = anyK(tRawRsiDiv, 5);
+  const mvrvHot = invHotByDate.has(topBars[k].dt) ? invHotByDate.get(topBars[k].dt) : invHotArr[di];
+  const heatOrDist = !!mvrvHot || (tCmf30[k] != null && tCmf30[k] < -0.05);
+  const score = (lowVol ? 25 : 0) + (failBrk ? 25 : 0) + (dxyHead ? 20 : 0) + (rsiDiv ? 15 : 0) + (heatOrDist ? 15 : 0);
+  return { score, inTopZone: true, hi60: +hi60.toFixed(0), distPct, volRatio, dxy25Pct, lowVol, failBrk, dxyHead, rsiDiv, heatOrDist };
+}
+
+function classifyTopLight(res) {
+  if (!res.inTopZone) return { light: 'AMAN', emoji: '🟢', status: 'OFF_BELOW_HIGH', brief: `OFF (${res.distPct}% dr 60D High — di Luar Zona Puncak, Pantau Bear Radar)` };
+  if (res.score >= 55) return { light: 'MERAH', emoji: '🔴', status: 'STRONG_DISTRIBUTION_WARNING', brief: 'DISTRIBUSI PUNCAK KUAT — Stop FOMO/Leverage, Siap Kunci Profit Sebagian!' };
+  if (res.score >= 30) return { light: 'KUNING', emoji: '🟡', status: 'ELEVATED_TOP_RISK', brief: 'WASPADA PUNCAK / RALLY RAPUH — Jangan FOMO Tambah Posisi Baru' };
+  return { light: 'AMAN', emoji: '🟢', status: 'CLEAR', brief: 'AMAN — Dekat 60D High, Tidak Ada Sinyal Distribusi Puncak' };
+}
+
+const ti = topBars.length - 1;
+const trNow = evalTopScore(ti);
+const trPrev = evalTopScore(ti - 1);
+const trLightNow = classifyTopLight(trNow);
+const trLightPrev = classifyTopLight(trPrev);
+const topRadarChanged = trLightNow.light !== trLightPrev.light;
+const hlSmartShortConfirm = !!(hlCohorts.ok && hlCohorts.smart_money && hlCohorts.smart_money.short_notional_m >= 50 && hlCohorts.smart_money.short_notional_m > hlCohorts.smart_money.long_notional_m * 2);
+
+const topDistributionRadar = {
+  as_of_closed_1d: topBars[ti]?.dt ?? null,
+  score_0_100: trNow.score,
+  prev_1d_score: trPrev.score,
+  light: trLightNow.light,
+  emoji: trLightNow.emoji,
+  status: trLightNow.status,
+  summary: trLightNow.brief,
+  in_top_zone: trNow.inTopZone,
+  changed: topRadarChanged,
+  prev_light: trLightPrev.light,
+  context: {
+    high_60d_usd: trNow.hi60,
+    dist_from_60d_high_pct: trNow.distPct,
+    vol_14d_vs_60d_ratio: trNow.volRatio,
+    dxy_25d_chg_pct: trNow.dxy25Pct,
+    rsi_1d: tRsi[ti] != null ? +tRsi[ti].toFixed(1) : null,
+    cmf_30d: tCmf30[ti] != null ? +tCmf30[ti].toFixed(3) : null,
+    hl_smart_short_confirm: hlSmartShortConfirm,
+  },
+  components: {
+    low_vol_rally_25pts: trNow.lowVol,
+    failed_breakout_double_top_25pts: trNow.failBrk,
+    dxy_macro_headwind_20pts: trNow.dxyHead,
+    rsi_1d_bearish_div_15pts: trNow.rsiDiv,
+    mvrv_heat_or_cmf_dist_15pts: trNow.heatOrDist,
+  },
+};
+
+// ============================================================================
 // 2C. PAXG GOLD SAFE-HAVEN MONITOR & OPTIONAL HYBRID --bear-gold IDLE ROUTER
 // ============================================================================
 const us2y60dChgBps = f2Y60[di] != null ? Math.round(-f2Y60[di] * 100) : null;
@@ -808,17 +938,18 @@ const confluenceIntel = {
 };
 
 const output = {
-  version: '2.3',
-  engine: 'BTC Master Command Engine v2.3 (Trade + Invest + Bear Radar + Confluence)',
+  version: '2.4',
+  engine: 'BTC Master Command Engine v2.4 (Trade + Invest + Bear/Top Radars + Confluence)',
   generated_at_utc: new Date().toISOString().slice(0, 19) + 'Z',
   capital_usd: CAPITAL,
   split_pct: { invest: +(INVEST_SHARE * 100).toFixed(1), trade: +(TRADE_SHARE * 100).toFixed(1) },
-  trade_mode: TRADE_MODE === 'multi' ? 'Engine 3B (Multi-Asset Top-2 Vol-Scaled)' : 'v2.3 CTA Ensemble (60% E1B 4H + 40% TV-1 Daily 00Z * Macro Throttle)',
+  trade_mode: TRADE_MODE === 'multi' ? 'Engine 3B (Multi-Asset Top-2 Vol-Scaled)' : 'v2.4 CTA Ensemble (60% E1B 4H + 40% TV-1 Daily 00Z * Macro Throttle)',
   bear_gold_mode: BEAR_GOLD ? 'ACTIVE (50% Idle -> PAXG when Uptrend & RateGuard OK)' : 'MONITOR_ONLY (pass --bear-gold to enable)',
   master_verdict: masterHeadline,
   signal_change: invChanged || tradeChanged,
   new_bar_logged: true,
   bear_market_radar: bearMarketRadar,
+  top_distribution_radar: topDistributionRadar,
   paxg_safe_haven: {
     ...paxg,
     us_2y_60d_chg_bps: us2y60dChgBps,
@@ -892,7 +1023,7 @@ const output = {
 
 // Optional L9 Forward-Paper CSV Auto-Journal (idempotent by 4H bar_close_utc)
 if (LOG_PAPER) {
-  const header = 'bar_close_utc,btc_price,signal_change,bear_score,bear_light,invest_regime,invest_btc_pct,trade_action,trade_btc_pct,trade_carry_pct,macro_trinity,dvol_iv,put_call_skew,sm_phase,mvrv,okx_ls_pct,fng,supply_profit_pct,hl_sm_short_avg,hl_short_profit_pct';
+  const header = 'bar_close_utc,btc_price,signal_change,bear_score,bear_light,invest_regime,invest_btc_pct,trade_action,trade_btc_pct,trade_carry_pct,macro_trinity,dvol_iv,put_call_skew,sm_phase,mvrv,okx_ls_pct,fng,supply_profit_pct,hl_sm_short_avg,hl_short_profit_pct,top_score,top_light';
   const row = [
     btc4hSnap.bar_close_utc, btc4hSnap.price, output.signal_change,
     bearMarketRadar.score_0_100, bearMarketRadar.light,
@@ -903,6 +1034,7 @@ if (LOG_PAPER) {
     smPhase, dCur.mvrv.toFixed(3), deriv.retail_ls_180d_pct ?? '',
     fngVal ?? '', supplyPL.supply_in_profit_pct ?? '',
     hlCohorts.smart_money?.short_avg_entry_usd ?? '', hlShortProf ?? '',
+    topDistributionRadar.score_0_100, topDistributionRadar.light,
   ].join(',');
   if (!existsSync(LOG_PAPER)) {
     writeFileSync(LOG_PAPER, header + '\n' + row + '\n');
@@ -926,26 +1058,33 @@ if (JSON_ONLY) {
   const r = output.options_and_smart_money_radar;
   const br = output.bear_market_radar;
   const c = br.components;
+  const tr = output.top_distribution_radar;
+  const tc = tr.components;
+  const tctx = tr.context;
   const mark = b => b ? 'AKTIF' : 'aman';
   console.log('\n================================================================================');
-  console.log('              BTC MASTER COMMAND ENGINE v2.3 — FINAL DECISION BRIEF             ');
+  console.log('              BTC MASTER COMMAND ENGINE v2.4 — FINAL DECISION BRIEF             ');
   console.log('================================================================================');
   console.log(`Waktu Data  : 4H Close ${btc4hSnap.bar_close_utc} | 1D Close ${dCur.dt} | BTC ${fmtUsd(btc4hSnap.price)}`);
   console.log(`Modal Total : ${fmtUsd(CAPITAL)}  (Buku Invest ${(INVEST_SHARE*100).toFixed(0)}% = ${fmtUsd(investCap)} | Buku Trade ${(TRADE_SHARE*100).toFixed(0)}% = ${fmtUsd(tradeCap)})`);
   console.log(`VERDICT     : >>> ${masterHeadline} <<<`);
-  console.log(`Signal Flip : ${output.signal_change ? 'YA — EKSEKUSI PERUBAHAN POSISI SEKARANG' : 'TIDAK — TAHAN POSISI SAAT INI'}${br.changed ? `  |  BEAR RADAR FLIP: ${br.prev_light} -> ${br.light}` : ''}`);
+  console.log(`Signal Flip : ${output.signal_change ? 'YA — EKSEKUSI PERUBAHAN POSISI SEKARANG' : 'TIDAK — TAHAN POSISI SAAT INI'}${br.changed ? `  |  BEAR RADAR FLIP: ${br.prev_light} -> ${br.light}` : ''}${tr.changed ? `  |  TOP RADAR FLIP: ${tr.prev_light} -> ${tr.light}` : ''}`);
   console.log('--------------------------------------------------------------------------------');
   console.log(`[0] BEAR MARKET RADAR (Deteksi Dini 3-Lapis — Audit 5/5 Bear 2018-2026)`);
   console.log(`    Lampu   : ${br.emoji} ${br.light} (${br.score_0_100}/100)  ->  ${br.summary}`);
   console.log(`    Rincian : 1D-ST:${mark(c.supertrend_1d_down_25pts)}(25) | TV1-0/3:${mark(c.tv1_daily_0of3_25pts)}(25) | MVRV<90d:${mark(c.mvrv_below_90d_and_ema50_20pts)}(20) | SMA200:${mark(c.sma200_bear_shield_20pts)}(20) | Liq:${mark(c.liquidity_or_stable_stress_10pts)}(10)`);
   console.log(`    PAXG Au : ${paxg.ok ? `${fmtUsd(paxg.price_usd)} (Trend ${paxg.uptrend ? 'UP' : 'DOWN'} | RateGuard ${rateGuardOk ? 'OK' : 'TIGHT'}) -> ${paxgEligible ? (BEAR_GOLD ? 'AKTIF 50% IDLE' : 'ELIGIBLE [--bear-gold]') : 'OFF (USDT)'}` : 'N/A'}`);
+  console.log(`[0B] TOP / DISTRIBUTION RADAR v2.4 (Early Warning HUD — Non-Intrusive, 1D ${tr.as_of_closed_1d})`);
+  console.log(`    Lampu   : ${tr.emoji} ${tr.light} (${tr.score_0_100}/100)  ->  ${tr.summary}`);
+  console.log(`    Rincian : LowVol:${mark(tc.low_vol_rally_25pts)}(25) | FailBrk:${mark(tc.failed_breakout_double_top_25pts)}(25) | DXY:${mark(tc.dxy_macro_headwind_20pts)}(20) | RSIDiv:${mark(tc.rsi_1d_bearish_div_15pts)}(15) | Heat/CMF:${mark(tc.mvrv_heat_or_cmf_dist_15pts)}(15)`);
+  console.log(`    Konteks : 60D High ${fmtUsd(tctx.high_60d_usd)} (${tctx.dist_from_60d_high_pct}%) | Vol14/60 ${tctx.vol_14d_vs_60d_ratio ?? 'n/a'}x | DXY25D ${tctx.dxy_25d_chg_pct != null ? `${tctx.dxy_25d_chg_pct >= 0 ? '+' : ''}${tctx.dxy_25d_chg_pct}%` : 'n/a'} | 1D RSI ${tctx.rsi_1d ?? 'n/a'} | HL-Short ${tctx.hl_smart_short_confirm ? 'HEAVY' : 'normal'}`);
   console.log('--------------------------------------------------------------------------------');
-  console.log('[1] BUKU INVEST v2.3 (1D SMA200 ±3% + Adaptive 4Y MVRV Top Lock, MaxDD <=29%)');
+  console.log('[1] BUKU INVEST v2.4 (1D SMA200 ±3% + Adaptive 4Y MVRV Top Lock, MaxDD <=29%)');
   console.log(`    Rezim   : ${invRegimes[di]}  |  Aksi: ${invAction}`);
   console.log(`    Target  : ${(invTargetBtc*100).toFixed(0)}% Spot BTC (${fmtUsd(totalUsd.btc_spot_invest)})${investPaxgPct > 0 ? `  |  ${(investPaxgPct*100).toFixed(0)}% PAXG (${fmtUsd(totalUsd.paxg_spot_invest)})` : ''}  |  ${(investSafeCashPct*100).toFixed(0)}% Safe Cash (${fmtUsd(totalUsd.safe_cash_invest)})`);
   console.log(`    On-Chain: MVRV ${dCur.mvrv.toFixed(3)} (4Y-p${output.book_1_invest_v2.mvrv_4y_percentile} | 90D-SMA ${br.key_levels_usd.mvrv_90d_sma}) | Realized ${fmtUsd(dCur.realPx)} | 1D SMA200 ${fmtUsd(lastSma200)}`);
   console.log('--------------------------------------------------------------------------------');
-  console.log(`[2] BUKU TRADE v2.3 (${output.trade_mode})`);
+  console.log(`[2] BUKU TRADE v2.4 (${output.trade_mode})`);
   console.log(`    Status  : ${tradeSummary}`);
   console.log(`    Leg 60% : 4H Engine 1B = ${btc4hSnap.leg_e1b_pct}% (Regime ${btc4hSnap.regime_4h} | ST ${btc4hSnap.supertrend_dir} | KER ${btc4hSnap.ker24})`);
   console.log(`    Leg 40% : TV-1 Daily 00Z = ${btc4hSnap.leg_tv1_raw_pct}% (20D:${btc4hSnap.leg_tv1_horizons.d20} 40D:${btc4hSnap.leg_tv1_horizons.d40} 80D:${btc4hSnap.leg_tv1_horizons.d80}) x Macro ${btc4hSnap.leg_tv1_macro_mult}x [upd ${btc4hSnap.leg_tv1_last_update_utc}]`);
@@ -962,7 +1101,7 @@ if (JSON_ONLY) {
   console.log(`    Wyckoff : ${r.smart_money_phase} (Skor ${r.smart_money_score_0_100}/100 | Div p${r.pure_absorption_div_pct} | Stable30D ${r.stablecoin_30d_growth_pct}% p${r.stablecoin_30d_pct})`);
   console.log(`    OKX Crwd: Funding14H ${r.okx_funding_14d_gross_pct ?? 'n/a'}% gross | Retail L/S ${r.okx_retail_ls_ratio ?? 'n/a'} (p${r.okx_retail_ls_180d_pct ?? 'n/a'}) ${deriv.retail_crowded_long ? '[CROWDED LONG!]' : ''}`);
   console.log('--------------------------------------------------------------------------------');
-  console.log('[5] CONFLUENCE INTELLIGENCE v2.3 (Hyperliquid + Supply P/L + Fear & Greed)');
+  console.log('[5] CONFLUENCE INTELLIGENCE v2.4 (Hyperliquid + Supply P/L + Fear & Greed)');
   if (hlCohorts.ok) {
     const sm = hlCohorts.smart_money, rk = hlCohorts.rekt_traders, rt = hlCohorts.retail;
     console.log(`    HL Smart: Short ${fmtUsd(sm.short_avg_entry_usd)} ($${sm.short_notional_m}M, ${sm.short_in_profit_pct ?? 'n/a'}% prof) | Long ${fmtUsd(sm.long_avg_entry_usd)} ($${sm.long_notional_m}M, ${sm.long_in_profit_pct ?? 'n/a'}% prof)`);

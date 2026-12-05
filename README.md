@@ -1,18 +1,19 @@
-# BTC Master Command Bot (`v2.3`) — Public Unlimited Runner
+# BTC Master Command Bot (`v2.4`) — Public Unlimited Runner
 
-Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.3`** (100% API publik gratis, tanpa API key, tanpa leverage, *non-repainting closed-bar*). Dipisahkan ke repository **public** agar GitHub Actions berjalan dengan kuota **UNLIMITED gratis** tanpa memotong kuota 2.000 menit/bulan repo private.
+Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.4`** (100% API publik gratis, tanpa API key, tanpa leverage, *non-repainting closed-bar*). Dipisahkan ke repository **public** agar GitHub Actions berjalan dengan kuota **UNLIMITED gratis** tanpa memotong kuota 2.000 menit/bulan repo private.
 
 > **Disclaimer:** Untuk riset sistematis & jurnal *forward-paper* L9. Tidak mengeksekusi order apa pun. Bukan nasihat finansial.
 
 ---
 
-## Fitur `v2.3`
+## Fitur `v2.4`
 - **`[0]` Bear Market Radar (`0–100` + Lampu 🟢 HIJAU / 🟡 KUNING / 🟠 ORANYE / 🔴 MERAH):** `1D Supertrend(10,3)` + `1D TV-1` + `MVRV < 90D SMA & < 1D EMA50` + `1D SMA200 −3%` + *Liquidity/Stablecoin Stress*.
+- **`[0B]` Top / Distribution Radar (`v2.4`, `0–100` + Lampu 🟢 AMAN / 🟡 KUNING / 🔴 MERAH):** *Early warning* non-intrusif khusus zona dekat puncak (`≥ 88%` dari 60D High): *Low-Vol Rally* (`+25`) + *Failed Breakout / Double-Top* (`+25`) + *DXY Macro Headwind* (`+20`) + *1D RSI Bearish Divergence* (`+15`) + *MVRV Heat / CMF Distribution* (`+15`) + konfirmasi live *HL Smart Short*. Tidak merusak eksekusi inti `v2` (hanya HUD & alert Telegram).
 - **`[1]` Book 1 Invest:** `1D SMA200 ±3%` Hysteresis + `MVRV < 1.00 / < 0.85` Deep Value + Adaptive 4Y MVRV Top Lock (`>= p90`).
 - **`[2]` Book 2 Trade:** `60% Engine 1B (4H)` + `40% TV-1 (Daily 00:00 UTC) × Macro Throttle` + `Engine 2` Idle Carry Gate + opsi `--bear-gold` (`PAXGUSDT`).
 - **`[3]` Macro Liquidity Trinity:** FRED (`WALCL − TGA − RRP`, `US 2Y`) + Yahoo (`DXY`).
 - **`[4]` Options & Smart Money Radar:** Deribit `DVOL` & `15–45D OTM Put-Call Skew` + Wyckoff `CMF 30D` + DefiLlama Stablecoins + OKX Retail `L/S`.
-- **`[5]` Confluence Intelligence (`v2.3`):** Hyperliquid live on-chain cohorts (*Smart Money vs Rekt Traders vs Retail*), real-time BTC *Supply in Profit/Loss %*, *Crypto Fear & Greed*, dan *Short-Squeeze Risk Gauge*.
+- **`[5]` Confluence Intelligence:** Hyperliquid live on-chain cohorts (*Smart Money vs Rekt Traders vs Retail*), real-time BTC *Supply in Profit/Loss %*, *Crypto Fear & Greed*, dan *Short-Squeeze Risk Gauge*.
 
 ---
 
