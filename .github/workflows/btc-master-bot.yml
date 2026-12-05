@@ -84,10 +84,10 @@ jobs:
             exit 0
           fi
           TEXT=$(jq -r '
-            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.4.1"
-             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.4.1"
-             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.4.1"
-             else "📊 DAILY BRIEF — BTC MASTER v2.4.1" end)
+            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.4.2"
+             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.4.2"
+             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.4.2"
+             else "📊 DAILY BRIEF — BTC MASTER v2.4.2" end)
             + "\nBTC: $" + (.book_2_trade_v2.price | tostring) + " (4H Close " + .book_2_trade_v2.bar_close_utc + ")"
             + "\nVerdict: " + .master_verdict
             + "\n\n[0] BEAR RADAR: " + .bear_market_radar.emoji + " " + .bear_market_radar.light + " (" + (.bear_market_radar.score_0_100 | tostring) + "/100) — " + .bear_market_radar.status
@@ -101,6 +101,7 @@ jobs:
             + "\n    OKX Fund: 14D " + ((.options_and_smart_money_radar.okx_funding_14d_gross_pct // "n/a") | tostring) + "% ann | Live8H " + ((.options_and_smart_money_radar.okx_funding_latest_8h_pct // "n/a") | tostring) + "% | Wyckoff: " + .options_and_smart_money_radar.smart_money_phase
             + "\n[5] CONFLUENCE: F&G " + ((.confluence_intelligence.fear_and_greed.value // "n/a") | tostring) + "/100 | SupplyProfit " + ((.confluence_intelligence.onchain_supply_pl.supply_in_profit_pct // "n/a") | tostring) + "% | Composite " + ((.confluence_intelligence.composite_sentiment_0_100 // "n/a") | tostring) + "/100"
             + "\n    Squeeze Risk: " + .confluence_intelligence.short_squeeze_risk
+            + "\n    WhaleFlow: " + .confluence_intelligence.whale_flow_monitor.emoji + " " + .confluence_intelligence.whale_flow_monitor.label + "\n      " + .confluence_intelligence.whale_flow_monitor.summary
             + "\n[6] PEMICU BERIKUTNYA:"
             + "\n  • Invest 60% (MVRV<0.85): <= $" + (.next_action_triggers_usd.invest_extreme_value_buy_60pct_usd | tostring)
             + "\n  • Bear Radar Turun (1D ST): > $" + ((.next_action_triggers_usd.bear_radar_1d_supertrend_flip_usd // "n/a") | tostring)

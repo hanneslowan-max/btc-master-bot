@@ -1,5 +1,5 @@
 // ============================================================================
-// BTC MASTER COMMAND ENGINE v2.4 — Trade + Invest + Bear/Top Radars + Confluence
+// BTC MASTER COMMAND ENGINE v2.4.2 — Trade + Invest + Bear/Top Radars + Confluence
 // ============================================================================
 // Synthesizes ALL validated engines & orthogonal macro/options/derivatives feeds into ONE final decision:
 //   - BEAR MARKET RADAR (0-100 Score + 4-Level Traffic Light: HIJAU/KUNING/ORANYE/MERAH):
@@ -11,9 +11,10 @@
 //       + DXY Macro Headwind (+20) + 1D RSI Bearish Divergence (+15) + MVRV Heat / CMF Distribution (+15)
 //       Audit (2019-2026): 10 RED alerts in 8 yrs (70% followed by >=7% drop, caught Mar'21, Jun'24, Oct'26 $83.3k!)
 //       Strictly HUD/Alert only (does NOT override core v2 execution, which beat 7/7 auto-trim variants walk-forward).
-//   - CONFLUENCE INTELLIGENCE v2.4 (Zero-Key Alpha Radar — Context & Squeeze Monitor):
+//   - CONFLUENCE INTELLIGENCE v2.4.2 (Zero-Key Alpha Radar — Passive Context & Squeeze Monitor):
 //       * Real-Time BTC Supply in Profit / Loss % (BGeometrics free public feed)
 //       * Crypto Fear & Greed Index (Alternative.me) + OKX Funding / Composite Sentiment & Short-Squeeze Risk Gauge
+//       * Whale Flow Monitor (Non-Intrusive): CoinMetrics Exchange Reserve 7D/14D Drain + Coinbase Spot Premium 1D/7D/Live
 //   - BOOK 1 (INVEST v2.4 / Cycle Spot Core, 0-60% BTC, ~5.7x/yr):
 //       1D SMA200 ±3% Hysteresis + On-Chain MVRV (<1.00 / <0.85 Deep Value)
 //       + Adaptive 4-Year Rolling MVRV Top Lock (>=p90 & MVRV>=2.0, fixing 2025 cycle compression)
@@ -400,8 +401,58 @@ async function fetchSupplyProfitLoss() {
   }
 }
 
+async function fetchCoinbaseSpotData() {
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const startIso = new Date((nowSec - 20 * 86400) * 1000).toISOString();
+    const endIso = new Date(nowSec * 1000).toISOString();
+    const hdr = { 'User-Agent': 'btc-master-engine/2.4.2' };
+
+    const fetchLiveOffshorePx = async () => {
+      for (const url of [
+        'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT',
+        'https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT',
+      ]) {
+        try {
+          const j = await (await fetchSafe(url, {}, 5000, 0)).json();
+          if (j?.price && +j.price > 0) return +j.price;
+        } catch { /* next */ }
+      }
+      try {
+        const j = await (await fetchSafe('https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT', {}, 5000, 0)).json();
+        const p = +(j?.data?.[0]?.last || 0);
+        if (p > 0) return p;
+      } catch { /* fallback null */ }
+      return null;
+    };
+
+    const [candles, cbTick, offshorePx] = await Promise.all([
+      fetchSafe(`https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=86400&start=${startIso}&end=${endIso}`, { headers: hdr }, 8000)
+        .then(r => r.json()).catch(() => []),
+      fetchSafe('https://api.exchange.coinbase.com/products/BTC-USD/ticker', { headers: hdr }, 6000)
+        .then(r => r.json()).catch(() => null),
+      fetchLiveOffshorePx(),
+    ]);
+
+    const dailyMap = new Map();
+    if (Array.isArray(candles)) {
+      for (const r of candles) {
+        if (Array.isArray(r) && r[0] + 86400 <= nowSec && +r[4] > 0) {
+          dailyMap.set(new Date(r[0] * 1000).toISOString().slice(0, 10), +r[4]);
+        }
+      }
+    }
+    const cbLivePx = cbTick?.price && +cbTick.price > 0 ? +cbTick.price : null;
+    const liveUsd = (cbLivePx != null && offshorePx != null) ? +(cbLivePx - offshorePx).toFixed(1) : null;
+    const liveBps = (cbLivePx != null && offshorePx != null && offshorePx > 0) ? +(((cbLivePx / offshorePx) - 1) * 10000).toFixed(1) : null;
+    return { ok: dailyMap.size > 0 || liveBps != null, dailyMap, cbLivePx, offshorePx, liveUsd, liveBps };
+  } catch {
+    return { ok: false, dailyMap: new Map(), cbLivePx: null, offshorePx: null, liveUsd: null, liveBps: null };
+  }
+}
+
 // ---------- Execute All Live Fetches in Parallel ----------
-const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL] = await Promise.all([
+const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot] = await Promise.all([
   Promise.all(SYMS.map(async s => [s, await fetchClosed4H(s, 1200)])),
   fetchClosed1D_Binance(),
   fetchCoinMetrics(),
@@ -416,6 +467,7 @@ const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap,
   fetchClosed1D_PAXG(),
   fetchFearAndGreed(),
   fetchSupplyProfitLoss(),
+  fetchCoinbaseSpotData(),
 ]);
 
 const bars4hBySym = Object.fromEntries(bars4hEntries);
@@ -877,7 +929,7 @@ const triggers = {
 };
 
 // ============================================================================
-// 3B. CONFLUENCE INTELLIGENCE v2.4 (Supply P/L + Fear & Greed + Funding)
+// 3B. CONFLUENCE INTELLIGENCE v2.4.2 (Supply P/L + F&G + Funding + Whale Flow)
 // ============================================================================
 if (supplyPL.ok && supplyPL.supply_profit_btc > 0) {
   const denom = dCur.splyCur > 1e7 ? dCur.splyCur : 20120000;
@@ -896,11 +948,69 @@ const squeezeRisk = (deriv.gross_14d_ann_pct != null && deriv.gross_14d_ann_pct 
     ? 'ELEVATED (Compressed Funding / Network Loss + Fear)'
     : 'LOW';
 
+// Passive Whale Flow Monitor (Non-Intrusive HUD — Zero Effect on Book 1/2 Execution)
+// Cross-cycle audit (2014-2026): Exchange Reserve Inflow Surge + Coinbase Discount = active falling-knife phase;
+// flip to 14D Net Drain (<-5k BTC) + stabilized Coinbase Premium inside MVRV<1.00 = bottom accumulation context.
+let exIdx = di;
+while (exIdx >= 30 && !(dRows[exIdx].cexSply > 0) && di - exIdx < 4) exIdx--;
+const exCur = dRows[exIdx]?.cexSply > 0 ? dRows[exIdx].cexSply : null;
+const exChg7  = (exCur != null && exIdx >= 7  && dRows[exIdx - 7].cexSply  > 0) ? Math.round(exCur - dRows[exIdx - 7].cexSply)  : null;
+const exChg14 = (exCur != null && exIdx >= 14 && dRows[exIdx - 14].cexSply > 0) ? Math.round(exCur - dRows[exIdx - 14].cexSply) : null;
+const exChg30 = (exCur != null && exIdx >= 30 && dRows[exIdx - 30].cexSply > 0) ? Math.round(exCur - dRows[exIdx - 30].cexSply) : null;
+
+const cbPairs = [...cbSpot.dailyMap.entries()]
+  .sort((a, b) => a[0].localeCompare(b[0]))
+  .map(([dt, cbC]) => {
+    const b = bin1dMap.get(dt);
+    return (b && b.c > 0) ? { dt, usd: +(cbC - b.c).toFixed(1), bps: +(((cbC / b.c) - 1) * 10000).toFixed(1) } : null;
+  })
+  .filter(Boolean);
+const cbLast = cbPairs.length ? cbPairs[cbPairs.length - 1] : null;
+const cbLast7 = cbPairs.slice(-7);
+const cbPrem7dBps = cbLast7.length >= 5
+  ? +(cbLast7.reduce((s, x) => s + x.bps, 0) / cbLast7.length).toFixed(1)
+  : null;
+
+let wfStatus = 'NEUTRAL_MIXED', wfEmoji = '⚪', wfLabel = 'NEUTRAL / MIXED';
+if (exChg7 != null && exChg7 > 15000 && cbPrem7dBps != null && cbPrem7dBps < -10) {
+  wfStatus = 'DOUBLE_DUMP_INFLOW'; wfEmoji = '⚠️'; wfLabel = 'DOUBLE-DUMP INFLOW (Pisau Jatuh Aktif)';
+} else if (exChg7 != null && exChg7 > 15000) {
+  wfStatus = 'INFLOW_SURGE'; wfEmoji = '🟠'; wfLabel = 'INFLOW SURGE (Deposit Bursa Tinggi)';
+} else if (cbPrem7dBps != null && cbPrem7dBps < -10) {
+  wfStatus = 'US_SPOT_DISCOUNT'; wfEmoji = '🟡'; wfLabel = 'US SPOT DISCOUNT (Coinbase Jualan)';
+} else if (exChg14 != null && exChg14 < -5000 && (cbPrem7dBps == null || cbPrem7dBps >= -5) && dCur.mvrv < 1.00) {
+  wfStatus = 'NET_DRAIN_ACCUM'; wfEmoji = '🟢'; wfLabel = 'NET DRAIN ACCUM (Penarikan Bursa + Value)';
+} else if (exChg14 != null && exChg14 < -5000 && (cbPrem7dBps == null || cbPrem7dBps >= -5)) {
+  wfStatus = 'NET_DRAIN_NON_VALUE'; wfEmoji = '🔵'; wfLabel = 'NET DRAIN (Penarikan Bursa, MVRV>=1.0)';
+}
+const fmtK = v => v == null ? 'n/a' : `${v >= 0 ? '+' : ''}${(v / 1000).toFixed(1)}k`;
+const fmtBps = v => v == null ? 'n/a' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}bps`;
+const fmtLiveUsd = v => v == null ? 'n/a' : `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(0)}`;
+const whaleFlowMonitor = {
+  ok: exCur != null || cbSpot.ok,
+  status: wfStatus,
+  emoji: wfEmoji,
+  label: wfLabel,
+  ex_as_of_1d: exCur != null ? dRows[exIdx].dt : null,
+  exchange_reserve_btc: exCur != null ? Math.round(exCur) : null,
+  ex_chg_7d_btc: exChg7,
+  ex_chg_14d_btc: exChg14,
+  ex_chg_30d_btc: exChg30,
+  cb_as_of_1d: cbLast?.dt ?? null,
+  cb_prem_1d_bps: cbLast?.bps ?? null,
+  cb_prem_1d_usd: cbLast?.usd ?? null,
+  cb_prem_7d_bps: cbPrem7dBps,
+  cb_prem_live_usd: cbSpot.liveUsd,
+  cb_prem_live_bps: cbSpot.liveBps,
+  summary: `Ex7D ${fmtK(exChg7)} | Ex14D ${fmtK(exChg14)} | CB7D ${fmtBps(cbPrem7dBps)} (Live ${fmtLiveUsd(cbSpot.liveUsd)} / ${fmtBps(cbSpot.liveBps)})`,
+};
+
 const confluenceIntel = {
   onchain_supply_pl: supplyPL,
   fear_and_greed: fng,
   composite_sentiment_0_100: compositeSentiment,
   short_squeeze_risk: squeezeRisk,
+  whale_flow_monitor: whaleFlowMonitor,
 };
 
 // Stateful CSV diff (eliminates 6x/day duplicate daily-flip spam & guarantees 1x delay-proof Daily Brief)
@@ -962,8 +1072,8 @@ const dailyBriefDue = prevCsvDate
   : (btc4hSnap.bar_close_utc.slice(11, 13) === '00');
 
 const output = {
-  version: '2.4.1',
-  engine: 'BTC Master Command Engine v2.4.1 (Trade + Invest + Bear/Top Radars + Confluence)',
+  version: '2.4.2',
+  engine: 'BTC Master Command Engine v2.4.2 (Trade + Invest + Bear/Top Radars + Confluence)',
   generated_at_utc: new Date().toISOString().slice(0, 19) + 'Z',
   capital_usd: CAPITAL,
   split_pct: { invest: +(INVEST_SHARE * 100).toFixed(1), trade: +(TRADE_SHARE * 100).toFixed(1) },
@@ -1085,7 +1195,7 @@ if (JSON_ONLY) {
   const tctx = tr.context;
   const mark = b => b ? 'AKTIF' : 'aman';
   console.log('\n================================================================================');
-  console.log('             BTC MASTER COMMAND ENGINE v2.4.1 — FINAL DECISION BRIEF            ');
+  console.log('             BTC MASTER COMMAND ENGINE v2.4.2 — FINAL DECISION BRIEF            ');
   console.log('================================================================================');
   console.log(`Waktu Data  : 4H Close ${btc4hSnap.bar_close_utc} | 1D Close ${dCur.dt} | BTC ${fmtUsd(btc4hSnap.price)}`);
   console.log(`Modal Total : ${fmtUsd(CAPITAL)}  (Buku Invest ${(INVEST_SHARE*100).toFixed(0)}% = ${fmtUsd(investCap)} | Buku Trade ${(TRADE_SHARE*100).toFixed(0)}% = ${fmtUsd(tradeCap)})`);
@@ -1123,10 +1233,11 @@ if (JSON_ONLY) {
   console.log(`    Wyckoff : ${r.smart_money_phase} (Skor ${r.smart_money_score_0_100}/100 | Div p${r.pure_absorption_div_pct} | Stable30D ${r.stablecoin_30d_growth_pct}% p${r.stablecoin_30d_pct})`);
   console.log(`    OKX Fund: 14D ${r.okx_funding_14d_gross_pct ?? 'n/a'}% ann | Live8H ${r.okx_funding_latest_8h_pct ?? 'n/a'}% (${r.okx_funding_latest_8h_ann_pct ?? 'n/a'}% ann) | Retail L/S ${r.okx_retail_ls_ratio ?? 'n/a'} (p${r.okx_retail_ls_180d_pct ?? 'n/a'})`);
   console.log('--------------------------------------------------------------------------------');
-  console.log('[5] CONFLUENCE INTELLIGENCE v2.4 (Supply P/L + Fear & Greed + Funding)');
+  console.log('[5] CONFLUENCE INTELLIGENCE v2.4.2 (Supply P/L + F&G + Funding + Whale Flow HUD)');
   console.log(`    SupplyPL: ${supplyPL.ok ? `In Profit ${supplyPL.supply_in_profit_pct}% | In Loss ${supplyPL.supply_in_loss_pct}% (${supplyPL.as_of})` : 'UNAVAILABLE'}`);
   console.log(`    Sentimen: Fear & Greed ${fngVal ?? 'n/a'}/100 (${fng.classification}) | Composite Gauge ${compositeSentiment}/100`);
   console.log(`    Squeeze : ${squeezeRisk}`);
+  console.log(`    WhaleFlw: ${whaleFlowMonitor.emoji} ${whaleFlowMonitor.label} | ${whaleFlowMonitor.summary}`);
   console.log('--------------------------------------------------------------------------------');
   console.log('[6] LEVEL PEMICU AKSI BERIKUTNYA');
   console.log(`    • BEAR RADAR Turun dr Merah (1D ST UP)    : 1D Close > ${fmtUsd(triggers.bear_radar_1d_supertrend_flip_usd)} (1D EMA50 ${fmtUsd(br.key_levels_usd.ema50_1d)})`);

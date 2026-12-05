@@ -13,7 +13,7 @@ Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.4`** (100% API publik
 - **`[2]` Book 2 Trade:** `60% Engine 1B (4H)` + `40% TV-1 (Daily 00:00 UTC) × Macro Throttle` + `Engine 2` Idle Carry Gate + opsi `--bear-gold` (`PAXGUSDT`).
 - **`[3]` Macro Liquidity Trinity:** FRED (`WALCL − TGA − RRP`, `US 2Y`) + Yahoo (`DXY`).
 - **`[4]` Options & Smart Money Radar:** Deribit `DVOL` & `15–45D OTM Put-Call Skew` + Wyckoff `CMF 30D` + DefiLlama Stablecoins + OKX Retail `L/S`.
-- **`[5]` Confluence Intelligence:** Real-time BTC *Supply in Profit/Loss %*, *Crypto Fear & Greed*, *Composite Sentiment*, dan *Short-Squeeze Risk Gauge* (berbasis funding negatif + network loss + extreme fear).
+- **`[5]` Confluence Intelligence (`v2.4.2`):** Real-time BTC *Supply in Profit/Loss %*, *Crypto Fear & Greed*, *Composite Sentiment*, *Short-Squeeze Risk Gauge*, dan **Whale Flow Monitor** pasif non-intrusif (*CoinMetrics Exchange Reserve 7D/14D Drain + Coinbase Spot Premium 1D/7D/Live*).
 
 ---
 
