@@ -156,6 +156,22 @@ const ffill = (map, d, lag, mx = 14) => {
   return null;
 };
 
+// ---------- Resilient Timeout + Retry HTTP Helper ----------
+async function fetchSafe(url, opts = {}, timeoutMs = 12000, retries = 1) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < retries) await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 // ---------- Live Closed-Bar & Orthogonal Data Fetchers ----------
 async function fetchClosed4H(sym, minBars = 1200) {
   try {
@@ -163,7 +179,7 @@ async function fetchClosed4H(sym, minBars = 1200) {
     let after = '';
     for (let pg = 0; pg < 5; pg++) {
       const url = `https://www.okx.com/api/v5/market/candles?instId=${sym}-USDT&bar=4H&limit=300` + (after ? `&after=${after}` : '');
-      const j = await (await fetch(url)).json();
+      const j = await (await fetchSafe(url)).json();
       if (j.code !== '0' || !Array.isArray(j.data) || !j.data.length) break;
       for (const d of j.data) if (d[8] === '1') map.set(+d[0], { t: +d[0], o: +d[1], h: +d[2], l: +d[3], c: +d[4], v: +d[5] });
       after = j.data[j.data.length - 1][0];
@@ -178,7 +194,7 @@ async function fetchClosed4H(sym, minBars = 1200) {
       const map = new Map();
       let endTime = now;
       for (let pg = 0; pg < 2; pg++) {
-        const rows = await (await fetch(`${host}/api/v3/klines?symbol=${sym}USDT&interval=4h&limit=1000&endTime=${endTime}`)).json();
+        const rows = await (await fetchSafe(`${host}/api/v3/klines?symbol=${sym}USDT&interval=4h&limit=1000&endTime=${endTime}`)).json();
         if (!Array.isArray(rows) || !rows.length) break;
         for (const k of rows) if (+k[6] < now) map.set(+k[0], { t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] });
         endTime = +rows[0][0] - 1;
@@ -192,16 +208,33 @@ async function fetchClosed4H(sym, minBars = 1200) {
 
 async function fetchClosed1D_Binance() {
   const now = Date.now();
-  const mp = new Map();
-  let endTime = now;
-  // Fetch ~1,700 daily bars (~4.6 years) so 4-year MVRV + 1D SMA200 + 365d ranks all converge cleanly
-  for (let pg = 0; pg < 2; pg++) {
-    const rows = await (await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1d&limit=1000&endTime=${endTime}`)).json();
-    if (!Array.isArray(rows) || !rows.length) break;
-    for (const k of rows) if (+k[6] < now) mp.set(new Date(+k[0]).toISOString().slice(0, 10), { t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] });
-    endTime = +rows[0][0] - 1;
-    if (rows.length < 1000) break;
+  for (const host of ['https://data-api.binance.vision', 'https://api.binance.com']) {
+    try {
+      const mp = new Map();
+      let endTime = now;
+      // Fetch ~1,700 daily bars (~4.6 years) so 4-year MVRV + 1D SMA200 + 365d ranks all converge cleanly
+      for (let pg = 0; pg < 2; pg++) {
+        const rows = await (await fetchSafe(`${host}/api/v3/klines?symbol=BTCUSDT&interval=1d&limit=1000&endTime=${endTime}`)).json();
+        if (!Array.isArray(rows) || !rows.length) break;
+        for (const k of rows) if (+k[6] < now) mp.set(new Date(+k[0]).toISOString().slice(0, 10), { t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] });
+        endTime = +rows[0][0] - 1;
+        if (rows.length < 1000) break;
+      }
+      if (mp.size >= 1500) return mp;
+    } catch { /* next host */ }
   }
+  // Fallback: OKX 1Dutc spot candles
+  const mp = new Map();
+  let after = '';
+  for (let pg = 0; pg < 7; pg++) {
+    const url = 'https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT&bar=1Dutc&limit=300' + (after ? `&after=${after}` : '');
+    const j = await (await fetchSafe(pg === 0 ? 'https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1Dutc&limit=300' : url)).json();
+    if (j.code !== '0' || !Array.isArray(j.data) || !j.data.length) break;
+    for (const d of j.data) if (d[8] === '1') mp.set(new Date(+d[0]).toISOString().slice(0, 10), { t: +d[0], o: +d[1], h: +d[2], l: +d[3], c: +d[4], v: +d[5] });
+    after = j.data[j.data.length - 1][0];
+    if (mp.size >= 1750 || j.data.length < 100) break;
+  }
+  if (mp.size < 250) throw new Error('Failed to fetch 1D BTC bars from Binance and OKX');
   return mp;
 }
 
@@ -209,20 +242,20 @@ async function fetchCoinMetrics() {
   const start = new Date(Date.now() - 1800 * 86400000).toISOString().slice(0, 10);
   const out = [];
   let url = `https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&metrics=PriceUSD,CapMVRVCur,SplyExNtv,SplyCur&frequency=1d&start_time=${start}&page_size=5000`;
-  while (url) { const j = await (await fetch(url)).json(); if (j.data) out.push(...j.data); url = j.next_page_url || null; }
+  while (url) { const j = await (await fetchSafe(url, {}, 15000)).json(); if (j.data) out.push(...j.data); url = j.next_page_url || null; }
   return out.filter(r => r.PriceUSD && r.CapMVRVCur);
 }
 
 async function fetchStablecoins() {
   try {
-    const j = await (await fetch('https://stablecoins.llama.fi/stablecoincharts/all')).json();
+    const j = await (await fetchSafe('https://stablecoins.llama.fi/stablecoincharts/all', {}, 15000)).json();
     return new Map(j.slice(-1100).map(r => [new Date(+r.date * 1000).toISOString().slice(0, 10), +(r.totalCirculatingUSD?.peggedUSD || 0)]));
   } catch { return new Map(); }
 }
 
 async function fetchFredCsv(id) {
   try {
-    const txt = await (await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`)).text();
+    const txt = await (await fetchSafe(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`, {}, 15000)).text();
     const mp = new Map();
     for (const l of txt.split('\n').slice(1)) {
       const [d, v] = l.trim().split(',');
@@ -236,7 +269,7 @@ async function fetchYahooDaily(sym) {
   try {
     const p1 = Math.floor((Date.now() - 800 * 86400000) / 1000);
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?period1=${p1}&period2=${Math.floor(Date.now() / 1000)}&interval=1d`;
-    const j = await (await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } })).json();
+    const j = await (await fetchSafe(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 12000)).json();
     const r = j.chart?.result?.[0], ts = r?.timestamp || [], cl = r?.indicators?.quote?.[0]?.close || [], mp = new Map();
     for (let i = 0; i < ts.length; i++) if (cl[i] != null) mp.set(new Date(ts[i] * 1000).toISOString().slice(0, 10), +cl[i]);
     return mp;
@@ -246,12 +279,13 @@ async function fetchYahooDaily(sym) {
 async function fetchOkxDerivatives() {
   try {
     const [fJ, lsJ] = await Promise.all([
-      fetch('https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=90').then(r => r.json()),
-      fetch('https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1D').then(r => r.json()),
+      fetchSafe('https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=90', {}, 10000).then(r => r.json()),
+      fetchSafe('https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1D', {}, 10000).then(r => r.json()),
     ]);
     const rates = (fJ.data || []).map(d => +d.fundingRate);
     const r14 = rates.slice(0, 42);
     const gross14Ann = r14.length ? (r14.reduce((a, x) => a + x, 0) / r14.length) * 3 * 365 : 0;
+    const latest8h = rates.length ? rates[0] : null;
     const lsVals = (lsJ.data || []).map(x => +x[1]);
     const curLS = lsVals[0] ?? null;
     const lsPct = curLS != null ? (lsVals.filter(x => x <= curLS).length / lsVals.length) * 100 : null;
@@ -259,13 +293,14 @@ async function fetchOkxDerivatives() {
       ok: true,
       gross_14d_ann_pct: +(gross14Ann * 100).toFixed(2),
       net_14d_cap_pct: +((gross14Ann / 1.5) * 100).toFixed(2),
+      latest_8h_funding_pct: latest8h != null ? +(latest8h * 100).toFixed(4) : null,
+      latest_8h_ann_pct: latest8h != null ? +(latest8h * 3 * 365 * 100).toFixed(2) : null,
       carry_gate_ok: gross14Ann >= 0.03,
       retail_ls_ratio: curLS,
       retail_ls_180d_pct: lsPct != null ? +lsPct.toFixed(1) : null,
-      retail_crowded_long: (lsPct ?? 0) >= 85,
     };
   } catch {
-    return { ok: false, gross_14d_ann_pct: null, net_14d_cap_pct: null, carry_gate_ok: false, retail_ls_ratio: null, retail_ls_180d_pct: null, retail_crowded_long: false };
+    return { ok: false, gross_14d_ann_pct: null, net_14d_cap_pct: null, latest_8h_funding_pct: null, latest_8h_ann_pct: null, carry_gate_ok: false, retail_ls_ratio: null, retail_ls_180d_pct: null };
   }
 }
 
@@ -273,8 +308,8 @@ async function fetchDeribitOptionsRadar() {
   try {
     const nowMs = Date.now();
     const [dvolJ, bookJ] = await Promise.all([
-      fetch(`https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=BTC&resolution=1D&start_timestamp=${nowMs - 40 * 86400000}&end_timestamp=${nowMs}`).then(r => r.json()),
-      fetch('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option').then(r => r.json()),
+      fetchSafe(`https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=BTC&resolution=1D&start_timestamp=${nowMs - 40 * 86400000}&end_timestamp=${nowMs}`, {}, 10000).then(r => r.json()),
+      fetchSafe('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option', {}, 10000).then(r => r.json()),
     ]);
     const dRows = dvolJ.result?.data || [];
     const latestDvol = dRows.length ? +dRows[dRows.length - 1][4] : null;
@@ -317,7 +352,7 @@ async function fetchClosed1D_PAXG() {
   const now = Date.now();
   for (const host of ['https://data-api.binance.vision', 'https://api.binance.com']) {
     try {
-      const rows = await (await fetch(`${host}/api/v3/klines?symbol=PAXGUSDT&interval=1d&limit=300`)).json();
+      const rows = await (await fetchSafe(`${host}/api/v3/klines?symbol=PAXGUSDT&interval=1d&limit=300`, {}, 10000)).json();
       if (!Array.isArray(rows) || rows.length < 210) continue;
       const closed = rows.filter(k => +k[6] < now).map(k => ({ dt: new Date(+k[0]).toISOString().slice(0, 10), c: +k[4] }));
       if (closed.length < 205) continue;
@@ -340,7 +375,7 @@ async function fetchClosed1D_PAXG() {
 
 async function fetchFearAndGreed() {
   try {
-    const j = await (await fetch('https://api.alternative.me/fng/?limit=2', { signal: AbortSignal.timeout(6000) })).json();
+    const j = await (await fetchSafe('https://api.alternative.me/fng/?limit=2', {}, 6000)).json();
     const cur = j?.data?.[0], prev = j?.data?.[1];
     if (!cur) return { ok: false, value: null, prev_value: null, classification: 'UNAVAILABLE' };
     return {
@@ -356,7 +391,7 @@ async function fetchFearAndGreed() {
 
 async function fetchSupplyProfitLoss() {
   try {
-    const pJ = await (await fetch('https://bitcoin-data.com/v1/supply-profit/last', { signal: AbortSignal.timeout(6000) })).json();
+    const pJ = await (await fetchSafe('https://bitcoin-data.com/v1/supply-profit/last', {}, 6000)).json();
     const prof = +(pJ?.supplyProfitBtc || 0);
     if (prof <= 0) return { ok: false, as_of: null, supply_profit_btc: null, supply_in_profit_pct: null, supply_in_loss_pct: null };
     return { ok: true, as_of: pJ.d || null, supply_profit_btc: prof, supply_in_profit_pct: null, supply_in_loss_pct: null };
@@ -390,12 +425,12 @@ const iso = t => new Date(t).toISOString().replace('T', ' ').slice(0, 16) + 'Z';
 // ============================================================================
 // 1. DAILY PANEL: BOOK 1 (INVEST v2.2), MACRO LIQUIDITY TRINITY & SMART MONEY
 // ============================================================================
-const dRows = [];
+const dRowsMap = new Map();
 for (const r of cmRaw) {
   const dt = r.time.slice(0, 10), b = bin1dMap.get(dt);
   if (!b) continue;
   const w = ffill(walcl, dt, 2), t = ffill(tga, dt, 2), rr = ffill(rrp, dt, 1, 7);
-  dRows.push({
+  dRowsMap.set(dt, {
     dt, px: b.c, c: b.c, h: b.h, l: b.l, v: b.v,
     mvrv: +r.CapMVRVCur, realPx: +r.PriceUSD / +r.CapMVRVCur,
     splyCur: +(r.SplyCur || 0), cexSply: +(r.SplyExNtv || 0), stableUsd: stableMap.get(dt) || null,
@@ -404,6 +439,7 @@ for (const r of cmRaw) {
     dxy: ffill(dxyMap, dt, 1, 7),
   });
 }
+const dRows = [...dRowsMap.values()].sort((a, b) => a.dt.localeCompare(b.dt));
 for (let k = 1; k < dRows.length; k++) if (dRows[k].stableUsd == null) dRows[k].stableUsd = dRows[k - 1].stableUsd;
 
 // Adaptive 4-Year (1460d) Rolling MVRV Percentile + Invest Book v2.2 State Machine
@@ -469,7 +505,7 @@ const dCur = dRows[di];
 const sma50_1d = dRows.slice(-50).reduce((a, x) => a + x.px, 0) / 50;
 const smScore = +(100 * (0.40 * (rkCmf[di] ?? 0.5) + 0.35 * (rkStab[di] ?? 0.5) + 0.25 * (rkDiv[di] ?? 0.5))).toFixed(1);
 let smPhase = 'NEUTRAL';
-if (smScore >= 68 && !deriv.retail_crowded_long) smPhase = 'ACTIVE_ACCUMULATION';
+if (smScore >= 68) smPhase = 'ACTIVE_ACCUMULATION';
 else if (smScore < 45 && (rkDiv[di] ?? 0) >= 0.75) smPhase = 'STEALTH_ABSORPTION';
 else if (dCur.px > sma50_1d && smScore >= 45 && ((rkDiv[di] ?? 1) <= 0.30 || dCur.mvrv >= 2.2)) smPhase = 'STEALTH_DISTRIBUTION';
 else if (smScore < 38) smPhase = 'NET_DISTRIBUTION';
@@ -530,7 +566,7 @@ const yest = ts => new Date(ts - 86400000).toISOString().slice(0, 10);
       heldTv = {
         raw, h20, h40, h80, mult,
         reclaim: { d20: +cl[k - 120].toFixed(0), d40: +cl[k - 240].toFixed(0), d80: +cl[k - 480].toFixed(0) },
-        updatedAt: iso(btc4h[k].t),
+        updatedAt: iso(btc4h[k].t + 14400000),
       };
     }
   }
@@ -542,7 +578,7 @@ const yest = ts => new Date(ts - 86400000).toISOString().slice(0, 10);
   const wPrev = 0.60 * wE1B[i - 1] + 0.40 * prevTv.raw * prevTv.mult;
 
   btc4hSnap = {
-    bar_close_utc: iso(btc4h[i].t),
+    bar_close_utc: iso(btc4h[i].t + 14400000),
     price: cl[i],
     ema50: +e50[i].toFixed(1),
     ema200: +e200[i].toFixed(1),
@@ -867,17 +903,76 @@ const confluenceIntel = {
   short_squeeze_risk: squeezeRisk,
 };
 
+// Stateful CSV diff (eliminates 6x/day duplicate daily-flip spam & guarantees 1x delay-proof Daily Brief)
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '', inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') inQ = !inQ;
+    else if (ch === ',' && !inQ) { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+function readPrevCsvState(csvPath, curBarCloseUtc) {
+  if (!csvPath || !existsSync(csvPath)) return { alreadyLogged: false, prev: null };
+  const lines = readFileSync(csvPath, 'utf8').split(/\r?\n/).filter(l => l.trim().length > 0);
+  if (lines.length < 2) return { alreadyLogged: false, prev: null };
+  const hdr = parseCsvLine(lines[0]);
+  const toObj = l => {
+    const vals = parseCsvLine(l);
+    const o = {};
+    hdr.forEach((k, idx) => { o[k] = vals[idx] ?? ''; });
+    return o;
+  };
+  const rows = lines.slice(1).map(toObj);
+  const idxCur = rows.findIndex(r => r.bar_close_utc === curBarCloseUtc);
+  if (idxCur >= 0) return { alreadyLogged: true, prev: idxCur > 0 ? rows[idxCur - 1] : null };
+  return { alreadyLogged: false, prev: rows[rows.length - 1] };
+}
+
+const csvState = readPrevCsvState(LOG_PAPER, btc4hSnap.bar_close_utc);
+const prevCsv = csvState.prev;
+const invTargetPct1 = +(invTargetBtc * 100).toFixed(1);
+const effInvPrevPct = (prevCsv && prevCsv.invest_btc_pct !== '' && !isNaN(+prevCsv.invest_btc_pct))
+  ? +prevCsv.invest_btc_pct
+  : +(invPrevBtc * 100).toFixed(1);
+const effInvChanged = Math.abs(invTargetPct1 - effInvPrevPct) > 1e-6;
+const effInvAction = invTargetPct1 > effInvPrevPct ? `BUY_SPOT_TO_${(invTargetBtc * 100).toFixed(0)}PCT`
+  : invTargetPct1 < effInvPrevPct ? `TRIM_SPOT_TO_${(invTargetBtc * 100).toFixed(0)}PCT`
+    : (invTargetBtc === 0 ? 'STAY_100PCT_CASH_BEAR_SHIELD' : `HOLD_${(invTargetBtc * 100).toFixed(0)}PCT_SPOT`);
+
+const effBearPrevLight = (prevCsv && prevCsv.bear_light) ? prevCsv.bear_light : brLightPrev.light;
+const effBearChanged = brLightNow.light !== effBearPrevLight;
+bearMarketRadar.changed = effBearChanged;
+bearMarketRadar.prev_light = effBearPrevLight;
+
+const effTopPrevLight = (prevCsv && prevCsv.top_light) ? prevCsv.top_light : trLightPrev.light;
+const effTopChanged = trLightNow.light !== effTopPrevLight;
+topDistributionRadar.changed = effTopChanged;
+topDistributionRadar.prev_light = effTopPrevLight;
+
+const curBarDate = btc4hSnap.bar_close_utc.slice(0, 10);
+const prevCsvDate = (prevCsv && prevCsv.bar_close_utc) ? prevCsv.bar_close_utc.slice(0, 10) : null;
+const dailyBriefDue = prevCsvDate
+  ? (curBarDate !== prevCsvDate)
+  : (btc4hSnap.bar_close_utc.slice(11, 13) === '00');
+
 const output = {
-  version: '2.4',
-  engine: 'BTC Master Command Engine v2.4 (Trade + Invest + Bear/Top Radars + Confluence)',
+  version: '2.4.1',
+  engine: 'BTC Master Command Engine v2.4.1 (Trade + Invest + Bear/Top Radars + Confluence)',
   generated_at_utc: new Date().toISOString().slice(0, 19) + 'Z',
   capital_usd: CAPITAL,
   split_pct: { invest: +(INVEST_SHARE * 100).toFixed(1), trade: +(TRADE_SHARE * 100).toFixed(1) },
   trade_mode: TRADE_MODE === 'multi' ? 'Engine 3B (Multi-Asset Top-2 Vol-Scaled)' : 'v2.4 CTA Ensemble (60% E1B 4H + 40% TV-1 Daily 00Z * Macro Throttle)',
   bear_gold_mode: BEAR_GOLD ? 'ACTIVE (50% Idle -> PAXG when Uptrend & RateGuard OK)' : 'MONITOR_ONLY (pass --bear-gold to enable)',
   master_verdict: masterHeadline,
-  signal_change: invChanged || tradeChanged,
-  new_bar_logged: true,
+  signal_change: effInvChanged || tradeChanged,
+  daily_brief_due: dailyBriefDue,
+  new_bar_logged: !csvState.alreadyLogged,
   bear_market_radar: bearMarketRadar,
   top_distribution_radar: topDistributionRadar,
   paxg_safe_haven: {
@@ -890,9 +985,9 @@ const output = {
   book_1_invest_v2: {
     as_of_closed_1d: dCur.dt,
     regime: invRegimes[di],
-    action: invAction,
-    changed: invChanged,
-    target_btc_spot_pct: +(invTargetBtc * 100).toFixed(1),
+    action: effInvAction,
+    changed: effInvChanged,
+    target_btc_spot_pct: invTargetPct1,
     target_paxg_spot_pct: +(investPaxgPct * 100).toFixed(1),
     target_safe_cash_pct: +(investSafeCashPct * 100).toFixed(1),
     mvrv: +dCur.mvrv.toFixed(3),
@@ -934,9 +1029,10 @@ const output = {
     stablecoin_30d_growth_pct: stG30[di] != null ? +(stG30[di] * 100).toFixed(2) : null,
     stablecoin_30d_pct: rkStab[di] != null ? +(rkStab[di] * 100).toFixed(1) : null,
     okx_funding_14d_gross_pct: deriv.gross_14d_ann_pct,
+    okx_funding_latest_8h_pct: deriv.latest_8h_funding_pct,
+    okx_funding_latest_8h_ann_pct: deriv.latest_8h_ann_pct,
     okx_retail_ls_ratio: deriv.retail_ls_ratio,
     okx_retail_ls_180d_pct: deriv.retail_ls_180d_pct,
-    retail_crowding_alert: deriv.retail_crowded_long ? 'WARNING_CROWDED_LONG' : 'CLEAR',
   },
   confluence_intelligence: confluenceIntel,
   combined_allocation_usd: {
@@ -957,7 +1053,7 @@ if (LOG_PAPER) {
   const row = [
     btc4hSnap.bar_close_utc, btc4hSnap.price, output.signal_change,
     bearMarketRadar.score_0_100, bearMarketRadar.light,
-    invRegimes[di], +(invTargetBtc * 100).toFixed(1),
+    invRegimes[di], invTargetPct1,
     `"${tradeSummary}"`, +(tradeAlloc.BTC * 100).toFixed(1), +(tradeCarryPct * 100).toFixed(1),
     output.macro_liquidity_trinity.trinity_score_0_100 ?? '',
     deribit.dvol_iv_pct ?? '', deribit.put_minus_call_skew_pts ?? '',
@@ -968,14 +1064,11 @@ if (LOG_PAPER) {
   if (!existsSync(LOG_PAPER)) {
     writeFileSync(LOG_PAPER, header + '\n' + row + '\n');
     output.new_bar_logged = true;
+  } else if (!csvState.alreadyLogged) {
+    appendFileSync(LOG_PAPER, row + '\n');
+    output.new_bar_logged = true;
   } else {
-    const existing = readFileSync(LOG_PAPER, 'utf8');
-    if (!existing.includes('\n' + btc4hSnap.bar_close_utc + ',') && !existing.startsWith(btc4hSnap.bar_close_utc + ',')) {
-      appendFileSync(LOG_PAPER, row + '\n');
-      output.new_bar_logged = true;
-    } else {
-      output.new_bar_logged = false;
-    }
+    output.new_bar_logged = false;
   }
 }
 
@@ -992,7 +1085,7 @@ if (JSON_ONLY) {
   const tctx = tr.context;
   const mark = b => b ? 'AKTIF' : 'aman';
   console.log('\n================================================================================');
-  console.log('              BTC MASTER COMMAND ENGINE v2.4 — FINAL DECISION BRIEF             ');
+  console.log('             BTC MASTER COMMAND ENGINE v2.4.1 — FINAL DECISION BRIEF            ');
   console.log('================================================================================');
   console.log(`Waktu Data  : 4H Close ${btc4hSnap.bar_close_utc} | 1D Close ${dCur.dt} | BTC ${fmtUsd(btc4hSnap.price)}`);
   console.log(`Modal Total : ${fmtUsd(CAPITAL)}  (Buku Invest ${(INVEST_SHARE*100).toFixed(0)}% = ${fmtUsd(investCap)} | Buku Trade ${(TRADE_SHARE*100).toFixed(0)}% = ${fmtUsd(tradeCap)})`);
@@ -1009,7 +1102,7 @@ if (JSON_ONLY) {
   console.log(`    Konteks : 60D High ${fmtUsd(tctx.high_60d_usd)} (${tctx.dist_from_60d_high_pct}%) | Vol14/60 ${tctx.vol_14d_vs_60d_ratio ?? 'n/a'}x | DXY25D ${tctx.dxy_25d_chg_pct != null ? `${tctx.dxy_25d_chg_pct >= 0 ? '+' : ''}${tctx.dxy_25d_chg_pct}%` : 'n/a'} | 1D RSI ${tctx.rsi_1d ?? 'n/a'}`);
   console.log('--------------------------------------------------------------------------------');
   console.log('[1] BUKU INVEST v2.4 (1D SMA200 ±3% + Adaptive 4Y MVRV Top Lock, MaxDD <=29%)');
-  console.log(`    Rezim   : ${invRegimes[di]}  |  Aksi: ${invAction}`);
+  console.log(`    Rezim   : ${invRegimes[di]}  |  Aksi: ${effInvAction}`);
   console.log(`    Target  : ${(invTargetBtc*100).toFixed(0)}% Spot BTC (${fmtUsd(totalUsd.btc_spot_invest)})${investPaxgPct > 0 ? `  |  ${(investPaxgPct*100).toFixed(0)}% PAXG (${fmtUsd(totalUsd.paxg_spot_invest)})` : ''}  |  ${(investSafeCashPct*100).toFixed(0)}% Safe Cash (${fmtUsd(totalUsd.safe_cash_invest)})`);
   console.log(`    On-Chain: MVRV ${dCur.mvrv.toFixed(3)} (4Y-p${output.book_1_invest_v2.mvrv_4y_percentile} | 90D-SMA ${br.key_levels_usd.mvrv_90d_sma}) | Realized ${fmtUsd(dCur.realPx)} | 1D SMA200 ${fmtUsd(lastSma200)}`);
   console.log('--------------------------------------------------------------------------------');
@@ -1028,7 +1121,7 @@ if (JSON_ONLY) {
   console.log(`    Options : DVOL ${r.deribit_dvol_iv_pct ?? 'n/a'}% vs RV30 ${r.btc_rv30_pct}% (IV-RV ${r.iv_minus_rv_fear_pts >= 0 ? '+' : ''}${r.iv_minus_rv_fear_pts ?? 'n/a'}pts) | P/C OI ${r.deribit_put_call_oi ?? 'n/a'}`);
   console.log(`    IV Skew : 15-45D OTM Put-Call Skew ${r.deribit_otm_put_minus_call_skew_pts != null ? `${r.deribit_otm_put_minus_call_skew_pts >= 0 ? '+' : ''}${r.deribit_otm_put_minus_call_skew_pts}` : 'n/a'} IV pts -> ${r.deribit_skew_regime}`);
   console.log(`    Wyckoff : ${r.smart_money_phase} (Skor ${r.smart_money_score_0_100}/100 | Div p${r.pure_absorption_div_pct} | Stable30D ${r.stablecoin_30d_growth_pct}% p${r.stablecoin_30d_pct})`);
-  console.log(`    OKX Crwd: Funding14H ${r.okx_funding_14d_gross_pct ?? 'n/a'}% gross | Retail L/S ${r.okx_retail_ls_ratio ?? 'n/a'} (p${r.okx_retail_ls_180d_pct ?? 'n/a'}) ${deriv.retail_crowded_long ? '[CROWDED LONG!]' : ''}`);
+  console.log(`    OKX Fund: 14D ${r.okx_funding_14d_gross_pct ?? 'n/a'}% ann | Live8H ${r.okx_funding_latest_8h_pct ?? 'n/a'}% (${r.okx_funding_latest_8h_ann_pct ?? 'n/a'}% ann) | Retail L/S ${r.okx_retail_ls_ratio ?? 'n/a'} (p${r.okx_retail_ls_180d_pct ?? 'n/a'})`);
   console.log('--------------------------------------------------------------------------------');
   console.log('[5] CONFLUENCE INTELLIGENCE v2.4 (Supply P/L + Fear & Greed + Funding)');
   console.log(`    SupplyPL: ${supplyPL.ok ? `In Profit ${supplyPL.supply_in_profit_pct}% | In Loss ${supplyPL.supply_in_loss_pct}% (${supplyPL.as_of})` : 'UNAVAILABLE'}`);

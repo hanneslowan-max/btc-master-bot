@@ -53,9 +53,8 @@ jobs:
           echo "changed=$(jq -r '.signal_change' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "radar_changed=$(jq -r '.bear_market_radar.changed' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "top_radar_changed=$(jq -r '.top_distribution_radar.changed' snap_v2.json)" >> "$GITHUB_OUTPUT"
+          echo "daily_brief=$(jq -r '.daily_brief_due' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "new_bar=$(jq -r '.new_bar_logged' snap_v2.json)" >> "$GITHUB_OUTPUT"
-          echo "bar_hour=$(jq -r '.book_2_trade_v2.bar_close_utc[11:13]' snap_v2.json)" >> "$GITHUB_OUTPUT"
-          echo "utc_hour=$(date -u +%H)" >> "$GITHUB_OUTPUT"
 
       - name: Persist L9 Forward-Paper Journal
         if: steps.run_engine.outputs.new_bar == 'true'
@@ -66,7 +65,7 @@ jobs:
           git commit -m "L9 paper log $(date -u +%FT%TZ)" || echo "no new bar to commit"
           git push || echo "push skipped"
 
-      - name: Telegram Alert (Anti-Duplicate on Signal Flip, Bear/Top Radar Flip, Daily 00Z Brief, or Force Test)
+      - name: Telegram Alert (Anti-Duplicate 1x Flip, Delay-Proof Daily Brief, or Force Test)
         if: >-
           inputs.force_notify == true ||
           inputs.force_notify == 'true' ||
@@ -74,7 +73,7 @@ jobs:
             steps.run_engine.outputs.changed == 'true' ||
             steps.run_engine.outputs.radar_changed == 'true' ||
             steps.run_engine.outputs.top_radar_changed == 'true' ||
-            steps.run_engine.outputs.utc_hour == '00'
+            steps.run_engine.outputs.daily_brief == 'true'
           ))
         env:
           TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -85,23 +84,28 @@ jobs:
             exit 0
           fi
           TEXT=$(jq -r '
-            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.4"
-             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.4"
-             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.4"
-             else "📊 DAILY BRIEF — BTC MASTER v2.4" end)
-            + "\nBTC: $" + (.book_2_trade_v2.price | tostring) + " (" + .book_2_trade_v2.bar_close_utc + ")"
+            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.4.1"
+             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.4.1"
+             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.4.1"
+             else "📊 DAILY BRIEF — BTC MASTER v2.4.1" end)
+            + "\nBTC: $" + (.book_2_trade_v2.price | tostring) + " (4H Close " + .book_2_trade_v2.bar_close_utc + ")"
             + "\nVerdict: " + .master_verdict
             + "\n\n[0] BEAR RADAR: " + .bear_market_radar.emoji + " " + .bear_market_radar.light + " (" + (.bear_market_radar.score_0_100 | tostring) + "/100) — " + .bear_market_radar.status
             + "\n[0B] TOP RADAR: " + .top_distribution_radar.emoji + " " + .top_distribution_radar.light + " (" + (.top_distribution_radar.score_0_100 | tostring) + "/100) — " + .top_distribution_radar.status
             + "\n    PAXG Emas: $" + ((.paxg_safe_haven.price_usd // "n/a") | tostring) + " (" + (if .paxg_safe_haven.eligible then "UPTREND/ELIGIBLE" else "OFF" end) + ")"
-            + "\n[1] INVEST v2.4: " + .book_1_invest_v2.regime + " -> " + (.book_1_invest_v2.target_btc_spot_pct | tostring) + "% Spot (MVRV " + (.book_1_invest_v2.mvrv | tostring) + " | Realized $" + (.book_1_invest_v2.realized_price_usd | tostring) + ")"
-            + "\n[2] TRADE v2.4: " + .book_2_trade_v2.action + " (E1B " + (.book_2_trade_v2.leg_e1b_pct | tostring) + "% | TV1 Daily " + (.book_2_trade_v2.leg_tv1_raw_pct | tostring) + "%)"
+            + "\n[1] INVEST: " + .book_1_invest_v2.regime + " -> " + (.book_1_invest_v2.target_btc_spot_pct | tostring) + "% Spot ($" + (.combined_allocation_usd.btc_spot_invest | round | tostring) + ") | MVRV " + (.book_1_invest_v2.mvrv | tostring) + " | Realized $" + (.book_1_invest_v2.realized_price_usd | tostring)
+            + "\n[2] TRADE: " + .book_2_trade_v2.action
             + "\n    Idle: " + .book_2_trade_v2.idle_router
             + "\n[3] MACRO Trinity: " + ((.macro_liquidity_trinity.trinity_score_0_100 // "n/a") | tostring) + "/100 (" + .macro_liquidity_trinity.regime + ")"
-            + "\n[4] OPTIONS: DVOL " + ((.options_and_smart_money_radar.deribit_dvol_iv_pct // "n/a") | tostring) + "% | Put-Call Skew " + ((.options_and_smart_money_radar.deribit_otm_put_minus_call_skew_pts // "n/a") | tostring) + " pts"
-            + "\n    WYCKOFF: " + .options_and_smart_money_radar.smart_money_phase + " | OKX L/S p" + ((.options_and_smart_money_radar.okx_retail_ls_180d_pct // "n/a") | tostring)
+            + "\n[4] OPTIONS: DVOL " + ((.options_and_smart_money_radar.deribit_dvol_iv_pct // "n/a") | tostring) + "% | Skew " + ((.options_and_smart_money_radar.deribit_otm_put_minus_call_skew_pts // "n/a") | tostring) + " pts"
+            + "\n    OKX Fund: 14D " + ((.options_and_smart_money_radar.okx_funding_14d_gross_pct // "n/a") | tostring) + "% ann | Live8H " + ((.options_and_smart_money_radar.okx_funding_latest_8h_pct // "n/a") | tostring) + "% | Wyckoff: " + .options_and_smart_money_radar.smart_money_phase
             + "\n[5] CONFLUENCE: F&G " + ((.confluence_intelligence.fear_and_greed.value // "n/a") | tostring) + "/100 | SupplyProfit " + ((.confluence_intelligence.onchain_supply_pl.supply_in_profit_pct // "n/a") | tostring) + "% | Composite " + ((.confluence_intelligence.composite_sentiment_0_100 // "n/a") | tostring) + "/100"
             + "\n    Squeeze Risk: " + .confluence_intelligence.short_squeeze_risk
+            + "\n[6] PEMICU BERIKUTNYA:"
+            + "\n  • Invest 60% (MVRV<0.85): <= $" + (.next_action_triggers_usd.invest_extreme_value_buy_60pct_usd | tostring)
+            + "\n  • Bear Radar Turun (1D ST): > $" + ((.next_action_triggers_usd.bear_radar_1d_supertrend_flip_usd // "n/a") | tostring)
+            + "\n  • Trade TV-1 Masuk (20D): > $" + ((.next_action_triggers_usd.trade_tv1_first_step_20d_usd // "n/a") | tostring)
+            + "\n  • Invest Bull Reclaim: >= $" + (.next_action_triggers_usd.invest_bull_reclaim_50pct_usd | tostring)
             + "\n(L9 Forward-Paper — bukan nasihat finansial)"
           ' snap_v2.json)
           curl -sS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
