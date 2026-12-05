@@ -100,7 +100,7 @@ jobs:
             + "\n[3] MACRO Trinity: " + ((.macro_liquidity_trinity.trinity_score_0_100 // "n/a") | tostring) + "/100 (" + .macro_liquidity_trinity.regime + ")"
             + "\n[4] OPTIONS: DVOL " + ((.options_and_smart_money_radar.deribit_dvol_iv_pct // "n/a") | tostring) + "% | Put-Call Skew " + ((.options_and_smart_money_radar.deribit_otm_put_minus_call_skew_pts // "n/a") | tostring) + " pts"
             + "\n    WYCKOFF: " + .options_and_smart_money_radar.smart_money_phase + " | OKX L/S p" + ((.options_and_smart_money_radar.okx_retail_ls_180d_pct // "n/a") | tostring)
-            + "\n[5] CONFLUENCE: F&G " + ((.confluence_intelligence.fear_and_greed.value // "n/a") | tostring) + "/100 | SupplyProfit " + ((.confluence_intelligence.onchain_supply_pl.supply_in_profit_pct // "n/a") | tostring) + "% | HL SmartShort $" + ((.confluence_intelligence.hyperliquid.smart_money.short_avg_entry_usd // "n/a") | tostring) + " (" + ((.confluence_intelligence.hyperliquid.all_sampled_short_in_profit_pct // "n/a") | tostring) + "% prof)"
+            + "\n[5] CONFLUENCE: F&G " + ((.confluence_intelligence.fear_and_greed.value // "n/a") | tostring) + "/100 | SupplyProfit " + ((.confluence_intelligence.onchain_supply_pl.supply_in_profit_pct // "n/a") | tostring) + "% | Composite " + ((.confluence_intelligence.composite_sentiment_0_100 // "n/a") | tostring) + "/100"
             + "\n    Squeeze Risk: " + .confluence_intelligence.short_squeeze_risk
             + "\n(L9 Forward-Paper — bukan nasihat finansial)"
           ' snap_v2.json)

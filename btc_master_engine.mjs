@@ -11,10 +11,9 @@
 //       + DXY Macro Headwind (+20) + 1D RSI Bearish Divergence (+15) + MVRV Heat / CMF Distribution (+15)
 //       Audit (2019-2026): 10 RED alerts in 8 yrs (70% followed by >=7% drop, caught Mar'21, Jun'24, Oct'26 $83.3k!)
 //       Strictly HUD/Alert only (does NOT override core v2 execution, which beat 7/7 auto-trim variants walk-forward).
-//   - CONFLUENCE INTELLIGENCE v2.3 (Zero-Key Alpha Radar — Context & Squeeze Monitor):
-//       * Hyperliquid Live On-Chain Cohorts (Smart Money vs Rekt Traders vs Retail: Avg Entry, % in Profit, Notional)
+//   - CONFLUENCE INTELLIGENCE v2.4 (Zero-Key Alpha Radar — Context & Squeeze Monitor):
 //       * Real-Time BTC Supply in Profit / Loss % (BGeometrics free public feed)
-//       * Crypto Fear & Greed Index (Alternative.me) + Open-Source Composite Sentiment & Short-Squeeze Risk Gauge
+//       * Crypto Fear & Greed Index (Alternative.me) + OKX Funding / Composite Sentiment & Short-Squeeze Risk Gauge
 //   - BOOK 1 (INVEST v2.4 / Cycle Spot Core, 0-60% BTC, ~5.7x/yr):
 //       1D SMA200 ±3% Hysteresis + On-Chain MVRV (<1.00 / <0.85 Deep Value)
 //       + Adaptive 4-Year Rolling MVRV Top Lock (>=p90 & MVRV>=2.0, fixing 2025 cycle compression)
@@ -366,71 +365,8 @@ async function fetchSupplyProfitLoss() {
   }
 }
 
-async function fetchHyperliquidCohorts() {
-  try {
-    const lb = await (await fetch('https://stats-data.hyperliquid.xyz/Mainnet/leaderboard', { signal: AbortSignal.timeout(10000) })).json();
-    const rows = lb?.leaderboardRows || [];
-    if (!rows.length) return { ok: false };
-    const parsed = rows.map(r => {
-      const all = (r.windowPerformances || []).find(w => w[0] === 'allTime')?.[1] || {};
-      return { addr: r.ethAddress, eq: +r.accountValue, pnl: +(all.pnl || 0), roi: +(all.roi || 0) };
-    }).filter(x => x.eq > 100);
-
-    const smart  = parsed.filter(x => x.pnl > 1000000 && x.roi > 0.25 && x.eq >= 500000).sort((a, b) => b.pnl - a.pnl).slice(0, 30);
-    const rekt   = parsed.filter(x => x.pnl < -200000 && x.eq >= 10000).sort((a, b) => a.pnl - b.pnl).slice(0, 30);
-    const retail = parsed.filter(x => x.eq >= 500 && x.eq <= 50000 && Math.abs(x.pnl) < 100000).slice(0, 30);
-
-    const scanBucket = async list => {
-      let lVal = 0, lPxSum = 0, sVal = 0, sPxSum = 0, lCnt = 0, lProf = 0, sCnt = 0, sProf = 0;
-      const positions = await Promise.all(list.map(async u => {
-        try {
-          const j = await (await fetch('https://api.hyperliquid.xyz/info', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type: 'clearinghouseState', user: u.addr }),
-            signal: AbortSignal.timeout(5000),
-          })).json();
-          return (j?.assetPositions || []).find(p => p.position?.coin === 'BTC')?.position || null;
-        } catch { return null; }
-      }));
-      for (const p of positions) {
-        if (!p) continue;
-        const szi = +p.szi, ep = +p.entryPx, upnl = +p.unrealizedPnl, ntl = Math.abs(+p.positionValue);
-        if (szi > 0) { lCnt++; if (upnl > 0) lProf++; lVal += ntl; lPxSum += ep * ntl; }
-        else if (szi < 0) { sCnt++; if (upnl > 0) sProf++; sVal += ntl; sPxSum += ep * ntl; }
-      }
-      return {
-        long_cnt: lCnt, long_in_profit_cnt: lProf,
-        long_in_profit_pct: lCnt ? +((lProf / lCnt) * 100).toFixed(1) : null,
-        long_avg_entry_usd: lVal > 0 ? Math.round(lPxSum / lVal) : null,
-        long_notional_m: +(lVal / 1e6).toFixed(1),
-        short_cnt: sCnt, short_in_profit_cnt: sProf,
-        short_in_profit_pct: sCnt ? +((sProf / sCnt) * 100).toFixed(1) : null,
-        short_avg_entry_usd: sVal > 0 ? Math.round(sPxSum / sVal) : null,
-        short_notional_m: +(sVal / 1e6).toFixed(1),
-      };
-    };
-
-    const [cSmart, cRekt, cRetail] = await Promise.all([scanBucket(smart), scanBucket(rekt), scanBucket(retail)]);
-    const totL = cSmart.long_cnt + cRekt.long_cnt + cRetail.long_cnt;
-    const totLP = cSmart.long_in_profit_cnt + cRekt.long_in_profit_cnt + cRetail.long_in_profit_cnt;
-    const totS = cSmart.short_cnt + cRekt.short_cnt + cRetail.short_cnt;
-    const totSP = cSmart.short_in_profit_cnt + cRekt.short_in_profit_cnt + cRetail.short_in_profit_cnt;
-    return {
-      ok: true,
-      leaderboard_accounts: rows.length,
-      all_sampled_long_in_profit_pct: totL ? +((totLP / totL) * 100).toFixed(1) : null,
-      all_sampled_short_in_profit_pct: totS ? +((totSP / totS) * 100).toFixed(1) : null,
-      smart_money: cSmart,
-      rekt_traders: cRekt,
-      retail: cRetail,
-    };
-  } catch {
-    return { ok: false, all_sampled_long_in_profit_pct: null, all_sampled_short_in_profit_pct: null, smart_money: null, rekt_traders: null, retail: null };
-  }
-}
-
 // ---------- Execute All Live Fetches in Parallel ----------
-const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, hlCohorts] = await Promise.all([
+const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL] = await Promise.all([
   Promise.all(SYMS.map(async s => [s, await fetchClosed4H(s, 1200)])),
   fetchClosed1D_Binance(),
   fetchCoinMetrics(),
@@ -445,7 +381,6 @@ const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap,
   fetchClosed1D_PAXG(),
   fetchFearAndGreed(),
   fetchSupplyProfitLoss(),
-  fetchHyperliquidCohorts(),
 ]);
 
 const bars4hBySym = Object.fromEntries(bars4hEntries);
@@ -808,7 +743,6 @@ const trPrev = evalTopScore(ti - 1);
 const trLightNow = classifyTopLight(trNow);
 const trLightPrev = classifyTopLight(trPrev);
 const topRadarChanged = trLightNow.light !== trLightPrev.light;
-const hlSmartShortConfirm = !!(hlCohorts.ok && hlCohorts.smart_money && hlCohorts.smart_money.short_notional_m >= 50 && hlCohorts.smart_money.short_notional_m > hlCohorts.smart_money.long_notional_m * 2);
 
 const topDistributionRadar = {
   as_of_closed_1d: topBars[ti]?.dt ?? null,
@@ -828,7 +762,6 @@ const topDistributionRadar = {
     dxy_25d_chg_pct: trNow.dxy25Pct,
     rsi_1d: tRsi[ti] != null ? +tRsi[ti].toFixed(1) : null,
     cmf_30d: tCmf30[ti] != null ? +tCmf30[ti].toFixed(3) : null,
-    hl_smart_short_confirm: hlSmartShortConfirm,
   },
   components: {
     low_vol_rally_25pts: trNow.lowVol,
@@ -908,7 +841,7 @@ const triggers = {
 };
 
 // ============================================================================
-// 3B. CONFLUENCE INTELLIGENCE v2.3 (Hyperliquid + Supply P/L + Fear & Greed)
+// 3B. CONFLUENCE INTELLIGENCE v2.4 (Supply P/L + Fear & Greed + Funding)
 // ============================================================================
 if (supplyPL.ok && supplyPL.supply_profit_btc > 0) {
   const denom = dCur.splyCur > 1e7 ? dCur.splyCur : 20120000;
@@ -920,17 +853,14 @@ const fngVal = fng.ok ? fng.value : null;
 const skewNorm = deribit.put_minus_call_skew_pts != null
   ? Math.max(0, Math.min(100, 100 - (deribit.put_minus_call_skew_pts + 10) * 5))
   : 50;
-const hlLongProf = hlCohorts.ok && hlCohorts.all_sampled_long_in_profit_pct != null ? hlCohorts.all_sampled_long_in_profit_pct : 50;
-const hlShortProf = hlCohorts.ok && hlCohorts.all_sampled_short_in_profit_pct != null ? hlCohorts.all_sampled_short_in_profit_pct : null;
-const compositeSentiment = +((0.35 * (fngVal ?? 50)) + (0.25 * skewNorm) + (0.20 * smScore) + (0.20 * hlLongProf)).toFixed(1);
-const squeezeRisk = (hlShortProf != null && hlShortProf >= 75 && (supplyPL.supply_in_loss_pct ?? 0) >= 50 && (fngVal ?? 100) <= 25)
-  ? 'HIGH (Crowded Profitable Shorts + Deep Network Loss + Extreme Fear)'
-  : (hlShortProf != null && hlShortProf >= 65 && (fngVal ?? 100) <= 35)
-    ? 'ELEVATED (Heavy Short Profitability + Fear)'
+const compositeSentiment = +((0.45 * (fngVal ?? 50)) + (0.30 * skewNorm) + (0.25 * smScore)).toFixed(1);
+const squeezeRisk = (deriv.gross_14d_ann_pct != null && deriv.gross_14d_ann_pct <= 0 && (supplyPL.supply_in_loss_pct ?? 0) >= 50 && (fngVal ?? 100) <= 25)
+  ? 'HIGH (Negative Funding + Deep Network Loss + Extreme Fear)'
+  : (((deriv.gross_14d_ann_pct != null && deriv.gross_14d_ann_pct <= 2) || (supplyPL.supply_in_loss_pct ?? 0) >= 45) && (fngVal ?? 100) <= 30)
+    ? 'ELEVATED (Compressed Funding / Network Loss + Fear)'
     : 'LOW';
 
 const confluenceIntel = {
-  hyperliquid: hlCohorts,
   onchain_supply_pl: supplyPL,
   fear_and_greed: fng,
   composite_sentiment_0_100: compositeSentiment,
@@ -1023,7 +953,7 @@ const output = {
 
 // Optional L9 Forward-Paper CSV Auto-Journal (idempotent by 4H bar_close_utc)
 if (LOG_PAPER) {
-  const header = 'bar_close_utc,btc_price,signal_change,bear_score,bear_light,invest_regime,invest_btc_pct,trade_action,trade_btc_pct,trade_carry_pct,macro_trinity,dvol_iv,put_call_skew,sm_phase,mvrv,okx_ls_pct,fng,supply_profit_pct,hl_sm_short_avg,hl_short_profit_pct,top_score,top_light';
+  const header = 'bar_close_utc,btc_price,signal_change,bear_score,bear_light,invest_regime,invest_btc_pct,trade_action,trade_btc_pct,trade_carry_pct,macro_trinity,dvol_iv,put_call_skew,sm_phase,mvrv,okx_ls_pct,fng,supply_profit_pct,top_score,top_light';
   const row = [
     btc4hSnap.bar_close_utc, btc4hSnap.price, output.signal_change,
     bearMarketRadar.score_0_100, bearMarketRadar.light,
@@ -1033,7 +963,6 @@ if (LOG_PAPER) {
     deribit.dvol_iv_pct ?? '', deribit.put_minus_call_skew_pts ?? '',
     smPhase, dCur.mvrv.toFixed(3), deriv.retail_ls_180d_pct ?? '',
     fngVal ?? '', supplyPL.supply_in_profit_pct ?? '',
-    hlCohorts.smart_money?.short_avg_entry_usd ?? '', hlShortProf ?? '',
     topDistributionRadar.score_0_100, topDistributionRadar.light,
   ].join(',');
   if (!existsSync(LOG_PAPER)) {
@@ -1077,7 +1006,7 @@ if (JSON_ONLY) {
   console.log(`[0B] TOP / DISTRIBUTION RADAR v2.4 (Early Warning HUD — Non-Intrusive, 1D ${tr.as_of_closed_1d})`);
   console.log(`    Lampu   : ${tr.emoji} ${tr.light} (${tr.score_0_100}/100)  ->  ${tr.summary}`);
   console.log(`    Rincian : LowVol:${mark(tc.low_vol_rally_25pts)}(25) | FailBrk:${mark(tc.failed_breakout_double_top_25pts)}(25) | DXY:${mark(tc.dxy_macro_headwind_20pts)}(20) | RSIDiv:${mark(tc.rsi_1d_bearish_div_15pts)}(15) | Heat/CMF:${mark(tc.mvrv_heat_or_cmf_dist_15pts)}(15)`);
-  console.log(`    Konteks : 60D High ${fmtUsd(tctx.high_60d_usd)} (${tctx.dist_from_60d_high_pct}%) | Vol14/60 ${tctx.vol_14d_vs_60d_ratio ?? 'n/a'}x | DXY25D ${tctx.dxy_25d_chg_pct != null ? `${tctx.dxy_25d_chg_pct >= 0 ? '+' : ''}${tctx.dxy_25d_chg_pct}%` : 'n/a'} | 1D RSI ${tctx.rsi_1d ?? 'n/a'} | HL-Short ${tctx.hl_smart_short_confirm ? 'HEAVY' : 'normal'}`);
+  console.log(`    Konteks : 60D High ${fmtUsd(tctx.high_60d_usd)} (${tctx.dist_from_60d_high_pct}%) | Vol14/60 ${tctx.vol_14d_vs_60d_ratio ?? 'n/a'}x | DXY25D ${tctx.dxy_25d_chg_pct != null ? `${tctx.dxy_25d_chg_pct >= 0 ? '+' : ''}${tctx.dxy_25d_chg_pct}%` : 'n/a'} | 1D RSI ${tctx.rsi_1d ?? 'n/a'}`);
   console.log('--------------------------------------------------------------------------------');
   console.log('[1] BUKU INVEST v2.4 (1D SMA200 ±3% + Adaptive 4Y MVRV Top Lock, MaxDD <=29%)');
   console.log(`    Rezim   : ${invRegimes[di]}  |  Aksi: ${invAction}`);
@@ -1101,15 +1030,7 @@ if (JSON_ONLY) {
   console.log(`    Wyckoff : ${r.smart_money_phase} (Skor ${r.smart_money_score_0_100}/100 | Div p${r.pure_absorption_div_pct} | Stable30D ${r.stablecoin_30d_growth_pct}% p${r.stablecoin_30d_pct})`);
   console.log(`    OKX Crwd: Funding14H ${r.okx_funding_14d_gross_pct ?? 'n/a'}% gross | Retail L/S ${r.okx_retail_ls_ratio ?? 'n/a'} (p${r.okx_retail_ls_180d_pct ?? 'n/a'}) ${deriv.retail_crowded_long ? '[CROWDED LONG!]' : ''}`);
   console.log('--------------------------------------------------------------------------------');
-  console.log('[5] CONFLUENCE INTELLIGENCE v2.4 (Hyperliquid + Supply P/L + Fear & Greed)');
-  if (hlCohorts.ok) {
-    const sm = hlCohorts.smart_money, rk = hlCohorts.rekt_traders, rt = hlCohorts.retail;
-    console.log(`    HL Smart: Short ${fmtUsd(sm.short_avg_entry_usd)} ($${sm.short_notional_m}M, ${sm.short_in_profit_pct ?? 'n/a'}% prof) | Long ${fmtUsd(sm.long_avg_entry_usd)} ($${sm.long_notional_m}M, ${sm.long_in_profit_pct ?? 'n/a'}% prof)`);
-    console.log(`    HL Rekt : Short ${fmtUsd(rk.short_avg_entry_usd)} ($${rk.short_notional_m}M) | Long ${fmtUsd(rk.long_avg_entry_usd)} ($${rk.long_notional_m}M)  ||  Retail: S ${fmtUsd(rt.short_avg_entry_usd)} / L ${fmtUsd(rt.long_avg_entry_usd)}`);
-    console.log(`    HL Prof : Sampled Short in Profit ${hlShortProf ?? 'n/a'}% vs Long in Profit ${hlCohorts.all_sampled_long_in_profit_pct ?? 'n/a'}%`);
-  } else {
-    console.log('    HL Cohrt: UNAVAILABLE');
-  }
+  console.log('[5] CONFLUENCE INTELLIGENCE v2.4 (Supply P/L + Fear & Greed + Funding)');
   console.log(`    SupplyPL: ${supplyPL.ok ? `In Profit ${supplyPL.supply_in_profit_pct}% | In Loss ${supplyPL.supply_in_loss_pct}% (${supplyPL.as_of})` : 'UNAVAILABLE'}`);
   console.log(`    Sentimen: Fear & Greed ${fngVal ?? 'n/a'}/100 (${fng.classification}) | Composite Gauge ${compositeSentiment}/100`);
   console.log(`    Squeeze : ${squeezeRisk}`);
