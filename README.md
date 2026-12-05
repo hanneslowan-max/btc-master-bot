@@ -1,16 +1,16 @@
-# BTC Master Command Bot (`v2.5`) — Public Unlimited Runner
+# BTC Master Command Bot (`v2.6`) — Public Unlimited Runner
 
-Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.5.0`** (100% API publik gratis, tanpa API key, tanpa leverage, *non-repainting closed-bar*). Dipisahkan ke repository **public** agar GitHub Actions berjalan dengan kuota **UNLIMITED gratis** tanpa memotong kuota 2.000 menit/bulan repo private.
+Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.6.0`** (100% API publik gratis, tanpa API key, tanpa leverage, *non-repainting closed-bar*). Dipisahkan ke repository **public** agar GitHub Actions berjalan dengan kuota **UNLIMITED gratis** tanpa memotong kuota 2.000 menit/bulan repo private.
 
 > **Disclaimer:** Untuk riset sistematis & jurnal *forward-paper* L9. Tidak mengeksekusi order apa pun. Bukan nasihat finansial.
 
 ---
 
-## Fitur `v2.5.0`
+## Fitur `v2.6.0`
 - **`[0]` Bear Market Radar (`0–100` + Lampu 🟢 HIJAU / 🟡 KUNING / 🟠 ORANYE / 🔴 MERAH):** `1D Supertrend(10,3)` + `1D TV-1` + `MVRV < 90D SMA & < 1D EMA50` + `1D SMA200 −3%` + *Liquidity/Stablecoin Stress*.
-- **`[0B]` Top / Distribution Radar (`v2.4`, `0–100` + Lampu 🟢 AMAN / 🟡 KUNING / 🔴 MERAH):** *Early warning* non-intrusif khusus zona dekat puncak (`≥ 88%` dari 60D High): *Low-Vol Rally* (`+25`) + *Failed Breakout / Double-Top* (`+25`) + *DXY Macro Headwind* (`+20`) + *1D RSI Bearish Divergence* (`+15`) + *MVRV Heat / CMF Distribution* (`+15`). Tidak merusak eksekusi inti `v2` (hanya HUD & alert Telegram).
+- **`[0B]` Top / Distribution Radar (`v2.4`, `0–100` + Lampu 🟢 AMAN / 🟡 KUNING / 🔴 MERAH):** *Early warning* zona puncak (`≥ 88%` dari 60D High) + pengumpan *No-FOMO Re-Entry Block* `v2.6` (tidak memaksa jual posisi terbuka, hanya memblokir re-entry FOMO baru `E1B` saat puncak distribusi).
 - **`[1]` Book 1 Invest:** `1D SMA200 ±3%` Hysteresis + `MVRV < 1.00 / < 0.85` Deep Value + Adaptive 4Y MVRV Top Lock (`>= p90`).
-- **`[2]` Book 2 Trade:** `60% Engine 1B (4H)` + `40% TV-1 (Daily 00:00 UTC) × Macro Throttle` + `Engine 2` Idle Carry Gate + opsi `--bear-gold` (`PAXGUSDT`).
+- **`[2]` Book 2 Trade (`v2.6`):** `60% Engine 1B (4H) + No-FOMO Gate (Top RED 10d | Top>=35 + Credit CRACK)` + `40% TV-1 (Daily 00:00 UTC) × Macro Throttle` + **Stateful `15%` Rebalance Band** (`-56%` trade noise, OOS MAR `1,29 → 1,52`) + `Engine 2` Idle Carry Gate + opsi `--bear-gold` (`PAXGUSDT`).
 - **`[3]` Macro Liquidity Trinity & Credit Stress HUD:** FRED (`WALCL − TGA − RRP`, `US 2Y`, `HY OAS`) + Yahoo (`DXY`, `HYG/IEF` Credit Spread Proxy, `^VIX`, `^NDX` — *Early Credit Crack vs Peak VIX Climax*, pasif non-intrusif).
 - **`[4]` Options & Smart Money Radar:** Deribit `DVOL` & `15–45D OTM Put-Call Skew` + Wyckoff `CMF 30D` + DefiLlama Stablecoins + OKX Retail `L/S`.
 - **`[5]` Confluence Intelligence (`v2.5.0`):** Real-time BTC *Supply in Profit/Loss %*, *Crypto Fear & Greed*, *Composite Sentiment*, *Short-Squeeze Risk Gauge*, **Whale Flow Monitor** (*Exchange Reserve 7D/14D + Coinbase Premium*), **US Spot BTC ETF Daily Flow HUD** (`Bitbo` `$M` harian + streak), dan **Chasing vs Technical Bounce Detector (`0/4–4/4` + OKX OI & Spot Taker)** dengan alert Telegram otomatis saat tembus `4/4 REAL CHASING BREAKOUT`.
