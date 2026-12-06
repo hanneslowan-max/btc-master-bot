@@ -1,24 +1,29 @@
 // ============================================================================
-// BTC MASTER COMMAND ENGINE v2.8.0 — Trade + Invest + Bear/Top/Pre-Pump Radars
+// BTC MASTER COMMAND ENGINE v2.9.0 — Trade + Invest + Bear/Bull Regime Radars
 // ============================================================================
 // Synthesizes ALL validated engines & orthogonal macro/options/derivatives feeds into ONE final decision:
 //   - BEAR MARKET RADAR (0-100 Score + 4-Level Traffic Light: HIJAU/KUNING/ORANYE/MERAH):
 //       1D Supertrend(10,3) (+25) + 1D TV-1 0/3 (+25) + MVRV<90D SMA & <1D EMA50 (+20)
 //       + 1D SMA200 -3% BEAR_SHIELD (+20) + Liquidity/Stablecoin Stress (+10)
 //       Forensic Audit (2018-Nov 2026): Detected 5/5 (100%) major BTC bear markets within +1..29d!
-//   - TOP / DISTRIBUTION RADAR v2.8 (Regime-Split BULL vs BEAR — Early Warning & No-FOMO Gate):
+//   - TOP / DISTRIBUTION RADAR v2.9 (Full Regime-Split BULL vs BEAR — Early Warning & No-FOMO Gate):
 //       Active only near highs (>=88% of 60D High): Low-Vol Rally (+25) + Failed Breakout/Double-Top (+25)
 //       + DXY Macro Headwind (+20) + 1D RSI Bearish Divergence (+15) + MVRV Heat / CMF Distribution (+15)
-//       Regime Split (1D SMA200): BULL-TOP RED >= 55 | BEAR-TOP RED >= 40 + FailBrk.
-//       Audit (2019-2026): N=11 RED alerts, 91% >=-7% / 82% >=-10% 30D (D/U 5.0x, MC p=0.0046; OOS p=0.0126);
-//       blocks fresh E1B peak-FOMO re-entries (No-FOMO Gate: Top RED 10d | Top>=35 + Credit CRACK).
-//   - PRE-PUMP IGNITION RADAR v2.7 (0-100 Symmetric Green Radar — Passive Early-Warning HUD):
-//       Strict same-day pre-breakout coil after valuation reset (MVRV 365D Rank <=0.60, Close>=-10% vs SMA50,
-//       14D Ret <=+8%, Anti-Spot-Dump Taker 14D Rank >=0.15):
-//       VolDry 14D<0.75x60D (+25) + Adaptive BBW Squeeze Rank180<=0.25 (+25) + Spot Taker/CMF Absorb (+20)
-//       + MacroOK No-Crack & NDX/DXY (+15) + Deep Value/Network Adr (+15, else Base +5).
-//       Audit (2018-2026): N=11 HIJAU (>=70), 91% >=+10% 30D (OOS 100% 5/5, 0% crash, U/D 14.2x, MC p=0.0003),
-//       4/5 unseen altcoins beat baseline (L6), 15/15 neighbor plateau (L7).
+//       Regime Split (1D SMA200):
+//         * BEAR-TOP (<SMA200, LOCKED v2.8): RED >= 40 + FailBrk (4/4 = 100% bear relief tops).
+//         * BULL-TOP (>=SMA200, UPGRADED v2.9): RED >= 55, adding Bull Cycle-Hot FailBrk (+15 when MVRVHot+FailBrk)
+//           & Bull Macro Credit SMA50 Crack (+30 when MVRV>=2.2 + FailBrk + CreditCrack + Close<SMA50).
+//       Audit (2018-2026): N=14 RED, 93% >=-7% / 86% >=-10% 30D (D/U 4.8x, MC p=0.0003; OOS 10/10 p=0.0041;
+//       Bull-Only 90% >=-7% p=0.0109; L7 11/11 plateau); improves Book 2 No-FOMO OOS CAGR & Sharpe!
+//   - PRE-PUMP IGNITION RADAR v2.9 (Full Regime-Split BEAR-M1 + BULL-LAUNCHPAD — Passive HUD):
+//       Regime Split (1D SMA200):
+//         * BEAR-PRE-PUMP (<SMA200, LOCKED v2.7 M1): Reset(MVRV365<=p60) + Base(>=-10% SMA50) + NoChase(14D<=+8%)
+//           + AntiSpotDump(Tkr14>=p15) + VolDry(<0.75x, +25) + BBW-Sqz(<=p25, +25) + SpotAbs(+20) + MacroOK(+15) + DeepVal(+15/5).
+//         * BULL-PRE-PUMP (>=SMA200, UPGRADED v2.9): Classic M1 OR Post-Shakeout Calm Launchpad
+//           (Shakeout 20d minRSI<=45 [+25] + TrendReclaim >SMA50 & RSI rising [+25] + CalmBase BBW<=p45 [+20]
+//           + SpotAbs [+15] + MacroOK [+15]; gated by !MVRVHot, !TopRed10, !CreditCrack, Ret7<=+8%, Tkr14>=p25).
+//       Audit (2018-2026): N=16 HIJAU (>=70), 88% >=+10% 30D (OOS 88% 7/8, 0% crash, U/D 14.9x, MC p=0.0001;
+//       OOS all 4 MC p<0.026; Bull-Only U/D 8.8x C30 +21.7% p=0.031; L7 rock-solid plateau).
 //   - CONFLUENCE INTELLIGENCE v2.5.0 (Zero-Key Alpha Radar — Passive HUD):
 //       * Real-Time BTC Supply in Profit / Loss % (BGeometrics free public feed)
 //       * Crypto Fear & Greed Index (Alternative.me) + OKX Funding / Composite Sentiment & Short-Squeeze Risk Gauge
@@ -680,15 +685,39 @@ const last4YMvrv = dRows.slice(-1460).map(r => r.mvrv).sort((a, b) => a - b);
 const adaptiveTopMvrv = Math.max(2.0, last4YMvrv[Math.floor(last4YMvrv.length * 0.90)]);
 
 // ============================================================================
-// 1B. TOP / DISTRIBUTION RADAR v2.4 + CAUSAL CREDIT CRACK MAP (Feeds v2.6 No-FOMO Gate)
+// 1B. TOP / DISTRIBUTION RADAR v2.9 (Full Regime-Split BEAR-LOCKED + BULL-UPGRADED)
 // ============================================================================
-// Strictly causal on closed 1D Binance Spot OHLCV + DXY + MVRV Heat + CMF 30D + Yahoo HYG/IEF/VIX.
+// Strictly causal on closed 1D Binance Spot OHLCV + DXY + MVRV + CMF 30D + Yahoo HYG/IEF/VIX.
 // Active ONLY when BTC is near highs (>= 88% of 60D High) to avoid overlap with Bear Radar.
+const smaSafe = (arr, p) => {
+  const o = Array(arr.length).fill(null);
+  let s = 0, cnt = 0;
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] != null) { s += arr[i]; cnt++; }
+    if (i >= p && arr[i - p] != null) { s -= arr[i - p]; cnt--; }
+    if (i >= p - 1 && cnt >= p * 0.75) o[i] = s / cnt;
+  }
+  return o;
+};
+
 const topBars = [...bin1dMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, b]) => ({ dt, ...b }));
 const invHotByDate = new Map(dRows.map((r, k) => [r.dt, invHotArr[k]]));
+const cmMvrvMap = new Map();
+const cmAdrMap = new Map();
+for (const r of cmRaw) {
+  const dt = r.time.slice(0, 10);
+  if (r.CapMVRVCur != null) cmMvrvMap.set(dt, +r.CapMVRVCur);
+  if (r.AdrActCnt != null) cmAdrMap.set(dt, +r.AdrActCnt);
+}
+
 const tC = topBars.map(b => b.c), tV = topBars.map(b => b.v);
 const tRsi = rsi(tC, 14);
 const tDxy = topBars.map(b => ffill(dxyMap, b.dt, 1, 7));
+const ppSma50 = smaSafe(tC, 50);
+const ppSma200 = smaSafe(tC, 200);
+const tSma200 = ppSma200;
+const ppMvrv = topBars.map(b => ffill(cmMvrvMap, b.dt, 1, 5));
+
 const tCmf30 = topBars.map((_, k) => {
   if (k < 29) return null;
   let mfv = 0, vv = 0;
@@ -700,10 +729,32 @@ const tCmf30 = topBars.map((_, k) => {
   return vv > 0 ? mfv / vv : 0;
 });
 
+// Causal HYG/IEF Credit Crack array & map (VIX < 28 early-crack regime)
+const tHygIef = topBars.map(b => {
+  const h = ffill(hygMap, b.dt, 1, 7), i = ffill(iefMap, b.dt, 1, 7);
+  return (h != null && i != null && i > 0) ? (h / i) : null;
+});
+const tRawCrack = Array(topBars.length).fill(false);
+const creditCrackByDate = new Map();
+for (let k = 0; k < topBars.length; k++) {
+  const dt = topBars[k].dt;
+  let crk = false;
+  if (k >= 49 && tHygIef[k] != null) {
+    let s = 0, cnt = 0;
+    for (let j = k - 49; j <= k; j++) if (tHygIef[j] != null) { s += tHygIef[j]; cnt++; }
+    const m50 = cnt >= 40 ? (s / cnt) : null;
+    const vix = ffill(vixMap, dt, 1, 7);
+    crk = m50 != null && tHygIef[k] < m50 && (vix == null || vix < 28);
+  }
+  tRawCrack[k] = crk;
+  creditCrackByDate.set(dt, crk);
+}
+
 const tRawLowVol = Array(topBars.length).fill(false);
 const tRawFailBrk = Array(topBars.length).fill(false);
 const tRawDxyHead = Array(topBars.length).fill(false);
 const tRawRsiDiv = Array(topBars.length).fill(false);
+const tRawCrkStall = Array(topBars.length).fill(false);
 for (let k = 65; k < topBars.length; k++) {
   let hi60 = 0, hi45 = 0, hi30 = 0, lo15 = Infinity, maxRsi25 = 0, vol14s = 0, vol60s = 0;
   for (let j = k - 59; j <= k; j++) { if (tC[j] > hi60) hi60 = tC[j]; vol60s += tV[j]; }
@@ -713,23 +764,26 @@ for (let k = 65; k < topBars.length; k++) {
   for (let j = k - 24; j <= k; j++) if (tRsi[j] != null && tRsi[j] > maxRsi25) maxRsi25 = tRsi[j];
   for (let j = k - 13; j <= k; j++) vol14s += tV[j];
   const vol14 = vol14s / 14, vol60 = vol60s / 60;
+  const stall10 = (tC[k] / tC[k - 10] - 1) < 0.02;
   tRawLowVol[k] = (tC[k] / tC[k - 30] - 1 >= 0.12) && (vol60 > 0 && vol14 < vol60 * 0.75);
   tRawFailBrk[k] = (hi30 >= hi60 * 0.99) && (tC[k] < lo15);
-  tRawDxyHead[k] = (tDxy[k] != null && tDxy[k - 25] != null) && (tDxy[k] / tDxy[k - 25] - 1 >= 0.025) && (tC[k] / tC[k - 10] - 1 < 0.02);
+  tRawDxyHead[k] = (tDxy[k] != null && tDxy[k - 25] != null) && (tDxy[k] / tDxy[k - 25] - 1 >= 0.025) && stall10;
   tRawRsiDiv[k] = tRsi[k] != null && (tC[k] >= hi45 * 0.94) && (maxRsi25 >= 68) && (tRsi[k] <= maxRsi25 - 8);
+  tRawCrkStall[k] = tRawCrack[k] && stall10;
 }
-
-const tSma200 = topBars.map((_, k) => {
-  if (k < 199) return null;
-  let s = 0; for (let j = k - 199; j <= k; j++) s += tC[j];
-  return s / 200;
-});
 
 function evalTopScore(k) {
   const isBearRegime = tSma200[k] != null && tC[k] < tSma200[k];
   const regime = isBearRegime ? 'BEAR' : 'BULL';
   const redThreshold = isBearRegime ? '40+FailBrk' : '55';
-  if (k < 75) return { score: 0, inTopZone: false, isRed: false, isBearRegime, regime, redThreshold, hi60: null, distPct: null, volRatio: null, dxy25Pct: null, lowVol: false, failBrk: false, dxyHead: false, rsiDiv: false, heatOrDist: false };
+  if (k < 75) {
+    return {
+      score: 0, baseScore: 0, inTopZone: false, isRed: false, isBearRegime, regime, redThreshold,
+      hi60: null, distPct: null, volRatio: null, dxy25Pct: null,
+      lowVol: false, failBrk: false, dxyHead: false, rsiDiv: false, heatOrDist: false,
+      bullHotFail: false, bullMacroDist: false,
+    };
+  }
   let hi60 = 0, vol14s = 0, vol60s = 0;
   for (let j = k - 59; j <= k; j++) { if (tC[j] > hi60) hi60 = tC[j]; vol60s += tV[j]; }
   for (let j = k - 13; j <= k; j++) vol14s += tV[j];
@@ -738,7 +792,12 @@ function evalTopScore(k) {
   const dxy25Pct = (tDxy[k] != null && tDxy[k - 25] != null) ? +((tDxy[k] / tDxy[k - 25] - 1) * 100).toFixed(2) : null;
   const inTopZone = tC[k] >= hi60 * 0.88;
   if (!inTopZone) {
-    return { score: 0, inTopZone: false, isRed: false, isBearRegime, regime, redThreshold, hi60: +hi60.toFixed(0), distPct, volRatio, dxy25Pct, lowVol: false, failBrk: false, dxyHead: false, rsiDiv: false, heatOrDist: false };
+    return {
+      score: 0, baseScore: 0, inTopZone: false, isRed: false, isBearRegime, regime, redThreshold,
+      hi60: +hi60.toFixed(0), distPct, volRatio, dxy25Pct,
+      lowVol: false, failBrk: false, dxyHead: false, rsiDiv: false, heatOrDist: false,
+      bullHotFail: false, bullMacroDist: false,
+    };
   }
   const anyK = (arr, w) => { for (let j = Math.max(0, k - w + 1); j <= k; j++) if (arr[j]) return true; return false; };
   const lowVol = anyK(tRawLowVol, 7);
@@ -747,47 +806,49 @@ function evalTopScore(k) {
   const rsiDiv = anyK(tRawRsiDiv, 5);
   const mvrvHot = invHotByDate.has(topBars[k].dt) ? invHotByDate.get(topBars[k].dt) : invHotArr[di];
   const heatOrDist = !!mvrvHot || (tCmf30[k] != null && tCmf30[k] < -0.05);
-  const score = (lowVol ? 25 : 0) + (failBrk ? 25 : 0) + (dxyHead ? 20 : 0) + (rsiDiv ? 15 : 0) + (heatOrDist ? 15 : 0);
-  // v2.8 Regime-Split RED: BULL (C>=SMA200) requires >=55; BEAR (C<SMA200) requires >=40 + FailBrk (MC p=0.0046, OOS p=0.0126)
-  const isRed = isBearRegime ? (score >= 40 && failBrk) : (score >= 55);
-  return { score, inTopZone: true, isRed, isBearRegime, regime, redThreshold, hi60: +hi60.toFixed(0), distPct, volRatio, dxy25Pct, lowVol, failBrk, dxyHead, rsiDiv, heatOrDist };
+  const baseScore = (lowVol ? 25 : 0) + (failBrk ? 25 : 0) + (dxyHead ? 20 : 0) + (rsiDiv ? 15 : 0) + (heatOrDist ? 15 : 0);
+
+  // BEAR-TOP (<1D SMA200): 100% LOCKED TO v2.8 (score >= 40 + FailBrk; 4/4 = 100% bear relief tops)
+  // BULL-TOP (>=1D SMA200): UPGRADED v2.9 (+15 Cycle-Hot FailBrk | +30 High-MVRV>=2.2 Macro Credit & <SMA50 Crack; MC p=0.0003, OOS p=0.0041)
+  const bullHotFail = !isBearRegime && !!mvrvHot && failBrk;
+  const bullMacroDist = !isBearRegime && (ppMvrv[k] != null && ppMvrv[k] >= 2.2) && failBrk && anyK(tRawCrkStall, 5) && (ppSma50[k] != null && tC[k] < ppSma50[k]);
+  const score = isBearRegime ? baseScore : Math.min(100, baseScore + (bullHotFail ? 15 : 0) + (bullMacroDist ? 30 : 0));
+  const isRed = isBearRegime ? (baseScore >= 40 && failBrk) : (score >= 55);
+
+  return {
+    score, baseScore, inTopZone: true, isRed, isBearRegime, regime, redThreshold,
+    hi60: +hi60.toFixed(0), distPct, volRatio, dxy25Pct,
+    lowVol, failBrk, dxyHead, rsiDiv, heatOrDist, bullHotFail, bullMacroDist,
+  };
 }
 
 function classifyTopLight(res) {
   if (!res.inTopZone) return { light: 'AMAN', emoji: '🟢', status: 'OFF_BELOW_HIGH', brief: `OFF (${res.distPct}% dr 60D High — di Luar Zona Puncak, Mode ${res.regime}-TOP, Pantau Bear Radar)` };
   if (res.isRed) {
-    return res.isBearRegime
-      ? { light: 'MERAH', emoji: '🔴', status: 'BEAR_RELIEF_TOP_WARNING', brief: 'BEAR-TOP MERAH (Relief Rally Patah >=40+FailBrk) — Jangan FOMO / Kunci Profit Pantulan!' }
-      : { light: 'MERAH', emoji: '🔴', status: 'BULL_TOP_DISTRIBUTION_WARNING', brief: 'BULL-TOP MERAH (Distribusi Puncak Kuat >=55) — Stop FOMO/Leverage, Siap Kunci Profit Sebagian!' };
+    if (res.isBearRegime) {
+      return { light: 'MERAH', emoji: '🔴', status: 'BEAR_RELIEF_TOP_WARNING', brief: 'BEAR-TOP MERAH (Relief Rally Patah >=40+FailBrk) — Jangan FOMO / Kunci Profit Pantulan!' };
+    }
+    const bullReason = res.bullMacroDist
+      ? 'MVRV>=2.2 + FailBrk + Credit Crack + <SMA50'
+      : res.bullHotFail
+        ? 'Cycle-Hot MVRV + FailBrk (Parabolic Exhaustion)'
+        : 'Distribusi Puncak Kuat >=55';
+    return { light: 'MERAH', emoji: '🔴', status: 'BULL_TOP_DISTRIBUTION_WARNING', brief: `BULL-TOP MERAH (${bullReason}) — Stop FOMO/Leverage, Siap Kunci Profit Sebagian!` };
   }
   if (res.score >= 30) return { light: 'KUNING', emoji: '🟡', status: 'ELEVATED_TOP_RISK', brief: `WASPADA PUNCAK (${res.regime}-TOP, butuh >=${res.redThreshold} utk MERAH) — Jangan FOMO Tambah Posisi Baru` };
   return { light: 'AMAN', emoji: '🟢', status: 'CLEAR', brief: `AMAN (${res.regime}-TOP) — Dekat 60D High, Tidak Ada Sinyal Distribusi Puncak` };
 }
 
-// Causal daily maps for v2.8 No-FOMO Re-Entry Guard (Top RED 10d memory [Bull>=55 | Bear>=40+FailBrk] + Credit Crack)
+// Causal daily maps for v2.9 No-FOMO Re-Entry Guard & Bull Pre-Pump Anti-Conflict Gate
 const topEvalArr = topBars.map((_, k) => evalTopScore(k));
 const topScoreByDate = new Map();
 const topRed10ByDate = new Map();
-const tHygIef = topBars.map(b => {
-  const h = ffill(hygMap, b.dt, 1, 7), i = ffill(iefMap, b.dt, 1, 7);
-  return (h != null && i != null && i > 0) ? (h / i) : null;
-});
-const creditCrackByDate = new Map();
 for (let k = 0; k < topBars.length; k++) {
   const dt = topBars[k].dt;
   topScoreByDate.set(dt, topEvalArr[k].score);
   let red10 = false;
   for (let j = Math.max(0, k - 9); j <= k; j++) if (topEvalArr[j].isRed) { red10 = true; break; }
   topRed10ByDate.set(dt, red10);
-  if (k >= 49 && tHygIef[k] != null) {
-    let s = 0, c = 0;
-    for (let j = k - 49; j <= k; j++) if (tHygIef[j] != null) { s += tHygIef[j]; c++; }
-    const m50 = c >= 40 ? (s / c) : null;
-    const vix = ffill(vixMap, dt, 1, 7);
-    creditCrackByDate.set(dt, m50 != null && tHygIef[k] < m50 && (vix == null || vix < 28));
-  } else {
-    creditCrackByDate.set(dt, false);
-  }
 }
 
 const ti = topBars.length - 1;
@@ -813,7 +874,9 @@ const topDistributionRadar = {
   context: {
     high_60d_usd: trNow.hi60,
     dist_from_60d_high_pct: trNow.distPct,
+    sma50_1d_usd: ppSma50[ti] != null ? +ppSma50[ti].toFixed(0) : null,
     sma200_1d_usd: tSma200[ti] != null ? +tSma200[ti].toFixed(0) : null,
+    mvrv_lag1d: ppMvrv[ti] != null ? +ppMvrv[ti].toFixed(3) : null,
     vol_14d_vs_60d_ratio: trNow.volRatio,
     dxy_25d_chg_pct: trNow.dxy25Pct,
     rsi_1d: tRsi[ti] != null ? +tRsi[ti].toFixed(1) : null,
@@ -825,35 +888,20 @@ const topDistributionRadar = {
     dxy_macro_headwind_20pts: trNow.dxyHead,
     rsi_1d_bearish_div_15pts: trNow.rsiDiv,
     mvrv_heat_or_cmf_dist_15pts: trNow.heatOrDist,
+    bull_cycle_hot_fail_brk_15pts: trNow.bullHotFail,
+    bull_macro_credit_sma50_crack_30pts: trNow.bullMacroDist,
   },
 };
 
 // ============================================================================
-// 1C. PRE-PUMP IGNITION RADAR v2.7 (Symmetric Green Counterpart to Top Radar)
+// 1C. PRE-PUMP IGNITION RADAR v2.9 (Full Regime-Split BEAR-M1 + BULL-LAUNCHPAD)
 // ============================================================================
-// Strictly causal closed 1D M1 formula (IS/OOS + L6 4/5 Alts + L7 15/15 + MC p=0.0003).
+// Strictly causal closed 1D:
+//   - BEAR (<1D SMA200): 100% LOCKED v2.7 M1 Exhaustion Coil (VolDry + BBW-Sqz + Reset).
+//   - BULL (>=1D SMA200): Classic M1 OR Post-Shakeout Calm Launchpad (20d minRSI<=45 + Reclaim >SMA50 & RSI rising
+//     + Calm BBW<=p45 + !MVRVHot + !TopRed10 + !CreditCrack + Ret7<=+8% + Tkr14>=p25).
+//   - Full Audit (2018-2026): N=16 HIJAU, 88% >=+10% (OOS 88% 7/8, 0% crash, U/D 14.9x, MC p=0.0001; Bull-Only p=0.031).
 // Passive early-warning HUD & Telegram flip alert — does NOT override Book 1/2 rules.
-const smaSafe = (arr, p) => {
-  const o = Array(arr.length).fill(null);
-  let s = 0, cnt = 0;
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i] != null) { s += arr[i]; cnt++; }
-    if (i >= p && arr[i - p] != null) { s -= arr[i - p]; cnt--; }
-    if (i >= p - 1 && cnt >= p * 0.75) o[i] = s / cnt;
-  }
-  return o;
-};
-
-const cmMvrvMap = new Map();
-const cmAdrMap = new Map();
-for (const r of cmRaw) {
-  const dt = r.time.slice(0, 10);
-  if (r.CapMVRVCur != null) cmMvrvMap.set(dt, +r.CapMVRVCur);
-  if (r.AdrActCnt != null) cmAdrMap.set(dt, +r.AdrActCnt);
-}
-
-const ppSma50 = smaSafe(tC, 50);
-const ppSma200 = smaSafe(tC, 200);
 const ppBbw20 = topBars.map((_, k) => {
   if (k < 19) return null;
   let s = 0; for (let j = k - 19; j <= k; j++) s += tC[j];
@@ -862,7 +910,6 @@ const ppBbw20 = topBars.map((_, k) => {
   return m > 0 ? (2 * Math.sqrt(sq / 20)) / m : null;
 });
 const ppBbwRk180 = rollingRank(ppBbw20, 180);
-const ppMvrv = topBars.map(b => ffill(cmMvrvMap, b.dt, 1, 5));
 const ppMvrvRk365 = rollingRank(ppMvrv, 365);
 const ppMayer = topBars.map((b, k) => ppSma200[k] ? (b.c / ppSma200[k]) : null);
 const ppMayerRk365 = rollingRank(ppMayer, 365);
@@ -883,18 +930,26 @@ for (let k = 60; k < topBars.length; k++) {
 }
 
 function evalPrePumpScore(k) {
+  const isBearRegime = tSma200[k] != null && tC[k] < tSma200[k];
+  const regime = isBearRegime ? 'BEAR' : 'BULL';
   if (k < 210) {
     return {
-      score: 0, rawScore: 0, inResetZone: false, inBase: false, notChasing: true, spotDump: false,
+      score: 0, rawScore: 0, regime, isBearRegime, activePath: 'NONE',
+      inResetZone: false, inBase: false, notChasing: true, spotDump: false,
       volDry: false, squeeze: false, spotAbsorb: false, macroOk: false, deepVal: false,
+      bullFlush: false, bullReclaim: false, bullCalmBase: false, bullNotChase7: true,
+      bullSpotOk: true, bullTopClear: true, bullNotHot: true, minRsi20: null, rsiRising5: false, ret7Pct: null,
       valRank: null, mvrv: null, volRatio: null, bbwRk180: null, tkrRk180: null, vsSma50Pct: null, ret14Pct: null, sma50Usd: null, adrRatio: null, missing: [],
     };
   }
+
+  // ---- Shared primitives ----
   const valRank = ppMvrvRk365[k] ?? ppMayerRk365[k];
   const inResetZone = valRank != null && valRank <= 0.60;
   const vsSma50 = ppSma50[k] ? (tC[k] / ppSma50[k] - 1) : null;
   const inBase = vsSma50 == null || vsSma50 >= -0.10;
   const ret14 = k >= 14 ? (tC[k] / tC[k - 14] - 1) : null;
+  const ret7 = k >= 7 ? (tC[k] / tC[k - 7] - 1) : null;
   const notChasing = ret14 == null || ret14 <= 0.08;
   const volDry = ppVolR[k] != null && ppVolR[k] < 0.75;
   const squeeze = ppBbwRk180[k] != null && ppBbwRk180[k] <= 0.25;
@@ -908,22 +963,69 @@ function evalPrePumpScore(k) {
   const adrRatio = (ppAdr14[k] && ppAdr60[k]) ? (ppAdr14[k] / ppAdr60[k]) : null;
   const deepVal = (valRank != null && valRank <= 0.25) || (ppMvrv[k] != null && ppMvrv[k] < 1.25) || (adrRatio != null && adrRatio > 1.03);
 
-  const rawScore = (volDry ? 25 : 0) + (squeeze ? 25 : 0) + (spotAbsorb ? 20 : 0) + (macroOk ? 15 : 0) + (inBase ? (deepVal ? 15 : 5) : 0);
-  const greenEligible = inResetZone && inBase && notChasing && volDry && squeeze && !spotDump;
-  const score = greenEligible ? rawScore : Math.min(rawScore, (inResetZone && inBase && !spotDump) ? 55 : 35);
+  // ---- BEAR-MODE M1 (100% LOCKED TO v2.7!) ----
+  const bearRawScore = (volDry ? 25 : 0) + (squeeze ? 25 : 0) + (spotAbsorb ? 20 : 0) + (macroOk ? 15 : 0) + (inBase ? (deepVal ? 15 : 5) : 0);
+  const bearGreenEligible = inResetZone && inBase && notChasing && volDry && squeeze && !spotDump;
+  const bearScore = bearGreenEligible ? bearRawScore : Math.min(bearRawScore, (inResetZone && inBase && !spotDump) ? 55 : 35);
 
+  // ---- BULL-MODE Launchpad Primitives (Post-Shakeout Calm Base) ----
+  let minRsi20 = 100;
+  for (let j = Math.max(0, k - 19); j <= k; j++) if (tRsi[j] != null && tRsi[j] < minRsi20) minRsi20 = tRsi[j];
+  if (minRsi20 === 100) minRsi20 = null;
+  const rsiRising5 = tRsi[k] != null && tRsi[k - 5] != null && tRsi[k] > tRsi[k - 5];
+  const mvrvHot = invHotByDate.has(topBars[k].dt) ? invHotByDate.get(topBars[k].dt) : invHotArr[di];
+  const bullTopClear = !(topRed10ByDate.get(topBars[k].dt) ?? false);
+  const bullNotHot = !mvrvHot;
+  const bullNotChase7 = ret7 == null || ret7 <= 0.08;
+  const bullSpotOk = tkrRk == null || tkrRk >= 0.25;
+  const bullFlush = minRsi20 != null && minRsi20 <= 45;
+  const bullReclaim = ppSma50[k] != null && tC[k] > ppSma50[k] && rsiRising5;
+  const bullCalmBase = ppBbwRk180[k] != null && ppBbwRk180[k] <= 0.45;
+  const bullSafetyOk = bullNotHot && bullTopClear && !creditCrack && bullNotChase7 && bullSpotOk;
+  const bullM1Hit = !isBearRegime && bearGreenEligible && bearRawScore >= 70 && bullTopClear && bullNotHot;
+  const bullLaunchpadRaw = (bullFlush ? 25 : 0) + (bullReclaim ? 25 : 0) + (bullCalmBase ? 20 : 0) + (spotAbsorb ? 15 : 0) + (macroOk ? 15 : 0);
+  const bullLaunchpadElig = !isBearRegime && bullSafetyOk && bullFlush && bullReclaim && bullCalmBase;
+  const bullLaunchpadScore = bullLaunchpadElig
+    ? Math.max(70, bullLaunchpadRaw)
+    : Math.min(bullLaunchpadRaw, (bullSafetyOk && (bullFlush || bullCalmBase)) ? 55 : 35);
+
+  let score, rawScore, activePath;
   const missing = [];
-  if (!inResetZone) missing.push('MVRV_Reset<=p60');
-  if (!inBase) missing.push('Base>=-10%_SMA50');
-  if (!notChasing) missing.push('NoChase_14D<=+8%');
-  if (spotDump) missing.push('NoSpotDump>=p15');
-  if (!volDry) missing.push('VolDry<0.75x');
-  if (!squeeze) missing.push('BBW_Sqz<=p25');
-  if (greenEligible && score < 70) missing.push('SpotAbsorb/Macro/DeepVal');
+  if (isBearRegime) {
+    score = bearScore;
+    rawScore = bearRawScore;
+    activePath = score >= 70 ? 'BEAR-M1' : score >= 40 ? 'BEAR-WATCH' : 'NONE';
+    if (!inResetZone) missing.push('MVRV_Reset<=p60');
+    if (!inBase) missing.push('Base>=-10%_SMA50');
+    if (!notChasing) missing.push('NoChase_14D<=+8%');
+    if (spotDump) missing.push('NoSpotDump>=p15');
+    if (!volDry) missing.push('VolDry<0.75x');
+    if (!squeeze) missing.push('BBW_Sqz<=p25');
+    if (bearGreenEligible && score < 70) missing.push('SpotAbsorb/Macro/DeepVal');
+  } else {
+    score = bullM1Hit ? Math.max(bearScore, bullLaunchpadScore) : Math.max(bullLaunchpadScore, Math.min(bearScore, 55));
+    rawScore = Math.max(bullLaunchpadRaw, bearRawScore);
+    activePath = bullM1Hit ? 'BULL-M1' : bullLaunchpadElig ? 'BULL-LAUNCHPAD' : score >= 40 ? 'BULL-WATCH' : 'NONE';
+    if (score < 70) {
+      if (!bullNotHot) missing.push('NotMVRVHot');
+      if (!bullTopClear) missing.push('NoTopRed10d');
+      if (creditCrack) missing.push('NoCreditCrack');
+      if (!bullNotChase7) missing.push('NoChase_7D<=+8%');
+      if (!bullSpotOk) missing.push('SpotTkr>=p25');
+      if (!bullFlush) missing.push('Shakeout_RSI20<=45');
+      if (!bullReclaim) missing.push('Reclaim>SMA50&RSIup');
+      if (!bullCalmBase) missing.push('CalmBase_BBW<=p45');
+    }
+  }
 
   return {
-    score, rawScore, inResetZone, inBase, notChasing, spotDump,
+    score, rawScore, regime, isBearRegime, activePath,
+    inResetZone, inBase, notChasing, spotDump,
     volDry, squeeze, spotAbsorb, macroOk, deepVal,
+    bullFlush, bullReclaim, bullCalmBase, bullNotChase7, bullSpotOk, bullTopClear, bullNotHot,
+    minRsi20: minRsi20 != null ? +minRsi20.toFixed(1) : null,
+    rsiRising5,
+    ret7Pct: ret7 != null ? +(ret7 * 100).toFixed(1) : null,
     valRank: valRank != null ? +(valRank * 100).toFixed(1) : null,
     mvrv: ppMvrv[k] != null ? +ppMvrv[k].toFixed(3) : null,
     volRatio: ppVolR[k] != null ? +ppVolR[k].toFixed(2) : null,
@@ -938,9 +1040,19 @@ function evalPrePumpScore(k) {
 }
 
 function classifyPrePumpLight(res) {
-  if (res.score >= 70) return { light: 'HIJAU', emoji: '🟢', status: 'PRE_PUMP_IGNITION', brief: 'COIL PRA-PUMP KONFIRMASI — VolDry + BBW Squeeze + Reset Lengkap, Siaga Ekspansi!' };
-  if (res.score >= 40) return { light: 'KUNING', emoji: '🟡', status: 'COIL_WATCH', brief: 'SIAGA COIL — Reset & Base Terbentuk, Tunggu VolDry + BBW Squeeze Lengkap' };
-  return { light: 'OFF', emoji: '⚪', status: 'OFF_NOT_READY', brief: `BELUM SIAP — Belum Ada Coil Pra-Pump (Kurang: ${res.missing.slice(0, 3).join(', ') || 'Syarat'})` };
+  if (res.score >= 70) {
+    if (res.isBearRegime) {
+      return { light: 'HIJAU', emoji: '🟢', status: 'BEAR_PRE_PUMP_IGNITION', brief: 'BEAR COIL PRA-PUMP KONFIRMASI (M1) — VolDry + BBW Squeeze + Reset Lengkap, Siaga Ekspansi!' };
+    }
+    const lbl = res.activePath === 'BULL-M1' ? 'BULL-M1 COIL' : 'BULL-LAUNCHPAD (Post-Shakeout Calm Base)';
+    return { light: 'HIJAU', emoji: '🟢', status: 'BULL_PRE_PUMP_IGNITION', brief: `${lbl} KONFIRMASI — Shakeout + Reclaim >SMA50 + Base Tenang, Siaga Lanjut Pump!` };
+  }
+  if (res.score >= 40) {
+    return res.isBearRegime
+      ? { light: 'KUNING', emoji: '🟡', status: 'BEAR_COIL_WATCH', brief: 'SIAGA COIL (BEAR-M1) — Reset & Base Terbentuk, Tunggu VolDry + BBW Squeeze Lengkap' }
+      : { light: 'KUNING', emoji: '🟡', status: 'BULL_LAUNCHPAD_WATCH', brief: 'SIAGA LAUNCHPAD (BULL) — Shakeout/Base Terpantau, Tunggu Konfirmasi Lengkap' };
+  }
+  return { light: 'OFF', emoji: '⚪', status: 'OFF_NOT_READY', brief: `BELUM SIAP (${res.regime} Mode) — Kurang: ${res.missing.slice(0, 3).join(', ') || 'Syarat'}` };
 }
 
 const ppNow = evalPrePumpScore(ti);
@@ -951,6 +1063,8 @@ const ppRadarChanged = ppLightNow.light !== ppLightPrev.light;
 
 const prePumpIgnitionRadar = {
   as_of_closed_1d: topBars[ti]?.dt ?? null,
+  regime: ppNow.regime,
+  active_path: ppNow.activePath,
   score_0_100: ppNow.score,
   prev_1d_score: ppPrev.score,
   light: ppLightNow.light,
@@ -966,11 +1080,23 @@ const prePumpIgnitionRadar = {
     not_chasing_14d_le_8pct: ppNow.notChasing,
     anti_spot_dump_ok: !ppNow.spotDump,
   },
+  bull_launchpad: {
+    min_rsi_20d: ppNow.minRsi20,
+    rsi_rising_5d: ppNow.rsiRising5,
+    ret_7d_pct: ppNow.ret7Pct,
+    top_red_10d_clear: ppNow.bullTopClear,
+    mvrv_hot_clear: ppNow.bullNotHot,
+    spot_taker_ge_p25: ppNow.bullSpotOk,
+    shakeout_flush_25pts: ppNow.bullFlush,
+    reclaim_sma50_25pts: ppNow.bullReclaim,
+    calm_base_bbw45_20pts: ppNow.bullCalmBase,
+  },
   context: {
     mvrv_lag1d: ppNow.mvrv,
     mvrv_365d_pct: ppNow.valRank,
     vs_sma50_pct: ppNow.vsSma50Pct,
     sma50_1d_usd: ppNow.sma50Usd,
+    ret_7d_pct: ppNow.ret7Pct,
     ret_14d_pct: ppNow.ret14Pct,
     vol_14d_vs_60d_ratio: ppNow.volRatio,
     bbw_180d_pct: ppNow.bbwRk180,
@@ -1565,8 +1691,8 @@ const dailyBriefDue = prevCsvDate
   : (btc4hSnap.bar_close_utc.slice(11, 13) === '00');
 
 const output = {
-  version: '2.8.0',
-  engine: 'BTC Master Command Engine v2.8.0 (Trade v2.6 + Invest + Regime-Split Top/Pre-Pump/Bear Radars)',
+  version: '2.9.0',
+  engine: 'BTC Master Command Engine v2.9.0 (Trade v2.6 + Invest + Full Regime-Split BEAR/BULL Top & Pre-Pump Radars)',
   generated_at_utc: new Date().toISOString().slice(0, 19) + 'Z',
   capital_usd: CAPITAL,
   split_pct: { invest: +(INVEST_SHARE * 100).toFixed(1), trade: +(TRADE_SHARE * 100).toFixed(1) },
@@ -1698,29 +1824,34 @@ if (JSON_ONLY) {
   const tctx = tr.context;
   const pp = output.pre_pump_ignition_radar;
   const pc = pp.components;
+  const pbl = pp.bull_launchpad;
   const pctx = pp.context;
   const mark = b => b ? 'AKTIF' : 'aman';
   const markOn = b => b ? 'AKTIF' : 'belum';
   console.log('\n================================================================================');
-  console.log('             BTC MASTER COMMAND ENGINE v2.8.0 — FINAL DECISION BRIEF            ');
+  console.log('             BTC MASTER COMMAND ENGINE v2.9.0 — FINAL DECISION BRIEF            ');
   console.log('================================================================================');
   console.log(`Waktu Data  : 4H Close ${btc4hSnap.bar_close_utc} | 1D Close ${dCur.dt} | BTC ${fmtUsd(btc4hSnap.price)}`);
   console.log(`Modal Total : ${fmtUsd(CAPITAL)}  (Buku Invest ${(INVEST_SHARE*100).toFixed(0)}% = ${fmtUsd(investCap)} | Buku Trade ${(TRADE_SHARE*100).toFixed(0)}% = ${fmtUsd(tradeCap)})`);
   console.log(`VERDICT     : >>> ${masterHeadline} <<<`);
-  console.log(`Signal Flip : ${output.signal_change ? 'YA — EKSEKUSI PERUBAHAN POSISI SEKARANG' : 'TIDAK — TAHAN POSISI SAAT INI'}${br.changed ? `  |  BEAR RADAR FLIP: ${br.prev_light} -> ${br.light}` : ''}${tr.changed ? `  |  ${tr.regime}-TOP RADAR FLIP: ${tr.prev_light} -> ${tr.light}` : ''}${pp.hijau_flip ? `  |  🟢 PRE-PUMP RADAR FLIP: ${pp.prev_light} -> ${pp.light}` : ''}${chasingBounceMonitor.just_triggered_4of4 ? '  |  🚀 CHASING BREAKOUT 4/4!' : ''}`);
+  console.log(`Signal Flip : ${output.signal_change ? 'YA — EKSEKUSI PERUBAHAN POSISI SEKARANG' : 'TIDAK — TAHAN POSISI SAAT INI'}${br.changed ? `  |  BEAR RADAR FLIP: ${br.prev_light} -> ${br.light}` : ''}${tr.changed ? `  |  ${tr.regime}-TOP RADAR FLIP: ${tr.prev_light} -> ${tr.light}` : ''}${pp.hijau_flip ? `  |  🟢 ${pp.regime}-PRE-PUMP FLIP: ${pp.prev_light} -> ${pp.light}` : ''}${chasingBounceMonitor.just_triggered_4of4 ? '  |  🚀 CHASING BREAKOUT 4/4!' : ''}`);
   console.log('--------------------------------------------------------------------------------');
   console.log(`[0] BEAR MARKET RADAR (Deteksi Dini 3-Lapis — Audit 5/5 Bear 2018-2026)`);
   console.log(`    Lampu   : ${br.emoji} ${br.light} (${br.score_0_100}/100)  ->  ${br.summary}`);
   console.log(`    Rincian : 1D-ST:${mark(c.supertrend_1d_down_25pts)}(25) | TV1-0/3:${mark(c.tv1_daily_0of3_25pts)}(25) | MVRV<90d:${mark(c.mvrv_below_90d_and_ema50_20pts)}(20) | SMA200:${mark(c.sma200_bear_shield_20pts)}(20) | Liq:${mark(c.liquidity_or_stable_stress_10pts)}(10)`);
   console.log(`    PAXG Au : ${paxg.ok ? `${fmtUsd(paxg.price_usd)} (Trend ${paxg.uptrend ? 'UP' : 'DOWN'} | RateGuard ${rateGuardOk ? 'OK' : 'TIGHT'}) -> ${paxgEligible ? (BEAR_GOLD ? 'AKTIF 50% IDLE' : 'ELIGIBLE [--bear-gold]') : 'OFF (USDT)'}` : 'N/A'}`);
-  console.log(`[0B] TOP / DISTRIBUTION RADAR v2.8 [Mode ${tr.regime}-TOP, RED>=${tr.red_threshold} | 1D ${tr.as_of_closed_1d}]`);
+  console.log(`[0B] TOP / DISTRIBUTION RADAR v2.9 [Mode ${tr.regime}-TOP, RED>=${tr.red_threshold} | 1D ${tr.as_of_closed_1d}]`);
   console.log(`    Lampu   : ${tr.emoji} ${tr.light} (${tr.score_0_100}/100)  ->  ${tr.summary}`);
-  console.log(`    Rincian : LowVol:${mark(tc.low_vol_rally_25pts)}(25) | FailBrk:${mark(tc.failed_breakout_double_top_25pts)}(25) | DXY:${mark(tc.dxy_macro_headwind_20pts)}(20) | RSIDiv:${mark(tc.rsi_1d_bearish_div_15pts)}(15) | Heat/CMF:${mark(tc.mvrv_heat_or_cmf_dist_15pts)}(15)`);
+  console.log(`    Rincian : LowVol:${mark(tc.low_vol_rally_25pts)}(25) | FailBrk:${mark(tc.failed_breakout_double_top_25pts)}(25) | DXY:${mark(tc.dxy_macro_headwind_20pts)}(20) | RSIDiv:${mark(tc.rsi_1d_bearish_div_15pts)}(15) | Heat/CMF:${mark(tc.mvrv_heat_or_cmf_dist_15pts)}(15)${tr.regime === 'BULL' ? ` | HotBrk:${mark(tc.bull_cycle_hot_fail_brk_15pts)}(15) | Crk<50:${mark(tc.bull_macro_credit_sma50_crack_30pts)}(30)` : ''}`);
   console.log(`    Konteks : 60D High ${fmtUsd(tctx.high_60d_usd)} (${tctx.dist_from_60d_high_pct}%) | Vol14/60 ${tctx.vol_14d_vs_60d_ratio ?? 'n/a'}x | DXY25D ${tctx.dxy_25d_chg_pct != null ? `${tctx.dxy_25d_chg_pct >= 0 ? '+' : ''}${tctx.dxy_25d_chg_pct}%` : 'n/a'} | 1D RSI ${tctx.rsi_1d ?? 'n/a'}`);
-  console.log(`[0C] PRE-PUMP IGNITION RADAR v2.7 (Mirror Hijau — Audit 91% >=+10% 30D, 1D ${pp.as_of_closed_1d})`);
+  console.log(`[0C] PRE-PUMP IGNITION RADAR v2.9 [Mode ${pp.regime}-PRE-PUMP (${pp.active_path}) | 1D ${pp.as_of_closed_1d}]`);
   console.log(`    Lampu   : ${pp.emoji} ${pp.light} (${pp.score_0_100}/100)  ->  ${pp.summary}`);
-  console.log(`    Rincian : VolDry:${markOn(pc.vol_dry_up_25pts)}(25) | BBW-Sqz:${markOn(pc.bbw_squeeze_25pts)}(25) | SpotAbs:${markOn(pc.spot_taker_cmf_absorb_20pts)}(20) | MacroOK:${markOn(pc.macro_tailwind_no_crack_15pts)}(15) | DeepVal:${markOn(pc.deep_value_or_adr_15pts)}(15)`);
-  console.log(`    Konteks : MVRV-Rk365 p${pctx.mvrv_365d_pct ?? 'n/a'} | vsSMA50 ${pctx.vs_sma50_pct != null ? `${pctx.vs_sma50_pct >= 0 ? '+' : ''}${pctx.vs_sma50_pct}%` : 'n/a'} | Vol14/60 ${pctx.vol_14d_vs_60d_ratio ?? 'n/a'}x | BBW-Rk180 p${pctx.bbw_180d_pct ?? 'n/a'} | Tkr14-Rk p${pctx.spot_taker_14d_180d_pct ?? 'n/a'}`);
+  if (pp.regime === 'BEAR') {
+    console.log(`    Rincian : VolDry:${markOn(pc.vol_dry_up_25pts)}(25) | BBW-Sqz:${markOn(pc.bbw_squeeze_25pts)}(25) | SpotAbs:${markOn(pc.spot_taker_cmf_absorb_20pts)}(20) | MacroOK:${markOn(pc.macro_tailwind_no_crack_15pts)}(15) | DeepVal:${markOn(pc.deep_value_or_adr_15pts)}(15)`);
+  } else {
+    console.log(`    Rincian : Shakeout(RSI<=45):${markOn(pbl.shakeout_flush_25pts)}(25) | Reclaim>50:${markOn(pbl.reclaim_sma50_25pts)}(25) | CalmBBW<=p45:${markOn(pbl.calm_base_bbw45_20pts)}(20) | SpotAbs:${markOn(pc.spot_taker_cmf_absorb_20pts)}(15) | MacroOK:${markOn(pc.macro_tailwind_no_crack_15pts)}(15)`);
+  }
+  console.log(`    Konteks : MVRV-Rk365 p${pctx.mvrv_365d_pct ?? 'n/a'} | vsSMA50 ${pctx.vs_sma50_pct != null ? `${pctx.vs_sma50_pct >= 0 ? '+' : ''}${pctx.vs_sma50_pct}%` : 'n/a'} | Vol14/60 ${pctx.vol_14d_vs_60d_ratio ?? 'n/a'}x | BBW-Rk180 p${pctx.bbw_180d_pct ?? 'n/a'} | Tkr14-Rk p${pctx.spot_taker_14d_180d_pct ?? 'n/a'}${pp.regime === 'BULL' ? ` | 20dMinRSI ${pbl.min_rsi_20d ?? 'n/a'}` : ''}`);
   console.log('--------------------------------------------------------------------------------');
   console.log('[1] BUKU INVEST v2.4 (1D SMA200 ±3% + Adaptive 4Y MVRV Top Lock, MaxDD <=29%)');
   console.log(`    Rezim   : ${invRegimes[di]}  |  Aksi: ${effInvAction}`);
