@@ -1932,6 +1932,7 @@ const output = {
   },
   next_action_triggers_usd: triggers,
 };
+output.telegram_html = formatTelegramHtml(output);
 
 // Optional L9 Forward-Paper CSV Auto-Journal (idempotent by 4H bar_close_utc)
 if (LOG_PAPER && !asOfDate) {
@@ -2057,6 +2058,253 @@ if (!opts.silent) {
 }
 
   return output;
+}
+
+export function formatTelegramHtml(o) {
+  const esc = s => String(s ?? 'n/a').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const usd = x => (x == null || Number.isNaN(+x)) ? 'n/a' : '$' + Math.round(+x).toLocaleString('en-US');
+  const sgn = (x, suf = '', d = 1) => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : ''}${(+x).toFixed(d)}${suf}`;
+  const mUsd = x => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : '-'}$${Math.round(Math.abs(+x)).toLocaleString('en-US')}M`;
+  const kBtc = x => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : ''}${(+x / 1000).toFixed(1)}k`;
+
+  const br = o.bear_market_radar;
+  const tr = o.top_distribution_radar;
+  const pp = o.pre_pump_ignition_radar;
+  const b1 = o.book_1_invest_v2;
+  const b2 = o.book_2_trade_v2;
+  const mac = o.macro_liquidity_trinity;
+  const opt = o.options_and_smart_money_radar;
+  const ci = o.confluence_intelligence;
+  const alloc = o.combined_allocation_usd;
+  const trg = o.next_action_triggers_usd;
+  const paxg = o.paxg_safe_haven;
+
+  // 1. Dynamic Header based on exact trigger reason
+  let header = `📊 <b>DAILY BRIEF — BTC MASTER v${esc(o.version)}</b>`;
+  if (o.signal_change) {
+    header = `🚨 <b>SIGNAL FLIP — BTC MASTER v${esc(o.version)}</b>`;
+  } else if (pp.hijau_flip) {
+    header = `🟢 <b>${esc(pp.regime)}-PRE-PUMP FLIP (${esc(pp.prev_light)} → ${esc(pp.light)})</b>`;
+  } else if (ci.chasing_bounce_monitor?.just_triggered_4of4) {
+    header = `🚀 <b>REAL CHASING BREAKOUT 4/4 — v${esc(o.version)}</b>`;
+  } else if (tr.changed) {
+    header = `⚠️ <b>${esc(tr.regime)}-TOP RADAR FLIP (${esc(tr.prev_light)} → ${esc(tr.light)})</b>`;
+  } else if (br.changed) {
+    header = `📡 <b>BEAR RADAR FLIP (${esc(br.prev_light)} → ${esc(br.light)})</b>`;
+  }
+
+  // Human-readable Bahasa Indonesia labels
+  const invMap = {
+    DEEP_VALUE_EXTREME: 'Deep Value Ekstrem',
+    DEEP_VALUE_ACCUM: 'Deep Value Akumulasi',
+    ADAPTIVE_CYCLE_TOP_LOCK: 'Kunci Puncak Siklus',
+    BULL_EXPANSION: 'Bull Expansion',
+    BEAR_SHIELD: 'Bear Shield (Cash)',
+  };
+  const bearMap = {
+    CONFIRMED_BEAR: 'Bear Terkonfirmasi',
+    EARLY_BEAR_WARNING: 'Peringatan Bear Dini',
+    TOP_HEAT_WARNING: 'Zona Panas Puncak',
+    CAUTION_PULLBACK: 'Waspada Koreksi',
+    BULL_CLEAR: 'Bull Bersih',
+  };
+  const topMap = {
+    OFF_BELOW_HIGH: 'Luar Zona Puncak',
+    BEAR_RELIEF_TOP_WARNING: 'Puncak Pantulan Bear!',
+    BULL_TOP_DISTRIBUTION_WARNING: 'Distribusi Puncak Bull!',
+    ELEVATED_TOP_RISK: 'Waspada Puncak',
+    CLEAR: 'Aman di Dekat High',
+  };
+  const ppMap = {
+    BEAR_PRE_PUMP_IGNITION: 'COIL PRA-PUMP SIAP!',
+    BULL_PRE_PUMP_IGNITION: 'BULL LAUNCHPAD SIAP!',
+    BEAR_COIL_WATCH: 'Siaga Coil',
+    BULL_LAUNCHPAD_WATCH: 'Siaga Launchpad',
+    OFF_NOT_READY: 'Belum Siap',
+  };
+  const wyckMap = {
+    ACTIVE_ACCUMULATION: 'Akumulasi Aktif',
+    STEALTH_ABSORPTION: 'Serapan Diam-diam',
+    STEALTH_DISTRIBUTION: 'Distribusi Diam-diam',
+    NET_DISTRIBUTION: 'Distribusi Bersih',
+    NEUTRAL: 'Netral',
+  };
+  const crMap = {
+    PEAK_VIX_CLIMAX: 'Peak VIX Climax',
+    EARLY_CREDIT_CRACK: ci.macro_credit_stress?.ndx_below_sma50 ? 'Early Credit+Tech Crack' : 'Early Credit Crack',
+    EQUITY_CAUTION: 'Waspada Saham/VIX',
+    RISK_ON_CALM: 'Risk-On Tenang',
+    UNAVAILABLE: 'n/a',
+  };
+  const wfMap = {
+    DOUBLE_DUMP_INFLOW: 'Double-Dump Inflow (Pisau Jatuh)',
+    INFLOW_SURGE: 'Deposit Bursa Tinggi',
+    US_SPOT_DISCOUNT: 'Diskon Coinbase (US Jualan)',
+    NET_DRAIN_ACCUM: 'Penarikan Bursa + Value',
+    NET_DRAIN_NON_VALUE: 'Penarikan Bursa',
+    NEUTRAL_MIXED: 'Netral',
+  };
+  const etfMap = {
+    HEAVY_OUTFLOW: 'Heavy Outflow',
+    MILD_OUTFLOW: 'Mild Outflow',
+    STRONG_INFLOW: 'Strong Inflow',
+    STABILIZING_INFLOW: 'Mulai Inflow',
+    NEUTRAL: 'Netral',
+    UNAVAILABLE: 'n/a',
+  };
+  const chMap = {
+    REAL_CHASING_BREAKOUT: 'REAL BREAKOUT',
+    TRANSITIONING: 'Transisi',
+    BEAR_TRAP_ZONE: 'Zona Bear-Trap',
+    TECH_BOUNCE_SHORT_COVERING: 'Tech Bounce / Short Cover',
+    BEAR_NO_CHASING: 'Bear Trend (No Chase)',
+  };
+
+  const ppMissMap = {
+    'MVRV_Reset<=p60': 'MVRV belum reset',
+    'Base>=-10%_SMA50': 'Jauh di bawah SMA50',
+    'NoChase_14D<=+8%': 'Sudah naik >8% (14H)',
+    'NoSpotDump>=p15': 'Tekanan jual spot tinggi',
+    'VolDry<0.75x': 'Volume belum kering',
+    'BBW_Sqz<=p25': 'Belum BBW squeeze',
+    'SpotAbsorb/Macro/DeepVal': 'Serapan spot/makro',
+    'NotMVRVHot': 'MVRV masih panas',
+    'NoTopRed10d': 'Baru ada Top Merah',
+    'NoCreditCrack': 'Kredit makro retak',
+    'NoChase_7D<=+8%': 'Sudah naik >8% (7H)',
+    'SpotTkr>=p25': 'Spot buyer belum masuk',
+    'Shakeout_RSI20<=45': 'Belum shakeout RSI',
+    'Reclaim>SMA50&RSIup': 'Belum reclaim >SMA50',
+    'CalmBase_BBW<=p45': 'Volatilitas belum tenang',
+  };
+
+  // Exposure summary (always sums cleanly to 100%)
+  const cap = o.capital_usd || 10000;
+  const carryPct = +(((alloc.carry_sleeve_trade || 0) / cap) * 100).toFixed(1);
+  const expParts = [`${alloc.total_directional_crypto_pct}% Crypto`];
+  if (carryPct > 0) expParts.push(`${carryPct}% Carry`);
+  if (alloc.total_paxg_gold_pct > 0) expParts.push(`${alloc.total_paxg_gold_pct}% PAXG`);
+  if (alloc.total_cash_pct > 0 || expParts.length === 1) expParts.push(`${alloc.total_cash_pct}% Cash`);
+
+  // Portfolio lines
+  const invLbl = invMap[b1.regime] || b1.regime;
+  const invLine = b1.target_btc_spot_pct > 0
+    ? `<b>${b1.target_btc_spot_pct}% Spot BTC (${usd(alloc.btc_spot_invest)})</b> · ${esc(invLbl)}`
+    : `<b>0% Cash (${usd(alloc.safe_cash_invest)})</b> · ${esc(invLbl)}`;
+  const invTag = b1.changed ? ' ⚡ <b>UBAH!</b>' : '';
+
+  const trdWt = b2.blended_v2_weight_pct ?? 0;
+  const trdNoFomo = b2.e1b_nofomo_blocked ? ' · 🛑 No-FOMO' : '';
+  const trdLine = trdWt > 0
+    ? `<b>${trdWt}% LONG (${usd(alloc.btc_spot_trade)})</b> <i>(E1B ${b2.leg_e1b_pct}% | TV1 ${b2.leg_tv1_raw_pct}%)${trdNoFomo}</i>`
+    : `<b>0% FLAT</b> <i>(E1B 0% | TV1 0%)${trdNoFomo}</i>`;
+  const trdTag = b2.changed ? ' ⚡ <b>UBAH!</b>' : '';
+
+  let idleShort = 'USDT Cash';
+  if ((b2.idle_router || '').includes('FULLY_DEPLOYED')) idleShort = 'Full di Spot';
+  else if ((b2.idle_router || '').includes('HYBRID_PAXG')) idleShort = '50% PAXG + Carry/USDT';
+  else if ((b2.idle_router || '').includes('CARRY')) idleShort = `Funding Carry (${b2.idle_carry_pct}% @ 50% margin)`;
+  else idleShort = `Pure USDT (${b2.idle_pure_cash_pct}%)`;
+  const paxgShort = paxg?.ok ? ` · PAXG ${usd(paxg.price_usd)} (${paxg.eligible ? 'OK' : 'OFF'})` : '';
+
+  // Radar lines
+  const bearNote = bearMap[br.status] || br.status;
+  const topNote = topMap[tr.status] || tr.status;
+  const ppNote = ppMap[pp.status] || pp.status;
+  const ppMissReadable = Array.isArray(pp.missing_for_hijau)
+    ? pp.missing_for_hijau.slice(0, 3).map(k => ppMissMap[k] || k)
+    : [];
+  const ppMiss = (pp.light !== 'HIJAU' && ppMissReadable.length)
+    ? `\n   <i>Kurang: ${esc(ppMissReadable.join(', '))}</i>`
+    : (pp.light === 'HIJAU' ? ` <i>(${esc(pp.active_path)})</i>` : '');
+
+  // Flow & Sentiment lines
+  const ch = ci.chasing_bounce_monitor;
+  const wf = ci.whale_flow_monitor;
+  const etf = ci.us_spot_etf_flow;
+  const cr = ci.macro_credit_stress;
+  const fngVal = ci.fear_and_greed?.value;
+  const profPct = ci.onchain_supply_pl?.supply_in_profit_pct;
+  const sqzShort = (ci.short_squeeze_risk || '').startsWith('HIGH') ? 'TINGGI'
+    : (ci.short_squeeze_risk || '').startsWith('ELEVATED') ? 'MENINGKAT' : 'Rendah';
+
+  const spotNet = ch?.microstructure?.okx_spot_net_btc;
+  const spotNetTxt = spotNet != null ? `${spotNet >= 0 ? '+' : '-'}${Math.round(Math.abs(spotNet)).toLocaleString('en-US')}` : 'n/a';
+  const chDetail = ch?.microstructure?.okx_oi_usd_b != null
+    ? `OI $${ch.microstructure.okx_oi_usd_b}B (${sgn(ch.microstructure.okx_oi_1d_pct, '%')}) | Spot ${spotNetTxt} BTC`
+    : `Skor ${ch?.score_0_4 ?? 0}/4`;
+  const wfDetail = `Ex7D ${kBtc(wf?.ex_chg_7d_btc)} | CB7D ${sgn(wf?.cb_prem_7d_bps, 'bps')}`;
+  const etfDetail = etf?.ok
+    ? `1D ${mUsd(etf.latest_total_m)} | 5D ${mUsd(etf.sum_5d_m)} | Streak ${etf.streak_days >= 0 ? `+${etf.streak_days}d` : `${etf.streak_days}d`}`
+    : 'n/a';
+
+  // Macro & Derivatives lines
+  const macReg = (mac.regime || '').split(' ')[0] || 'n/a';
+  const crFlags = [
+    `VIX ${cr?.vix != null ? cr.vix.toFixed(1) : 'n/a'}`,
+    cr?.hyg_ief_below_sma50 != null ? `HYG/IEF${cr.hyg_ief_below_sma50 ? '&lt;50D' : '&gt;50D'}` : null,
+    cr?.ndx_below_sma50 != null ? `NDX${cr.ndx_below_sma50 ? '&lt;50D' : '&gt;50D'}` : null,
+    cr?.hy_oas_pct != null ? `OAS ${cr.hy_oas_pct}%` : null,
+  ].filter(Boolean).join(' · ');
+
+  // Smart context-aware Invest trigger line
+  let invTriggerLine;
+  if (b1.regime === 'DEEP_VALUE_EXTREME') {
+    invTriggerLine = `• Invest 60% <i>(MVRV&lt;0.85)</i>: <b>✅ AKTIF</b> <i>(batas &lt;= ${usd(trg.invest_extreme_value_buy_60pct_usd)})</i>`;
+  } else if (b1.regime === 'DEEP_VALUE_ACCUM') {
+    invTriggerLine = `• Invest 60% <i>(MVRV&lt;0.85)</i>: <code>&lt;= ${usd(trg.invest_extreme_value_buy_60pct_usd)}</code>`;
+  } else if (b1.regime === 'BULL_EXPANSION') {
+    invTriggerLine = `• Invest Kunci Puncak 15%: <code>&gt;= ${usd(trg.invest_adaptive_top_lock_15pct_usd)}</code> <i>(MVRV ${b1.adaptive_top_mvrv_cutoff})</i>`;
+  } else {
+    invTriggerLine = `• Invest Beli 45% <i>(MVRV&lt;1.0)</i>: <code>&lt;= ${usd(trg.invest_deep_value_buy_45pct_usd)}</code>`;
+  }
+
+  const bearStLine = br.components?.supertrend_1d_down_25pts
+    ? `• Bear Radar Turun <i>(1D ST)</i>: <code>&gt; ${usd(trg.bear_radar_1d_supertrend_flip_usd)}</code>`
+    : `• Waspada 1D ST Turun: <code>&lt; ${usd(trg.bear_radar_1d_supertrend_flip_usd)}</code>`;
+  const sma200Line = b1.regime === 'BULL_EXPANSION'
+    ? `• Invest Bear Shield <i>(-3%)</i>: <code>&lt;= ${usd(b1.sma200_1d_usd ? b1.sma200_1d_usd * 0.97 : null)}</code>`
+    : `• Invest Bull Reclaim: <code>&gt;= ${usd(trg.invest_bull_reclaim_50pct_usd)}</code>`;
+
+  const lines = [
+    header,
+    `💰 <b>BTC ${usd(b2.price)}</b>  <i>(4H ${esc(b2.bar_close_utc)})</i>`,
+    `🎯 <b>Eksposur Total: ${esc(expParts.join(' · '))}</b>`,
+    '',
+    '<b>━━━ 📌 AKSI PORTOFOLIO ━━━</b>',
+    `• <b>Invest:</b> ${invLine}${invTag}`,
+    `   <i>MVRV ${b1.mvrv} · Realized ${usd(b1.realized_price_usd)} · SMA200 ${usd(b1.sma200_1d_usd)}</i>`,
+    `• <b>Trade:</b> ${trdLine}${trdTag}`,
+    `• <b>Idle Cash:</b> ${esc(idleShort)}${esc(paxgShort)}`,
+    '',
+    '<b>━━━ 📡 STATUS 3 RADAR ━━━</b>',
+    `• <b>Bear:</b> ${br.emoji} <b>${esc(br.light)}</b> (${br.score_0_100}/100) — ${esc(bearNote)}`,
+    `• <b>${esc(tr.regime)}-Top:</b> ${tr.emoji} <b>${esc(tr.light)}</b> (${tr.score_0_100}/100) — ${esc(topNote)}`,
+    `• <b>${esc(pp.regime)}-PrePump:</b> ${pp.emoji} <b>${esc(pp.light)}</b> (${pp.score_0_100}/100) — ${esc(ppNote)}${ppMiss}`,
+    '',
+    '<b>━━━ 🌊 ARUS MODAL &amp; SENTIMEN ━━━</b>',
+    `• <b>Chasing:</b> ${ch?.emoji ?? '⚪'} <b>${esc(chMap[ch?.status] || ch?.status)} (${ch?.score_0_4 ?? 0}/4)</b>`,
+    `   <i>${esc(chDetail)}</i>`,
+    `• <b>Whale:</b> ${wf?.emoji ?? '⚪'} <b>${esc(wfMap[wf?.status] || wf?.status)}</b> <i>(${esc(wfDetail)})</i>`,
+    `• <b>ETF US:</b> ${etf?.emoji ?? '⚪'} <b>${esc(etfMap[etf?.status] || etf?.status)}</b> <i>(${esc(etfDetail)})</i>`,
+    `• <b>Sentimen:</b> F&amp;G <b>${fngVal ?? 'n/a'}</b> · Profit <b>${profPct ?? 'n/a'}%</b> · Squeeze <b>${sqzShort}</b>`,
+    '',
+    '<b>━━━ 🌍 MAKRO &amp; DERIVATIF ━━━</b>',
+    `• <b>Trinity:</b> <b>${mac.trinity_score_0_100 ?? 'n/a'}/100</b> (${esc(macReg)})`,
+    `• <b>Kredit:</b> ${cr?.emoji ?? '⚪'} <b>${esc(crMap[cr?.status] || cr?.status)}</b>`,
+    `   <i>${crFlags}</i>`,
+    `• <b>Opsi &amp; Fund:</b> DVOL ${opt.deribit_dvol_iv_pct ?? 'n/a'}% · Skew ${sgn(opt.deribit_otm_put_minus_call_skew_pts, '')} · Fund ${opt.okx_funding_14d_gross_pct ?? 'n/a'}%`,
+    `• <b>Wyckoff:</b> ${esc(wyckMap[opt.smart_money_phase] || opt.smart_money_phase)} (${opt.smart_money_score_0_100 ?? 'n/a'}/100)`,
+    '',
+    '<b>━━━ 🎯 LEVEL PEMICU ━━━</b>',
+    invTriggerLine,
+    bearStLine,
+    `• Trade TV-1 Masuk <i>(20D)</i>: <code>&gt; ${usd(trg.trade_tv1_first_step_20d_usd)}</code>`,
+    sma200Line,
+    '',
+    '<i>L9 Forward-Paper · Bukan nasihat finansial</i>',
+  ];
+  return lines.join('\n');
 }
 
 const isMain = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;

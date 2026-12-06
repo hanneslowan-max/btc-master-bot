@@ -87,38 +87,9 @@ jobs:
             echo "TG_BOT_TOKEN / TG_CHAT_ID not configured — skipping Telegram push."
             exit 0
           fi
-          TEXT=$(jq -r '
-            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.9.0"
-             elif .pre_pump_ignition_radar.hijau_flip then "🟢 " + .pre_pump_ignition_radar.regime + "-PRE-PUMP FLIP (" + .pre_pump_ignition_radar.prev_light + " -> " + .pre_pump_ignition_radar.light + ") — BTC MASTER v2.9.0"
-             elif .confluence_intelligence.chasing_bounce_monitor.just_triggered_4of4 then "🚀 REAL CHASING BREAKOUT 4/4 — BTC MASTER v2.9.0"
-             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.9.0"
-             elif .top_distribution_radar.changed then "⚠️ " + .top_distribution_radar.regime + "-TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.9.0"
-             else "📊 DAILY BRIEF — BTC MASTER v2.9.0" end)
-            + "\nBTC: $" + (.book_2_trade_v2.price | tostring) + " (4H Close " + .book_2_trade_v2.bar_close_utc + ")"
-            + "\nVerdict: " + .master_verdict
-            + "\n\n[0] BEAR RADAR: " + .bear_market_radar.emoji + " " + .bear_market_radar.light + " (" + (.bear_market_radar.score_0_100 | tostring) + "/100) — " + .bear_market_radar.status
-            + "\n[0B] " + .top_distribution_radar.regime + "-TOP RADAR: " + .top_distribution_radar.emoji + " " + .top_distribution_radar.light + " (" + (.top_distribution_radar.score_0_100 | tostring) + "/100, RED>=" + .top_distribution_radar.red_threshold + ") — " + .top_distribution_radar.status
-            + "\n[0C] " + .pre_pump_ignition_radar.regime + "-PRE-PUMP: " + .pre_pump_ignition_radar.emoji + " " + .pre_pump_ignition_radar.light + " (" + (.pre_pump_ignition_radar.score_0_100 | tostring) + "/100, " + .pre_pump_ignition_radar.active_path + ") — " + .pre_pump_ignition_radar.status + (if (.pre_pump_ignition_radar.missing_for_hijau | length) > 0 then " [Kurang: " + (.pre_pump_ignition_radar.missing_for_hijau[:3] | join(", ")) + "]" else "" end)
-            + "\n    PAXG Emas: $" + ((.paxg_safe_haven.price_usd // "n/a") | tostring) + " (" + (if .paxg_safe_haven.eligible then "UPTREND/ELIGIBLE" else "OFF" end) + ")"
-            + "\n[1] INVEST: " + .book_1_invest_v2.regime + " -> " + (.book_1_invest_v2.target_btc_spot_pct | tostring) + "% Spot ($" + (.combined_allocation_usd.btc_spot_invest | round | tostring) + ") | MVRV " + (.book_1_invest_v2.mvrv | tostring) + " | Realized $" + (.book_1_invest_v2.realized_price_usd | tostring)
-            + "\n[2] TRADE: " + .book_2_trade_v2.action + (if .book_2_trade_v2.e1b_nofomo_blocked then " [🛑 No-FOMO: " + .book_2_trade_v2.e1b_nofomo_reason + "]" else "" end)
-            + "\n    Idle: " + .book_2_trade_v2.idle_router
-            + "\n[3] MACRO Trinity: " + ((.macro_liquidity_trinity.trinity_score_0_100 // "n/a") | tostring) + "/100 (" + .macro_liquidity_trinity.regime + ")"
-            + "\n    Credit: " + .confluence_intelligence.macro_credit_stress.emoji + " " + .confluence_intelligence.macro_credit_stress.label + "\n      " + .confluence_intelligence.macro_credit_stress.summary
-            + "\n[4] OPTIONS: DVOL " + ((.options_and_smart_money_radar.deribit_dvol_iv_pct // "n/a") | tostring) + "% | Skew " + ((.options_and_smart_money_radar.deribit_otm_put_minus_call_skew_pts // "n/a") | tostring) + " pts"
-            + "\n    OKX Fund: 14D " + ((.options_and_smart_money_radar.okx_funding_14d_gross_pct // "n/a") | tostring) + "% ann | Live8H " + ((.options_and_smart_money_radar.okx_funding_latest_8h_pct // "n/a") | tostring) + "% | Wyckoff: " + .options_and_smart_money_radar.smart_money_phase
-            + "\n[5] CONFLUENCE: F&G " + ((.confluence_intelligence.fear_and_greed.value // "n/a") | tostring) + "/100 | SupplyProfit " + ((.confluence_intelligence.onchain_supply_pl.supply_in_profit_pct // "n/a") | tostring) + "% | Composite " + ((.confluence_intelligence.composite_sentiment_0_100 // "n/a") | tostring) + "/100"
-            + "\n    Squeeze Risk: " + .confluence_intelligence.short_squeeze_risk
-            + "\n    WhaleFlow: " + .confluence_intelligence.whale_flow_monitor.emoji + " " + .confluence_intelligence.whale_flow_monitor.label + "\n      " + .confluence_intelligence.whale_flow_monitor.summary
-            + "\n    ETF Flow: " + .confluence_intelligence.us_spot_etf_flow.emoji + " " + .confluence_intelligence.us_spot_etf_flow.label + "\n      " + .confluence_intelligence.us_spot_etf_flow.summary
-            + "\n    Chasing: " + .confluence_intelligence.chasing_bounce_monitor.emoji + " " + .confluence_intelligence.chasing_bounce_monitor.label + "\n      " + .confluence_intelligence.chasing_bounce_monitor.summary
-            + "\n[6] PEMICU BERIKUTNYA:"
-            + "\n  • Invest 60% (MVRV<0.85): <= $" + (.next_action_triggers_usd.invest_extreme_value_buy_60pct_usd | tostring)
-            + "\n  • Bear Radar Turun (1D ST): > $" + ((.next_action_triggers_usd.bear_radar_1d_supertrend_flip_usd // "n/a") | tostring)
-            + "\n  • Trade TV-1 Masuk (20D): > $" + ((.next_action_triggers_usd.trade_tv1_first_step_20d_usd // "n/a") | tostring)
-            + "\n  • Invest Bull Reclaim: >= $" + (.next_action_triggers_usd.invest_bull_reclaim_50pct_usd | tostring)
-            + "\n(L9 Forward-Paper — bukan nasihat finansial)"
-          ' snap_v2.json)
-          curl -sS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+          TEXT=$(jq -r '.telegram_html' snap_v2.json)
+          curl -fsS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
                --data-urlencode "chat_id=${TG_CHAT}" \
+               --data-urlencode "parse_mode=HTML" \
+               --data-urlencode "disable_web_page_preview=true" \
                --data-urlencode "text=${TEXT}" > /dev/null
