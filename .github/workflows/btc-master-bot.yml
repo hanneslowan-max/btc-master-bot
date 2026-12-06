@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run BTC Master Command Engine v2.6 + Log L9 Paper Journal
+      - name: Run BTC Master Command Engine v2.7 + Log L9 Paper Journal
         id: run_engine
         env:
           CAPITAL: ${{ vars.CAPITAL || '10000' }}
@@ -53,6 +53,7 @@ jobs:
           echo "changed=$(jq -r '.signal_change' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "radar_changed=$(jq -r '.bear_market_radar.changed' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "top_radar_changed=$(jq -r '.top_distribution_radar.changed' snap_v2.json)" >> "$GITHUB_OUTPUT"
+          echo "prepump_hijau_flip=$(jq -r '.pre_pump_ignition_radar.hijau_flip' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "chasing_4of4=$(jq -r '.confluence_intelligence.chasing_bounce_monitor.just_triggered_4of4' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "daily_brief=$(jq -r '.daily_brief_due' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "new_bar=$(jq -r '.new_bar_logged' snap_v2.json)" >> "$GITHUB_OUTPUT"
@@ -74,6 +75,7 @@ jobs:
             steps.run_engine.outputs.changed == 'true' ||
             steps.run_engine.outputs.radar_changed == 'true' ||
             steps.run_engine.outputs.top_radar_changed == 'true' ||
+            steps.run_engine.outputs.prepump_hijau_flip == 'true' ||
             steps.run_engine.outputs.chasing_4of4 == 'true' ||
             steps.run_engine.outputs.daily_brief == 'true'
           ))
@@ -86,15 +88,17 @@ jobs:
             exit 0
           fi
           TEXT=$(jq -r '
-            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.6.0"
-             elif .confluence_intelligence.chasing_bounce_monitor.just_triggered_4of4 then "🚀 REAL CHASING BREAKOUT 4/4 — BTC MASTER v2.6.0"
-             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.6.0"
-             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.6.0"
-             else "📊 DAILY BRIEF — BTC MASTER v2.6.0" end)
+            (if .signal_change then "🚨 SIGNAL FLIP — BTC MASTER v2.7.0"
+             elif .pre_pump_ignition_radar.hijau_flip then "🟢 PRE-PUMP RADAR FLIP (" + .pre_pump_ignition_radar.prev_light + " -> " + .pre_pump_ignition_radar.light + ") — BTC MASTER v2.7.0"
+             elif .confluence_intelligence.chasing_bounce_monitor.just_triggered_4of4 then "🚀 REAL CHASING BREAKOUT 4/4 — BTC MASTER v2.7.0"
+             elif .bear_market_radar.changed then "📡 BEAR RADAR FLIP (" + .bear_market_radar.prev_light + " -> " + .bear_market_radar.light + ") — BTC MASTER v2.7.0"
+             elif .top_distribution_radar.changed then "⚠️ TOP RADAR FLIP (" + .top_distribution_radar.prev_light + " -> " + .top_distribution_radar.light + ") — BTC MASTER v2.7.0"
+             else "📊 DAILY BRIEF — BTC MASTER v2.7.0" end)
             + "\nBTC: $" + (.book_2_trade_v2.price | tostring) + " (4H Close " + .book_2_trade_v2.bar_close_utc + ")"
             + "\nVerdict: " + .master_verdict
             + "\n\n[0] BEAR RADAR: " + .bear_market_radar.emoji + " " + .bear_market_radar.light + " (" + (.bear_market_radar.score_0_100 | tostring) + "/100) — " + .bear_market_radar.status
             + "\n[0B] TOP RADAR: " + .top_distribution_radar.emoji + " " + .top_distribution_radar.light + " (" + (.top_distribution_radar.score_0_100 | tostring) + "/100) — " + .top_distribution_radar.status
+            + "\n[0C] PRE-PUMP: " + .pre_pump_ignition_radar.emoji + " " + .pre_pump_ignition_radar.light + " (" + (.pre_pump_ignition_radar.score_0_100 | tostring) + "/100) — " + .pre_pump_ignition_radar.status + (if (.pre_pump_ignition_radar.missing_for_hijau | length) > 0 then " [Kurang: " + (.pre_pump_ignition_radar.missing_for_hijau[:3] | join(", ")) + "]" else "" end)
             + "\n    PAXG Emas: $" + ((.paxg_safe_haven.price_usd // "n/a") | tostring) + " (" + (if .paxg_safe_haven.eligible then "UPTREND/ELIGIBLE" else "OFF" end) + ")"
             + "\n[1] INVEST: " + .book_1_invest_v2.regime + " -> " + (.book_1_invest_v2.target_btc_spot_pct | tostring) + "% Spot ($" + (.combined_allocation_usd.btc_spot_invest | round | tostring) + ") | MVRV " + (.book_1_invest_v2.mvrv | tostring) + " | Realized $" + (.book_1_invest_v2.realized_price_usd | tostring)
             + "\n[2] TRADE: " + .book_2_trade_v2.action + (if .book_2_trade_v2.e1b_nofomo_blocked then " [🛑 No-FOMO: " + .book_2_trade_v2.e1b_nofomo_reason + "]" else "" end)
