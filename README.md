@@ -1,14 +1,14 @@
-# BTC Master Command Bot (`v2.7`) — Public Unlimited Runner
+# BTC Master Command Bot (`v2.8`) — Public Unlimited Runner
 
-Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.7.0`** (100% API publik gratis, tanpa API key, tanpa leverage, *non-repainting closed-bar*). Dipisahkan ke repository **public** agar GitHub Actions berjalan dengan kuota **UNLIMITED gratis** tanpa memotong kuota 2.000 menit/bulan repo private.
+Runner otomatis 24/7 untuk **BTC Master Command Engine `v2.8.0`** (100% API publik gratis, tanpa API key, tanpa leverage, *non-repainting closed-bar*). Dipisahkan ke repository **public** agar GitHub Actions berjalan dengan kuota **UNLIMITED gratis** tanpa memotong kuota 2.000 menit/bulan repo private.
 
 > **Disclaimer:** Untuk riset sistematis & jurnal *forward-paper* L9. Tidak mengeksekusi order apa pun. Bukan nasihat finansial.
 
 ---
 
-## Fitur `v2.7.0`
+## Fitur `v2.8.0`
 - **`[0]` Bear Market Radar (`0–100` + Lampu 🟢 HIJAU / 🟡 KUNING / 🟠 ORANYE / 🔴 MERAH):** `1D Supertrend(10,3)` + `1D TV-1` + `MVRV < 90D SMA & < 1D EMA50` + `1D SMA200 −3%` + *Liquidity/Stablecoin Stress*.
-- **`[0B]` Top / Distribution Radar (`v2.4`, `0–100` + Lampu 🟢 AMAN / 🟡 KUNING / 🔴 MERAH):** *Early warning* zona puncak (`≥ 88%` dari 60D High) + pengumpan *No-FOMO Re-Entry Block* `v2.6` (tidak memaksa jual posisi terbuka, hanya memblokir re-entry FOMO baru `E1B` saat puncak distribusi).
+- **`[0B]` Top / Distribution Radar (`v2.8` Regime-Split, `0–100` + Lampu 🟢 AMAN / 🟡 KUNING / 🔴 MERAH):** Pemisahan rezim berbasis `1D SMA200`: **`BULL-TOP MERAH >= 55`** vs **`BEAR-TOP MERAH >= 40 + FailBrk`** (audit `2019–2026`: `N=11`, `91%` drop `>=-7%` / `82%` `>=-10%`, `D/U 5,0x`, `MC p=0,0046`, OOS `p=0,0126`) + pengumpan *No-FOMO Re-Entry Block* `E1B`.
 - **`[0C]` Pre-Pump Ignition Radar (`v2.7`, `0–100` + Lampu 🟢 HIJAU / 🟡 KUNING / ⚪ OFF):** Cerminan hijau dari `Top Radar` (*VolDry `14D<0,75x60D`* + *Adaptive BBW Squeeze `<=p25`* + *Spot Taker/CMF Absorption* + *Anti-Spot-Dump* + *MVRV Reset `<=p60`* + *Base `>=-10%` SMA50*). Audit `2018–2026`: `91%` pump `>= +10%` 30D (OOS `100%` `5/5`, `0%` crash, `U/D 14,2x`, `MC p=0,0003`), alert Telegram otomatis saat flip `🟢 HIJAU`.
 - **`[1]` Book 1 Invest:** `1D SMA200 ±3%` Hysteresis + `MVRV < 1.00 / < 0.85` Deep Value + Adaptive 4Y MVRV Top Lock (`>= p90`).
 - **`[2]` Book 2 Trade (`v2.6`):** `60% Engine 1B (4H) + No-FOMO Gate (Top RED 10d | Top>=35 + Credit CRACK)` + `40% TV-1 (Daily 00:00 UTC) × Macro Throttle` + **Stateful `15%` Rebalance Band** (`-56%` trade noise, OOS MAR `1,29 → 1,52`) + `Engine 2` Idle Carry Gate + opsi `--bear-gold` (`PAXGUSDT`).
