@@ -1,0 +1,109 @@
+name: btc-ltf-1h-alert
+
+# Event-driven 1H LTF Alert Bot (Zero-Spam Telegram Push)
+# Runs 3 minutes past every UTC hour (right after the 1H candle closes) on this
+# PUBLIC runner repo (unlimited free GitHub Actions minutes).
+# 100% isolated from btc-master-bot.yml (read-only permissions, separate concurrency).
+# Only pushes to Telegram when a structural trigger fires or on manual dispatch.
+on:
+  schedule:
+    - cron: '3 * * * *'
+  workflow_dispatch:
+    inputs:
+      force_notify:
+        description: 'Kirim ringkasan 1H ke Telegram walau tidak ada trigger pecah'
+        required: false
+        default: true
+        type: boolean
+      target_up:
+        description: 'Target atas barrier race (USD)'
+        required: false
+        default: '50000'
+        type: string
+      target_dn:
+        description: 'Target bawah barrier race (USD)'
+        required: false
+        default: '44000'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btc-ltf-1h-alert
+  cancel-in-progress: false
+
+jobs:
+  ltf-1h-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Restore anti-spam cooldown state
+        uses: actions/cache/restore@v4
+        with:
+          path: ltf_alert_state.json
+          key: ltf-alert-state-${{ github.run_id }}
+          restore-keys: |
+            ltf-alert-state-
+
+      - name: Run BTC 1H LTF Alert Engine v1.0.0
+        id: ltf_alert
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FORCE: ${{ inputs.force_notify }}
+          LTF_TARGET_UP: ${{ inputs.target_up || vars.LTF_TARGET_UP || '50000' }}
+          LTF_TARGET_DN: ${{ inputs.target_dn || vars.LTF_TARGET_DN || '44000' }}
+          LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS || '' }}
+          LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS || '6' }}
+        run: |
+          FORCE_FLAG=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_FORCE" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          node btc_ltf_alert.mjs ${FORCE_FLAG} --json --state-file=ltf_alert_state.json > ltf_alert_out.json
+          SHOULD_ALERT=$(jq -r '.should_alert' ltf_alert_out.json)
+          ALERT_COUNT=$(jq -r '.alert_count' ltf_alert_out.json)
+          echo "should_alert=${SHOULD_ALERT}" >> "$GITHUB_OUTPUT"
+          echo "alert_count=${ALERT_COUNT}" >> "$GITHUB_OUTPUT"
+
+          # Write readable summary to GitHub Actions Step Summary
+          {
+            echo "## BTC 1H LTF Hourly Check"
+            echo "- **Bar:** $(jq -r '.decision_timestamp_wib' ltf_alert_out.json)"
+            echo "- **Closed 1H / Live:** \$$(jq -r '.closed_1h_usd' ltf_alert_out.json) / \$$(jq -r '.live_spot_usd' ltf_alert_out.json)"
+            echo "- **Alerts Fired:** ${ALERT_COUNT} (should_alert=${SHOULD_ALERT})"
+            echo ""
+            echo '```text'
+            jq -r '.telegram_html' ltf_alert_out.json | sed -E 's/<[^>]+>//g'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save updated cooldown state
+        uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: ltf_alert_state.json
+          key: ltf-alert-state-${{ github.run_id }}
+
+      - name: Send Telegram Alert (Only on Trigger or Manual Dispatch)
+        if: steps.ltf_alert.outputs.should_alert == 'true'
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+            echo "::warning::TG_BOT_TOKEN / TG_CHAT_ID not configured — skipping Telegram push."
+            exit 0
+          fi
+          TEXT=$(jq -r '.telegram_html' ltf_alert_out.json)
+          curl -fsS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+               --data-urlencode "chat_id=${TG_CHAT}" \
+               --data-urlencode "parse_mode=HTML" \
+               --data-urlencode "disable_web_page_preview=true" \
+               --data-urlencode "text=${TEXT}" > /dev/null
+          echo "Telegram 1H LTF alert sent successfully."
