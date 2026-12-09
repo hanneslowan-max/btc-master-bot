@@ -6,8 +6,11 @@ name: btc-ltf-1h-alert
 # 100% isolated from btc-master-bot.yml (read-only permissions, separate concurrency).
 # Only pushes to Telegram when a structural trigger fires or on manual dispatch.
 on:
+  # Off-peak minute (:17) to avoid GitHub's :00-:05 global cron congestion.
+  # For guaranteed exact 1H timing, optionally trigger POST /dispatches from cron-job.org
+  # with {"ref":"main","inputs":{"force_notify":false}}.
   schedule:
-    - cron: '3 * * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       force_notify:

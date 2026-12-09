@@ -33,18 +33,19 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.0.0';
+export const LTF_ALERT_VERSION = '1.1.0';
 
 const DEFAULT_WATCH_LEVELS = [
-  { price: 40800, id: 'BOTTOM_DEC5',    label: 'Bottom 5 Des ($40,8k)',       wickAlert: true,  side: 'DN' },
-  { price: 43000, id: 'PUT_WALL_2',     label: 'Put Wall #2 ($43,0k)',        wickAlert: true,  side: 'DN' },
-  { price: 43800, id: 'BID_ZONE_LO',    label: 'Batas Bawah Zona Bid ($43,8k)', wickAlert: true, side: 'DN' },
-  { price: 44500, id: 'BID_ZONE_HI',    label: 'Batas Atas Zona Bid ($44,5k)',  wickAlert: true, side: 'DN' },
-  { price: 45000, id: 'PUT_WALL_1',     label: 'Put Wall #1 ($45,0k)',        wickAlert: false, side: 'DN' },
-  { price: 48272, id: 'LH_1H_BREAK',    label: 'Lower High 1H ($48,27k)',     wickAlert: false, side: 'UP' },
-  { price: 48764, id: 'RANGE_24H_HI',   label: 'Puncak Range ($48,76k)',      wickAlert: false, side: 'UP' },
-  { price: 50000, id: 'STRIKE_50K',     label: 'Tembok Opsi $50k',            wickAlert: true,  side: 'UP' },
-  { price: 51760, id: 'REALIZED_PRICE', label: 'Realized Price ($51,76k)',    wickAlert: false, side: 'UP' },
+  { price: 40800, id: 'BOTTOM_DEC5',    label: 'Bottom 5 Des ($40,8k)',         wickAlert: true,  side: 'DN' },
+  { price: 43000, id: 'PUT_WALL_2',     label: 'Put Wall #2 ($43,0k)',          wickAlert: true,  side: 'DN' },
+  { price: 43800, id: 'BID_ZONE_LO',    label: 'Batas Bawah Zona Bid ($43,8k)', wickAlert: true,  side: 'DN' },
+  { price: 44500, id: 'BID_ZONE_HI',    label: 'Batas Atas Zona Bid ($44,5k)',  wickAlert: true,  side: 'DN' },
+  { price: 45000, id: 'PUT_WALL_1',     label: 'Put Wall #1 ($45,0k)',          wickAlert: false, side: 'DN' },
+  { price: 48272, id: 'LH_1H_BREAK',    label: 'Lower High 1H ($48,27k)',       wickAlert: false, side: 'UP' },
+  { price: 48764, id: 'RANGE_24H_HI',   label: 'Puncak Range ($48,76k)',        wickAlert: false, side: 'UP' },
+  { price: 50000, id: 'STRIKE_50K',     label: 'Tembok Opsi $50k',              wickAlert: true,  side: 'UP' },
+  { price: 50488, id: 'H4_ST_WALL',     label: 'Garis 4H ST ($50,49k)',         wickAlert: true,  side: 'UP' },
+  { price: 51760, id: 'REALIZED_PRICE', label: 'Realized Price ($51,76k)',      wickAlert: true,  side: 'UP' },
 ];
 
 function parseCliArgs(argv) {
@@ -183,26 +184,34 @@ export async function fetchMicrostructure(spotRef) {
 }
 
 function loadState(statePath) {
-  if (!statePath || !existsSync(statePath)) {
-    return { last_bar_utc: null, last_fired_ms: {}, last_cb_prem_bps: null, last_skew_pts: null, last_4h_st_dir: null };
-  }
+  const empty = {
+    last_bar_utc: null,
+    last_price_usd: null,
+    last_1h_st_dir: null,
+    last_4h_st_dir: null,
+    last_cb_prem_bps: null,
+    last_skew_pts: null,
+    last_fired_ms: {},
+  };
+  if (!statePath || !existsSync(statePath)) return empty;
   try {
     const parsed = JSON.parse(readFileSync(statePath, 'utf8'));
     return {
       last_bar_utc: parsed.last_bar_utc ?? null,
-      last_fired_ms: parsed.last_fired_ms && typeof parsed.last_fired_ms === 'object' ? parsed.last_fired_ms : {},
+      last_price_usd: parsed.last_price_usd ?? null,
+      last_1h_st_dir: parsed.last_1h_st_dir ?? null,
+      last_4h_st_dir: parsed.last_4h_st_dir ?? null,
       last_cb_prem_bps: parsed.last_cb_prem_bps ?? null,
       last_skew_pts: parsed.last_skew_pts ?? null,
-      last_4h_st_dir: parsed.last_4h_st_dir ?? null,
+      last_fired_ms: parsed.last_fired_ms && typeof parsed.last_fired_ms === 'object' ? parsed.last_fired_ms : {},
     };
   } catch {
-    return { last_bar_utc: null, last_fired_ms: {}, last_cb_prem_bps: null, last_skew_pts: null, last_4h_st_dir: null };
+    return empty;
   }
 }
 
 export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels, cooldownHours = 6, nowMs = Date.now() }) {
   const h1 = eng.ltf_1h_hud;
-  const m30 = eng.ltf_30m_hud;
   const h4 = eng.htf_4h_anchor;
   const barTs = eng.decision_timestamp_utc;
   const cooldownMs = cooldownHours * 3600 * 1000;
@@ -222,8 +231,20 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
   const curr1h = bars1h.length >= 1 ? bars1h[bars1h.length - 1] : null;
   const prev1h = bars1h.length >= 2 ? bars1h[bars1h.length - 2] : null;
 
-  // 1. 1H Supertrend(10,3) Flip
-  if (h1.supertrend_flipped_this_bar) {
+  // Delay-proof window: scan all closed 1H bars since last processed run (max 12h lookback)
+  const lastBarMs = state.last_bar_utc ? Date.parse(state.last_bar_utc) : NaN;
+  let windowBars = curr1h ? [curr1h] : [];
+  if (isFinite(lastBarMs) && bars1h.length) {
+    // OKX bar open timestamp t; close timestamp is t + 3600_000
+    const missed = bars1h.filter(b => (b.t + 3600 * 1000) > lastBarMs);
+    if (missed.length) windowBars = missed.slice(-12);
+  }
+  const refClose = state.last_price_usd ?? prev1h?.c ?? null;
+  const liveSpot = micro.live_spot_usd ?? curr1h?.c ?? null;
+
+  // 1. 1H Supertrend(10,3) Flip (delay-proof: catches flips even if GitHub cron skipped hours)
+  const h1FlippedByState = Boolean(state.last_1h_st_dir && state.last_1h_st_dir !== h1.supertrend_10_3_dir);
+  if (h1.supertrend_flipped_this_bar || h1FlippedByState) {
     const dirLabel = h1.supertrend_10_3_dir === 'DOWN'
       ? '🔴 1H ST FLIP DOWN (Selaras 4H BEAR!)'
       : '🟢 1H ST FLIP UP (Relief Bounce Aktif)';
@@ -235,10 +256,11 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     );
   }
 
-  // 2. 4H Supertrend(10,3) Flip (stateless check on 4H boundary + state backup)
+  // 2. 4H Supertrend(10,3) Flip (delay-proof: stateless 4H boundary + persisted state check)
   const prev4hDir = prev4hEng?.htf_4h_anchor?.supertrend_dir ?? state.last_4h_st_dir;
   const is4hBoundary = new Date(barTs).getUTCHours() % 4 === 0;
-  if (prev4hDir && prev4hDir !== h4.supertrend_dir && (is4hBoundary || state.last_4h_st_dir !== h4.supertrend_dir)) {
+  const h4FlippedByState = Boolean(state.last_4h_st_dir && state.last_4h_st_dir !== h4.supertrend_dir);
+  if ((prev4hDir && prev4hDir !== h4.supertrend_dir && is4hBoundary) || h4FlippedByState) {
     const dirLabel = h4.supertrend_dir === 'UP'
       ? '🚀 4H ST FLIP UP (Sinyal Tren Besar Berbalik!)'
       : '🔻 4H ST FLIP DOWN (Tren 4H Kembali Bear)';
@@ -250,18 +272,27 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     );
   }
 
-  // 3. 1H Impulse / Volatility Spike
-  if (curr1h) {
-    const retPct = ((curr1h.c - curr1h.o) / curr1h.o) * 100;
-    const bodyUsd = Math.abs(curr1h.c - curr1h.o);
-    if (Math.abs(retPct) >= 2.0 || (h1.atr20_usd > 0 && bodyUsd >= 2.0 * h1.atr20_usd)) {
+  // 3. 1H Impulse / Volatility Spike (delay-proof across missed window bars)
+  if (windowBars.length) {
+    let worstBar = null, maxAbsRet = 0;
+    for (const b of windowBars) {
+      const retPct = ((b.c - b.o) / b.o) * 100;
+      const bodyUsd = Math.abs(b.c - b.o);
+      const isBig = Math.abs(retPct) >= 2.0 || (h1.atr20_usd > 0 && bodyUsd >= 2.0 * h1.atr20_usd);
+      if (isBig && Math.abs(retPct) > maxAbsRet) {
+        maxAbsRet = Math.abs(retPct);
+        worstBar = { b, retPct };
+      }
+    }
+    if (worstBar) {
+      const { b, retPct } = worstBar;
       const tag = retPct < 0 ? 'BEAR_FLUSH' : 'BULL_IMPULSE';
       const icon = retPct < 0 ? '💥' : '⚡';
       pushAlert(
         `H1_SPIKE_${tag}`,
         'HIGH',
         `${icon} Candle 1H Ekstrem (${fmtSigned(retPct, '%')})`,
-        `O ${fmtUsd(curr1h.o)} → C ${fmtUsd(curr1h.c)} (H ${fmtUsd(curr1h.h)} / L ${fmtUsd(curr1h.l)})`
+        `O ${fmtUsd(b.o)} → C ${fmtUsd(b.c)} (H ${fmtUsd(b.h)} / L ${fmtUsd(b.l)})`
       );
     }
   }
@@ -288,22 +319,25 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     }
   }
 
-  // 5. Key Tactical Watchlist Levels (Cross on close, plus Wick Touch for Bid/Extreme zones)
-  if (curr1h && prev1h) {
+  // 5. Key Tactical Watchlist Levels (delay-proof across missed bars + live spot check)
+  if (curr1h && refClose != null) {
+    const winHigh = Math.max(...windowBars.map(b => b.h), liveSpot ?? -Infinity);
+    const winLow  = Math.min(...windowBars.map(b => b.l), liveSpot ?? Infinity);
+    const curRef  = liveSpot ?? curr1h.c;
     for (const lv of watchLevels) {
-      const crossedDn = prev1h.c >= lv.price && curr1h.c < lv.price;
-      const crossedUp = prev1h.c <= lv.price && curr1h.c > lv.price;
-      const wickedDn  = lv.wickAlert && lv.side === 'DN' && prev1h.l > lv.price && curr1h.l <= lv.price;
-      const wickedUp  = lv.wickAlert && lv.side === 'UP' && prev1h.h < lv.price && curr1h.h >= lv.price;
+      const crossedDn = refClose >= lv.price && (curr1h.c < lv.price || curRef < lv.price);
+      const crossedUp = refClose <= lv.price && (curr1h.c > lv.price || curRef > lv.price);
+      const wickedDn  = lv.wickAlert && lv.side === 'DN' && refClose > lv.price && winLow <= lv.price;
+      const wickedUp  = lv.wickAlert && lv.side === 'UP' && refClose < lv.price && winHigh >= lv.price;
 
       if (crossedDn) {
-        pushAlert(`LVL_DN_${lv.id}`, 'HIGH', `🔻 Jebol Bawah: ${lv.label}`, `Close 1H ${fmtUsd(curr1h.c)} (Low ${fmtUsd(curr1h.l)})`);
+        pushAlert(`LVL_DN_${lv.id}`, 'HIGH', `🔻 Jebol Bawah: ${lv.label}`, `Close 1H ${fmtUsd(curr1h.c)} | Live ${fmtUsd(curRef)} (Low ${fmtUsd(winLow)})`);
       } else if (crossedUp) {
-        pushAlert(`LVL_UP_${lv.id}`, 'HIGH', `🔺 Tembus Atas: ${lv.label}`, `Close 1H ${fmtUsd(curr1h.c)} (High ${fmtUsd(curr1h.h)})`);
+        pushAlert(`LVL_UP_${lv.id}`, 'HIGH', `🔺 Tembus Atas: ${lv.label}`, `Close 1H ${fmtUsd(curr1h.c)} | Live ${fmtUsd(curRef)} (High ${fmtUsd(winHigh)})`);
       } else if (wickedDn) {
-        pushAlert(`WICK_DN_${lv.id}`, 'MEDIUM', `🎯 Wick Sentuh: ${lv.label}`, `Low 1H ${fmtUsd(curr1h.l)} → Close ${fmtUsd(curr1h.c)}`);
+        pushAlert(`WICK_DN_${lv.id}`, 'MEDIUM', `🎯 Wick Sentuh: ${lv.label}`, `Low ${fmtUsd(winLow)} → Live ${fmtUsd(curRef)}`);
       } else if (wickedUp) {
-        pushAlert(`WICK_UP_${lv.id}`, 'MEDIUM', `🎯 Wick Sentuh: ${lv.label}`, `High 1H ${fmtUsd(curr1h.h)} → Close ${fmtUsd(curr1h.c)}`);
+        pushAlert(`WICK_UP_${lv.id}`, 'MEDIUM', `🎯 Wick Sentuh: ${lv.label}`, `High ${fmtUsd(winHigh)} → Live ${fmtUsd(curRef)}`);
       }
     }
   }
@@ -477,9 +511,11 @@ if (isMain) {
   if (statePath && !dryRun) {
     const nextState = {
       last_bar_utc: eng.decision_timestamp_utc,
+      last_price_usd: micro.live_spot_usd ?? eng.price_usd,
+      last_1h_st_dir: eng.ltf_1h_hud.supertrend_10_3_dir,
+      last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
       last_cb_prem_bps: micro.cb_prem_bps,
       last_skew_pts: micro.deribit_otm_skew_pts,
-      last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
       last_fired_ms: { ...state.last_fired_ms },
     };
     for (const a of alerts) nextState.last_fired_ms[a.key] = nowMs;
