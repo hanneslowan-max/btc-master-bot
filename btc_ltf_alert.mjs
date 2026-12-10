@@ -33,19 +33,20 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.1.0';
+export const LTF_ALERT_VERSION = '1.2.0';
 
 const DEFAULT_WATCH_LEVELS = [
-  { price: 40800, id: 'BOTTOM_DEC5',    label: 'Bottom 5 Des ($40,8k)',         wickAlert: true,  side: 'DN' },
-  { price: 43000, id: 'PUT_WALL_2',     label: 'Put Wall #2 ($43,0k)',          wickAlert: true,  side: 'DN' },
-  { price: 43800, id: 'BID_ZONE_LO',    label: 'Batas Bawah Zona Bid ($43,8k)', wickAlert: true,  side: 'DN' },
-  { price: 44500, id: 'BID_ZONE_HI',    label: 'Batas Atas Zona Bid ($44,5k)',  wickAlert: true,  side: 'DN' },
-  { price: 45000, id: 'PUT_WALL_1',     label: 'Put Wall #1 ($45,0k)',          wickAlert: false, side: 'DN' },
-  { price: 48272, id: 'LH_1H_BREAK',    label: 'Lower High 1H ($48,27k)',       wickAlert: false, side: 'UP' },
-  { price: 48764, id: 'RANGE_24H_HI',   label: 'Puncak Range ($48,76k)',        wickAlert: false, side: 'UP' },
-  { price: 50000, id: 'STRIKE_50K',     label: 'Tembok Opsi $50k',              wickAlert: true,  side: 'UP' },
-  { price: 50488, id: 'H4_ST_WALL',     label: 'Garis 4H ST ($50,49k)',         wickAlert: true,  side: 'UP' },
-  { price: 51760, id: 'REALIZED_PRICE', label: 'Realized Price ($51,76k)',      wickAlert: true,  side: 'UP' },
+  { price: 40800, id: 'BOTTOM_DEC5',    label: 'Bottom 5 Des ($40,8k)',              wickAlert: true,  side: 'DN' },
+  { price: 43000, id: 'PUT_WALL_2',     label: 'Put Wall #2 ($43,0k)',               wickAlert: true,  side: 'DN' },
+  { price: 43800, id: 'BID_ZONE_LO',    label: 'Batas Bawah Zona Bid ($43,8k)',      wickAlert: true,  side: 'DN' },
+  { price: 44500, id: 'BID_ZONE_HI',    label: 'Batas Atas Zona Bid ($44,5k)',       wickAlert: true,  side: 'DN' },
+  { price: 45000, id: 'PUT_WALL_1',     label: 'Put Wall #1 + Bid CB ($45,0k)',      wickAlert: true,  side: 'DN' },
+  { price: 45500, id: 'SUPPORT_4H_ST',  label: 'Support 4H ST ($45,5k)',             wickAlert: true,  side: 'DN' },
+  { price: 48272, id: 'LH_1H_BREAK',    label: 'Lower High 1H ($48,27k)',            wickAlert: false, side: 'UP' },
+  { price: 48764, id: 'RANGE_24H_HI',   label: 'Puncak Range ($48,76k)',             wickAlert: false, side: 'UP' },
+  { price: 50000, id: 'STRIKE_50K',     label: 'Tembok Opsi $50k',                   wickAlert: true,  side: 'UP' },
+  { price: 50488, id: 'H4_ST_WALL',     label: 'Garis 4H ST ($50,49k)',              wickAlert: true,  side: 'UP' },
+  { price: 51760, id: 'REALIZED_PRICE', label: 'Realized Price ($51,76k)',           wickAlert: true,  side: 'UP' },
 ];
 
 function parseCliArgs(argv) {
@@ -118,13 +119,15 @@ async function safeJson(url, timeoutMs = 8000) {
 }
 
 export async function fetchMicrostructure(spotRef) {
-  const [okx1h, okxFund, okxLs, okxTk, cbSpot, binSpot, derOpts] = await Promise.all([
+  const [okx1h, okxFund, okxLs, okxTopPos, okxTk, cbSpot, binSpot, bin1h, derOpts] = await Promise.all([
     safeJson('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=30'),
     safeJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP'),
     safeJson('https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H'),
+    safeJson('https://www.okx.com/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader?instId=BTC-USDT-SWAP&period=1H'),
     safeJson('https://www.okx.com/api/v5/rubik/stat/taker-volume?ccy=BTC&instType=CONTRACTS&period=1H'),
     safeJson('https://api.exchange.coinbase.com/products/BTC-USD/ticker'),
     safeJson('https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT'),
+    safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=3'),
     safeJson('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option'),
   ]);
 
@@ -145,9 +148,19 @@ export async function fetchMicrostructure(spotRef) {
   const fundingPct = okxFund?.data?.[0]?.fundingRate != null
     ? +(+okxFund.data[0].fundingRate * 100).toFixed(5)
     : null;
-  const lsRatio = okxLs?.data?.[0]?.[1] != null ? +okxLs.data[0][1] : null;
+  const lsRatio = okxLs?.data?.[0]?.[1] != null ? +(+okxLs.data[0][1]).toFixed(2) : null;
+  const topPosLs = okxTopPos?.data?.[0]?.[1] != null ? +(+okxTopPos.data[0][1]).toFixed(3) : null;
   const tkSellM = okxTk?.data?.[0]?.[1] != null ? +(+okxTk.data[0][1] / 1e6).toFixed(1) : null;
   const tkBuyM  = okxTk?.data?.[0]?.[2] != null ? +(+okxTk.data[0][2] / 1e6).toFixed(1) : null;
+
+  // Latest closed Binance 1H Spot Taker Delta (buyVol - sellVol in BTC)
+  let binSpotDelta1h = null;
+  if (Array.isArray(bin1h) && bin1h.length >= 2) {
+    const nowT = Date.now();
+    const closedBin = bin1h.filter(k => nowT > k[6]);
+    const bLast = closedBin.length ? closedBin[closedBin.length - 1] : bin1h[bin1h.length - 2];
+    if (bLast) binSpotDelta1h = +(2 * +bLast[9] - +bLast[5]).toFixed(0);
+  }
 
   // Match btc_master_engine.mjs Deribit 14-45 DTE OTM Put-Call Skew & ATM IV exactly
   const opts = Array.isArray(derOpts?.result) ? derOpts.result : [];
@@ -176,8 +189,10 @@ export async function fetchMicrostructure(spotRef) {
     cb_prem_bps: cbPremBps,
     okx_funding_8h_pct: fundingPct,
     okx_ls_1h: lsRatio,
+    okx_top_pos_ls_1h: topPosLs,
     okx_taker_1h_sell_m: tkSellM,
     okx_taker_1h_buy_m: tkBuyM,
+    binance_spot_delta_1h_btc: binSpotDelta1h,
     deribit_atm_iv_pct: deribitAtmIv,
     deribit_otm_skew_pts: deribitSkewPts,
   };
@@ -191,6 +206,7 @@ function loadState(statePath) {
     last_4h_st_dir: null,
     last_cb_prem_bps: null,
     last_skew_pts: null,
+    last_top_pos_ls: null,
     last_fired_ms: {},
   };
   if (!statePath || !existsSync(statePath)) return empty;
@@ -203,6 +219,7 @@ function loadState(statePath) {
       last_4h_st_dir: parsed.last_4h_st_dir ?? null,
       last_cb_prem_bps: parsed.last_cb_prem_bps ?? null,
       last_skew_pts: parsed.last_skew_pts ?? null,
+      last_top_pos_ls: parsed.last_top_pos_ls ?? null,
       last_fired_ms: parsed.last_fired_ms && typeof parsed.last_fired_ms === 'object' ? parsed.last_fired_ms : {},
     };
   } catch {
@@ -386,6 +403,49 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     }
   }
 
+  if (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h >= 1.0 && state.last_top_pos_ls != null && state.last_top_pos_ls < 1.0) {
+    pushAlert(
+      'MICRO_WHALE_FLIP_LONG',
+      'HIGH',
+      `🐋 Smart Money Futures Balik NET LONG (TopPos ${micro.okx_top_pos_ls_1h})`,
+      `OKX Top Trader Position L/S berbalik dari ${state.last_top_pos_ls} → ${micro.okx_top_pos_ls_1h}`
+    );
+  }
+
+  // 7. Dedicated Bounce / Absorption Detector at Support Zone ($44.8k - $46.2k around 4H ST $45.5k)
+  if (curr1h) {
+    const winLow = Math.min(...windowBars.map(b => b.l), liveSpot ?? Infinity);
+    const inSupportZone = (winLow <= 46200 && winLow >= 44500) || (liveSpot != null && liveSpot <= 46200 && liveSpot >= 44500);
+    if (inSupportZone) {
+      const clues = [];
+      const rng = Math.max(1, curr1h.h - curr1h.l);
+      const lowerWickRatio = (Math.min(curr1h.o, curr1h.c) - curr1h.l) / rng;
+      if ((lowerWickRatio >= 0.45 && curr1h.c >= curr1h.l * 1.004) || (micro.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc > 0)) {
+        clues.push(`Serapan 1H (wick ${(lowerWickRatio * 100).toFixed(0)}% / SpotDelta ${fmtSigned(micro.binance_spot_delta_1h_btc, ' BTC', 0)})`);
+      }
+      if (micro.cb_prem_bps != null && micro.cb_prem_bps >= -1.0) {
+        clues.push(`CB Prem membaik (${fmtSigned(micro.cb_prem_bps, ' bps', 1)})`);
+      }
+      if (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h >= 1.0) {
+        clues.push(`Whale TopPos NET LONG (${micro.okx_top_pos_ls_1h})`);
+      }
+      if (micro.okx_funding_8h_pct != null && micro.okx_funding_8h_pct <= -0.003) {
+        clues.push(`Funding negatif (${fmtSigned(micro.okx_funding_8h_pct, '%', 4)})`);
+      }
+      if (micro.okx_ls_1h != null && micro.okx_ls_1h <= 1.65) {
+        clues.push(`Ritel L/S tercuci (${micro.okx_ls_1h})`);
+      }
+      if (clues.length >= 2) {
+        pushAlert(
+          'SUPPORT_455K_BOUNCE_SIGNAL',
+          'CRITICAL',
+          `🟢 TANDA BOUNCE DI SUPPORT $45,5k (${clues.length}/5 Konfirmasi Jeroan!)`,
+          clues.join(' | ')
+        );
+      }
+    }
+  }
+
   return alerts;
 }
 
@@ -442,8 +502,8 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false })
     : 'n/a';
   lines.push(
     `<b>Jeroan Live:</b>`,
-    `• CB Prem: <b>${fmtSigned(micro.cb_prem_bps, ' bps', 1)}</b> (${fmtSigned(micro.cb_prem_usd, ' USD', 1)})`,
-    `• OKX Fund: <b>${fmtSigned(micro.okx_funding_8h_pct, '%', 4)}</b> | L/S: ${micro.okx_ls_1h ?? 'n/a'}`,
+    `• CB Prem: <b>${fmtSigned(micro.cb_prem_bps, ' bps', 1)}</b> (${fmtSigned(micro.cb_prem_usd, ' USD', 1)}) | Bin SpotΔ: <b>${fmtSigned(micro.binance_spot_delta_1h_btc, ' BTC', 0)}</b>`,
+    `• OKX Fund: <b>${fmtSigned(micro.okx_funding_8h_pct, '%', 4)}</b> | Ret L/S: ${micro.okx_ls_1h ?? 'n/a'} | Whale TopPos: <b>${micro.okx_top_pos_ls_1h ?? 'n/a'}</b>`,
     `• Taker 1H: ${tkStr}`,
     `• Deribit IV: ${micro.deribit_atm_iv_pct ?? 'n/a'}% | OTM Skew: ${micro.deribit_otm_skew_pts ?? 'n/a'} pts`,
     ''
@@ -516,6 +576,7 @@ if (isMain) {
       last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
       last_cb_prem_bps: micro.cb_prem_bps,
       last_skew_pts: micro.deribit_otm_skew_pts,
+      last_top_pos_ls: micro.okx_top_pos_ls_1h,
       last_fired_ms: { ...state.last_fired_ms },
     };
     for (const a of alerts) nextState.last_fired_ms[a.key] = nowMs;
@@ -542,8 +603,10 @@ if (isMain) {
     microstructure: {
       cb_prem_usd: micro.cb_prem_usd,
       cb_prem_bps: micro.cb_prem_bps,
+      binance_spot_delta_1h_btc: micro.binance_spot_delta_1h_btc,
       okx_funding_8h_pct: micro.okx_funding_8h_pct,
       okx_ls_1h: micro.okx_ls_1h,
+      okx_top_pos_ls_1h: micro.okx_top_pos_ls_1h,
       okx_taker_1h_sell_m: micro.okx_taker_1h_sell_m,
       okx_taker_1h_buy_m: micro.okx_taker_1h_buy_m,
       deribit_atm_iv_pct: micro.deribit_atm_iv_pct,
