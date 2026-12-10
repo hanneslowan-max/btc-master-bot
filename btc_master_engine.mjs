@@ -563,7 +563,7 @@ export async function fetchAllFeeds(opts = {}) {
   const syms = opts.syms || CLI_SYMS;
   const asOfRaw = opts.asOf || null;
   if (!asOfRaw) {
-    const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow] = await Promise.all([
+    const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow, tnxMap, mstrMap, cpiAllMap, cpiCoreMap] = await Promise.all([
       Promise.all(syms.map(async s => [s, await fetchClosed4H(s, 1200)])),
       fetchClosed1D_Binance(),
       fetchCoinMetrics(),
@@ -586,8 +586,12 @@ export async function fetchAllFeeds(opts = {}) {
       fetchFredCsv('BAMLH0A0HYM2'),
       fetchBitboEtfFlows(),
       fetchOkxFlowData(),
+      fetchYahooDaily('^TNX'),
+      fetchYahooDaily('MSTR'),
+      fetchFredCsv('CPIAUCSL'),
+      fetchFredCsv('CPILFESL'),
     ]);
-    return { bars4hBySym: Object.fromEntries(bars4hEntries), bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow };
+    return { bars4hBySym: Object.fromEntries(bars4hEntries), bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow, tnxMap, mstrMap, cpiAllMap, cpiCoreMap };
   }
 
   // Strictly capped historical fetch (API-level ceiling <= asOfMs so post-cutoff bars are never even downloaded)
@@ -649,7 +653,7 @@ export async function fetchAllFeeds(opts = {}) {
     } catch { return new Map(); }
   }
 
-  const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap] = await Promise.all([
+  const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap, tnxMap, mstrMap, cpiAllMap, cpiCoreMap] = await Promise.all([
     Promise.all(syms.map(async s => [s, await fetchBinCap(s, '4h', start4hMs)])),
     fetchBinCap('BTC', '1d', start1dMs),
     fetchCMCap(),
@@ -664,10 +668,14 @@ export async function fetchAllFeeds(opts = {}) {
     fetchYahooCap('^VIX'),
     fetchYahooCap('^NDX'),
     fetchFredCsv('BAMLH0A0HYM2'),
+    fetchYahooCap('^TNX'),
+    fetchYahooCap('MSTR'),
+    fetchFredCsv('CPIAUCSL'),
+    fetchFredCsv('CPILFESL'),
   ]);
   return {
     bars4hBySym: Object.fromEntries(bars4hEntries),
-    bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap,
+    bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap, tnxMap, mstrMap, cpiAllMap, cpiCoreMap,
     ...EMPTY_LIVE,
   };
 }
@@ -701,19 +709,23 @@ export function evaluateMasterEngine(rawFeeds, opts = {}) {
         s, { ...obj, bars: obj.bars.filter(b => b.t + 14400000 - 1 <= asOfMs) },
       ]))
     : rawFeeds.bars4hBySym;
-  const bin1dMap  = sliceDateMap(rawFeeds.bin1dMap);
-  const cmRaw     = asOfDate ? rawFeeds.cmRaw.filter(r => r.time.slice(0, 10) <= asOfDate) : rawFeeds.cmRaw;
-  const stableMap = sliceDateMap(rawFeeds.stableMap);
-  const walcl     = sliceDateMap(rawFeeds.walcl);
-  const tga       = sliceDateMap(rawFeeds.tga);
-  const rrp       = sliceDateMap(rawFeeds.rrp);
-  const dgs2      = sliceDateMap(rawFeeds.dgs2);
-  const dxyMap    = sliceDateMap(rawFeeds.dxyMap);
-  const hygMap    = sliceDateMap(rawFeeds.hygMap);
-  const iefMap    = sliceDateMap(rawFeeds.iefMap);
-  const vixMap    = sliceDateMap(rawFeeds.vixMap);
-  const ndxMap    = sliceDateMap(rawFeeds.ndxMap);
-  const hyOasMap  = sliceDateMap(rawFeeds.hyOasMap);
+  const bin1dMap   = sliceDateMap(rawFeeds.bin1dMap);
+  const cmRaw      = asOfDate ? rawFeeds.cmRaw.filter(r => r.time.slice(0, 10) <= asOfDate) : rawFeeds.cmRaw;
+  const stableMap  = sliceDateMap(rawFeeds.stableMap);
+  const walcl      = sliceDateMap(rawFeeds.walcl);
+  const tga        = sliceDateMap(rawFeeds.tga);
+  const rrp        = sliceDateMap(rawFeeds.rrp);
+  const dgs2       = sliceDateMap(rawFeeds.dgs2);
+  const dxyMap     = sliceDateMap(rawFeeds.dxyMap);
+  const hygMap     = sliceDateMap(rawFeeds.hygMap);
+  const iefMap     = sliceDateMap(rawFeeds.iefMap);
+  const vixMap     = sliceDateMap(rawFeeds.vixMap);
+  const ndxMap     = sliceDateMap(rawFeeds.ndxMap);
+  const hyOasMap   = sliceDateMap(rawFeeds.hyOasMap);
+  const tnxMap     = sliceDateMap(rawFeeds.tnxMap);
+  const mstrMap    = sliceDateMap(rawFeeds.mstrMap);
+  const cpiAllMap  = sliceDateMap(rawFeeds.cpiAllMap);
+  const cpiCoreMap = sliceDateMap(rawFeeds.cpiCoreMap);
 
   const deriv    = asOfDate ? EMPTY_LIVE.deriv    : rawFeeds.deriv;
   const deribit  = asOfDate ? EMPTY_LIVE.deribit  : rawFeeds.deribit;
@@ -1770,6 +1782,119 @@ const usSpotEtfFlow = {
     : 'UNAVAILABLE',
 };
 
+// 3B-5. Lower-Low ($34k-$38k) 5-Pillar Risk Monitor (Strictly Passive Daily Watch)
+const tnxPts = [...tnxMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, v]) => ({ dt, v }));
+const mstrPts = [...mstrMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, v]) => ({ dt, v }));
+const cpiAllPts = [...cpiAllMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, v]) => ({ dt, v }));
+const cpiCorePts = [...cpiCoreMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, v]) => ({ dt, v }));
+
+const tnxLast = tnxPts.length ? tnxPts[tnxPts.length - 1] : null;
+const mstrLast = mstrPts.length ? mstrPts[mstrPts.length - 1] : null;
+const mstr5dPct = mstrPts.length >= 6 ? +(((mstrLast.v / mstrPts[mstrPts.length - 6].v) - 1) * 100).toFixed(1) : null;
+const cpiMoM = pts => pts.length >= 2 ? +(((pts[pts.length - 1].v / pts[pts.length - 2].v) - 1) * 100).toFixed(2) : null;
+const cpiAllMoM = cpiMoM(cpiAllPts);
+const cpiCoreMoM = cpiMoM(cpiCorePts);
+const cpiMonthDt = cpiCorePts.length ? cpiCorePts[cpiCorePts.length - 1].dt : (cpiAllPts.length ? cpiAllPts[cpiAllPts.length - 1].dt : null);
+const idMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const cpiMonthLbl = cpiMonthDt ? idMonths[Math.max(0, Math.min(11, parseInt(cpiMonthDt.slice(5, 7), 10) - 1))] : null;
+
+// Pillar 1: CPI + US 10Y Yield + DXY
+const p1Hot = (cpiCoreMoM != null && cpiCoreMoM >= 0.25) || (tnxLast != null && tnxLast.v >= 5.0) || (dCur.dxy != null && dCur.dxy >= 105.0);
+const p1Warn = !p1Hot && ((tnxLast != null && tnxLast.v >= 4.75) || (dCur.dxy != null && dCur.dxy >= 103.5) || (cpiCoreMoM != null && cpiCoreMoM >= 0.20));
+const p1Status = p1Hot ? 'MERAH' : p1Warn ? 'KUNING' : 'HIJAU';
+
+// Pillar 2: Price Structure (Realized Price / $46k Support / $40.8k Bottom)
+const livePxNow = btc4hSnap.price;
+const p2Hot = livePxNow < 46000 || dCur.px < 46000;
+const p2Warn = !p2Hot && (livePxNow < dCur.realPx || dCur.px < dCur.realPx);
+const p2Status = p2Hot ? 'MERAH' : p2Warn ? 'KUNING' : 'HIJAU';
+
+// Pillar 3: Capital Flows (ETF + Coinbase + Whale Inflow + Stablecoin 30D)
+const cbRefBps = cbSpot.liveBps ?? cbPrem7dBps;
+const p3Flags = [
+  etfRaw.ok && (etfRaw.latest_total_m < 0 || etfRaw.sum_5d_m <= -500),
+  cbRefBps != null && cbRefBps <= -5,
+  exChg7 != null && exChg7 >= 10000,
+  stG30[di] != null && stG30[di] <= -0.01,
+].filter(Boolean).length;
+const p3Hot = p3Flags >= 2;
+const p3Warn = p3Flags === 1;
+const p3Status = p3Hot ? 'MERAH' : p3Warn ? 'KUNING' : 'HIJAU';
+
+// Pillar 4: Credit Stress & Corporate Treasury (MSTR)
+const p4Hot = (oasLast != null && oasLast.v >= 4.0) || (vixLast != null && vixLast.v >= 25) || (ndxBelow200 === true && mstrLast != null && mstrLast.v < 70);
+const p4Warn = !p4Hot && (hiBelow50 === true || ndxBelow200 === true || (mstrLast != null && mstrLast.v < 75));
+const p4Status = p4Hot ? 'MERAH' : p4Warn ? 'KUNING' : 'HIJAU';
+
+// Pillar 5: Event Risk Countdown (CPI / FOMC Jan 27 / Post-Quantum Jan 31) & Bear Regime
+const curBarDate = btc4hSnap.bar_close_utc.slice(0, 10);
+const refDateMs = Date.parse(curBarDate + 'T00:00:00Z');
+const daysTo = targetDt => Math.ceil((Date.parse(targetDt + 'T00:00:00Z') - refDateMs) / 86400000);
+let nextEventLabel = 'Regime Bear / Base Watch';
+if (curBarDate < '2026-12-10' || (curBarDate === '2026-12-10' && btc4hSnap.bar_close_utc.slice(11, 13) < '16')) {
+  nextEventLabel = 'CPI Nov (10 Des 20:30 WIB)';
+} else if (curBarDate <= '2027-01-27') {
+  const hFomc = daysTo('2027-01-27');
+  nextEventLabel = hFomc > 0 ? `FOMC 27 Jan (H-${hFomc}) & Quantum` : 'HARI FOMC 27 Jan & Quantum';
+} else if (curBarDate <= '2027-01-31') {
+  nextEventLabel = `Draft Quantum (H-${Math.max(0, daysTo('2027-01-31'))})`;
+}
+const p5Hot = bearMarketRadar.light === 'MERAH' && prePumpIgnitionRadar.light === 'OFF';
+const p5Warn = !p5Hot && (bearMarketRadar.light !== 'HIJAU' && prePumpIgnitionRadar.light !== 'HIJAU');
+const p5Status = p5Hot ? 'MERAH' : p5Warn ? 'KUNING' : 'HIJAU';
+
+const llScore = [p1Hot, p2Hot, p3Hot, p4Hot, p5Hot].filter(Boolean).length;
+const llLevel = llScore >= 4 ? 'TINGGI' : llScore >= 2 ? 'WASPADA' : 'RENDAH';
+const llEmoji = llScore >= 4 ? '🔴' : llScore >= 2 ? '🟠' : '🟢';
+const llProbTxt = llScore >= 4 ? '75–85%' : llScore >= 2 ? '50–65%' : '<30%';
+
+const lowerLowRiskMonitor = {
+  active_bear_context: bearMarketRadar.light !== 'HIJAU' || livePxNow < lastSma200,
+  score_0_5: llScore,
+  level: llLevel,
+  emoji: llEmoji,
+  prob_band: llProbTxt,
+  high_risk_flip: false,
+  prev_score: null,
+  pillars: {
+    cpi_yield: {
+      status: p1Status, active: p1Hot,
+      core_cpi_mom_pct: cpiCoreMoM, headline_cpi_mom_pct: cpiAllMoM, cpi_month: cpiMonthLbl,
+      us_10y_pct: tnxLast ? +tnxLast.v.toFixed(2) : null,
+      dxy: dCur.dxy != null ? +dCur.dxy.toFixed(1) : null,
+    },
+    structure: {
+      status: p2Status, active: p2Hot,
+      price_usd: Math.round(livePxNow),
+      realized_price_usd: Math.round(dCur.realPx),
+      support_46k_broken: p2Hot,
+      bottom_dec5_usd: 40833,
+    },
+    flows: {
+      status: p3Status, active: p3Hot, bearish_flags_0_4: p3Flags,
+      etf_1d_m: etfRaw.ok ? etfRaw.latest_total_m : null,
+      etf_5d_m: etfRaw.ok ? etfRaw.sum_5d_m : null,
+      cb_bps: cbRefBps != null ? +cbRefBps.toFixed(1) : null,
+      ex_7d_btc: exChg7,
+      stable_30d_pct: stG30[di] != null ? +(stG30[di] * 100).toFixed(1) : null,
+    },
+    credit_mstr: {
+      status: p4Status, active: p4Hot,
+      hy_oas_pct: oasLast ? +oasLast.v.toFixed(2) : null,
+      vix: vixLast ? +vixLast.v.toFixed(1) : null,
+      ndx_below_sma200: ndxBelow200,
+      mstr_usd: mstrLast ? +mstrLast.v.toFixed(1) : null,
+      mstr_5d_pct: mstr5dPct,
+    },
+    event_regime: {
+      status: p5Status, active: p5Hot,
+      next_event: nextEventLabel,
+      bear_light: bearMarketRadar.light,
+      prepump_light: prePumpIgnitionRadar.light,
+    },
+  },
+};
+
 const confluenceIntel = {
   onchain_supply_pl: supplyPL,
   fear_and_greed: fng,
@@ -1779,6 +1904,7 @@ const confluenceIntel = {
   chasing_bounce_monitor: chasingBounceMonitor,
   macro_credit_stress: macroCreditStress,
   us_spot_etf_flow: usSpotEtfFlow,
+  lower_low_risk_monitor: lowerLowRiskMonitor,
 };
 
 // Stateful CSV diff (eliminates 6x/day duplicate daily-flip spam & guarantees 1x delay-proof Daily Brief)
@@ -1839,7 +1965,12 @@ prePumpIgnitionRadar.changed = effPrePumpChanged;
 prePumpIgnitionRadar.hijau_flip = effPrePumpChanged && (ppLightNow.light === 'HIJAU' || effPrePumpPrevLight === 'HIJAU');
 prePumpIgnitionRadar.prev_light = effPrePumpPrevLight;
 
-const curBarDate = btc4hSnap.bar_close_utc.slice(0, 10);
+const effPrevLlScore = (prevCsv && prevCsv.ll_risk_score !== undefined && prevCsv.ll_risk_score !== '' && !isNaN(+prevCsv.ll_risk_score))
+  ? +prevCsv.ll_risk_score
+  : null;
+lowerLowRiskMonitor.prev_score = effPrevLlScore;
+lowerLowRiskMonitor.high_risk_flip = (effPrevLlScore != null && effPrevLlScore < 4 && llScore >= 4);
+
 const prevCsvDate = (prevCsv && prevCsv.bar_close_utc) ? prevCsv.bar_close_utc.slice(0, 10) : null;
 const dailyBriefDue = prevCsvDate
   ? (curBarDate !== prevCsvDate)
@@ -1936,7 +2067,7 @@ output.telegram_html = formatTelegramHtml(output);
 
 // Optional L9 Forward-Paper CSV Auto-Journal (idempotent by 4H bar_close_utc)
 if (LOG_PAPER && !asOfDate) {
-  const header = 'bar_close_utc,btc_price,signal_change,bear_score,bear_light,invest_regime,invest_btc_pct,trade_action,trade_btc_pct,trade_carry_pct,macro_trinity,dvol_iv,put_call_skew,sm_phase,mvrv,okx_ls_pct,fng,supply_profit_pct,top_score,top_light,prepump_score,prepump_light';
+  const header = 'bar_close_utc,btc_price,signal_change,bear_score,bear_light,invest_regime,invest_btc_pct,trade_action,trade_btc_pct,trade_carry_pct,macro_trinity,dvol_iv,put_call_skew,sm_phase,mvrv,okx_ls_pct,fng,supply_profit_pct,top_score,top_light,prepump_score,prepump_light,ll_risk_score';
   const row = [
     btc4hSnap.bar_close_utc, btc4hSnap.price, output.signal_change,
     bearMarketRadar.score_0_100, bearMarketRadar.light,
@@ -1948,17 +2079,24 @@ if (LOG_PAPER && !asOfDate) {
     fngVal ?? '', supplyPL.supply_in_profit_pct ?? '',
     topDistributionRadar.score_0_100, topDistributionRadar.light,
     prePumpIgnitionRadar.score_0_100, prePumpIgnitionRadar.light,
+    lowerLowRiskMonitor.score_0_5,
   ].join(',');
   if (!existsSync(LOG_PAPER)) {
     writeFileSync(LOG_PAPER, header + '\n' + row + '\n');
     output.new_bar_logged = true;
   } else {
-    // Seamless schema migration: upgrade legacy v2.6 CSV header if prepump columns are missing
-    const existingLines = readFileSync(LOG_PAPER, 'utf8').split(/\r?\n/).filter(l => l.trim().length > 0);
+    // Seamless schema migration: upgrade legacy CSV headers if newer columns are missing
+    let existingLines = readFileSync(LOG_PAPER, 'utf8').split(/\r?\n/).filter(l => l.trim().length > 0);
+    let migrated = false;
     if (existingLines.length > 0 && !existingLines[0].includes('prepump_score')) {
-      const upgraded = [existingLines[0] + ',prepump_score,prepump_light', ...existingLines.slice(1).map(l => l + ',,')];
-      writeFileSync(LOG_PAPER, upgraded.join('\n') + '\n');
+      existingLines = [existingLines[0] + ',prepump_score,prepump_light', ...existingLines.slice(1).map(l => l + ',,')];
+      migrated = true;
     }
+    if (existingLines.length > 0 && !existingLines[0].includes('ll_risk_score')) {
+      existingLines = [existingLines[0] + ',ll_risk_score', ...existingLines.slice(1).map(l => l + ',')];
+      migrated = true;
+    }
+    if (migrated) writeFileSync(LOG_PAPER, existingLines.join('\n') + '\n');
     if (!csvState.alreadyLogged) {
       appendFileSync(LOG_PAPER, row + '\n');
       output.new_bar_logged = true;
@@ -2080,6 +2218,7 @@ export function formatTelegramHtml(o) {
   const paxg = o.paxg_safe_haven;
 
   // 1. Dynamic Header based on exact trigger reason
+  const ll = ci.lower_low_risk_monitor;
   let header = `📊 <b>DAILY BRIEF — BTC MASTER v${esc(o.version)}</b>`;
   if (o.signal_change) {
     header = `🚨 <b>SIGNAL FLIP — BTC MASTER v${esc(o.version)}</b>`;
@@ -2091,6 +2230,8 @@ export function formatTelegramHtml(o) {
     header = `⚠️ <b>${esc(tr.regime)}-TOP RADAR FLIP (${esc(tr.prev_light)} → ${esc(tr.light)})</b>`;
   } else if (br.changed) {
     header = `📡 <b>BEAR RADAR FLIP (${esc(br.prev_light)} → ${esc(br.light)})</b>`;
+  } else if (ll?.high_risk_flip) {
+    header = `🔻 <b>RISIKO $34K–$38K TINGGI (${ll.score_0_5}/5) — v${esc(o.version)}</b>`;
   }
 
   // Human-readable Bahasa Indonesia labels
@@ -2218,6 +2359,34 @@ export function formatTelegramHtml(o) {
     ? `\n   <i>Kurang: ${esc(ppMissReadable.join(', '))}</i>`
     : (pp.light === 'HIJAU' ? ` <i>(${esc(pp.active_path)})</i>` : '');
 
+  // 5-Pillar Lower-Low ($34k-$38k) Watch lines (shown whenever in bear / sub-SMA200 context)
+  const llDot = st => st === 'MERAH' ? '🔴' : st === 'KUNING' ? '🟡' : '🟢';
+  const llBlock = [];
+  if (ll?.active_bear_context && ll.pillars) {
+    const p1 = ll.pillars.cpi_yield;
+    const p2 = ll.pillars.structure;
+    const p3 = ll.pillars.flows;
+    const p4 = ll.pillars.credit_mstr;
+    const p5 = ll.pillars.event_regime;
+    const cpiTxt = p1.core_cpi_mom_pct != null ? `Core ${sgn(p1.core_cpi_mom_pct, '%', 2)} (${p1.cpi_month || '-'})` : 'CPI n/a';
+    const p1Txt = `${cpiTxt} · 10Y ${p1.us_10y_pct != null ? `${p1.us_10y_pct}%` : 'n/a'} · DXY ${p1.dxy ?? 'n/a'}`;
+    const p2Txt = p2.support_46k_broken
+      ? `JEBOL <$46k (${usd(p2.price_usd)} → uji $40.8k)`
+      : (p2.status === 'KUNING' ? `${usd(p2.price_usd)} (< RP ${usd(p2.realized_price_usd)}, jaga $46k)` : `Di atas RP ${usd(p2.realized_price_usd)}`);
+    const p3Txt = `ETF 5D ${mUsd(p3.etf_5d_m)} · CB ${sgn(p3.cb_bps, 'bps')} · Stab ${sgn(p3.stable_30d_pct, '%')}`;
+    const p4Txt = `OAS ${p4.hy_oas_pct != null ? `${p4.hy_oas_pct}%` : 'n/a'} · VIX ${p4.vix ?? 'n/a'} · MSTR ${p4.mstr_usd != null ? `$${p4.mstr_usd}` : 'n/a'}`;
+    const p5Txt = `${p5.next_event} · PP ${p5.prepump_light}`;
+    llBlock.push(
+      '',
+      `<b>━━━ 🔻 RISIKO $34K–$38K: ${ll.emoji} ${ll.score_0_5}/5 (${esc(ll.prob_band)}) ━━━</b>`,
+      `1. ${llDot(p1.status)} <b>CPI/Yield:</b> <i>${esc(p1Txt)}</i>`,
+      `2. ${llDot(p2.status)} <b>Struktur:</b> <i>${esc(p2Txt)}</i>`,
+      `3. ${llDot(p3.status)} <b>Arus Modal:</b> <i>${esc(p3Txt)}</i>`,
+      `4. ${llDot(p4.status)} <b>Kredit/MSTR:</b> <i>${esc(p4Txt)}</i>`,
+      `5. ${llDot(p5.status)} <b>Event/Base:</b> <i>${esc(p5Txt)}</i>`,
+    );
+  }
+
   // Flow & Sentiment lines
   const ch = ci.chasing_bounce_monitor;
   const wf = ci.whale_flow_monitor;
@@ -2281,6 +2450,7 @@ export function formatTelegramHtml(o) {
     `• <b>Bear:</b> ${br.emoji} <b>${esc(br.light)}</b> (${br.score_0_100}/100) — ${esc(bearNote)}`,
     `• <b>${esc(tr.regime)}-Top:</b> ${tr.emoji} <b>${esc(tr.light)}</b> (${tr.score_0_100}/100) — ${esc(topNote)}`,
     `• <b>${esc(pp.regime)}-PrePump:</b> ${pp.emoji} <b>${esc(pp.light)}</b> (${pp.score_0_100}/100) — ${esc(ppNote)}${ppMiss}`,
+    ...llBlock,
     '',
     '<b>━━━ 🌊 ARUS MODAL &amp; SENTIMEN ━━━</b>',
     `• <b>Chasing:</b> ${ch?.emoji ?? '⚪'} <b>${esc(chMap[ch?.status] || ch?.status)} (${ch?.score_0_4 ?? 0}/4)</b>`,

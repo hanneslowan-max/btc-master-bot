@@ -55,6 +55,7 @@ jobs:
           echo "top_radar_changed=$(jq -r '.top_distribution_radar.changed' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "prepump_hijau_flip=$(jq -r '.pre_pump_ignition_radar.hijau_flip' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "chasing_4of4=$(jq -r '.confluence_intelligence.chasing_bounce_monitor.just_triggered_4of4' snap_v2.json)" >> "$GITHUB_OUTPUT"
+          echo "ll_risk_high_flip=$(jq -r '.confluence_intelligence.lower_low_risk_monitor.high_risk_flip' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "daily_brief=$(jq -r '.daily_brief_due' snap_v2.json)" >> "$GITHUB_OUTPUT"
           echo "new_bar=$(jq -r '.new_bar_logged' snap_v2.json)" >> "$GITHUB_OUTPUT"
 
@@ -77,6 +78,7 @@ jobs:
             steps.run_engine.outputs.top_radar_changed == 'true' ||
             steps.run_engine.outputs.prepump_hijau_flip == 'true' ||
             steps.run_engine.outputs.chasing_4of4 == 'true' ||
+            steps.run_engine.outputs.ll_risk_high_flip == 'true' ||
             steps.run_engine.outputs.daily_brief == 'true'
           ))
         env:
