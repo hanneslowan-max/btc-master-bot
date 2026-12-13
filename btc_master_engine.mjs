@@ -1,5 +1,5 @@
 // ============================================================================
-// BTC MASTER COMMAND ENGINE v2.9.0 — Trade + Invest + Bear/Bull Regime Radars
+// BTC MASTER COMMAND ENGINE v2.10.0 — Trade + Invest + Bear/Bull Regime Radars
 // ============================================================================
 // Synthesizes ALL validated engines & orthogonal macro/options/derivatives feeds into ONE final decision:
 //   - BEAR MARKET RADAR (0-100 Score + 4-Level Traffic Light: HIJAU/KUNING/ORANYE/MERAH):
@@ -35,17 +35,21 @@
 //       1D SMA200 ±3% Hysteresis + On-Chain MVRV (<1.00 / <0.85 Deep Value)
 //       + Adaptive 4-Year Rolling MVRV Top Lock (>=p90 & MVRV>=2.0, fixing 2025 cycle compression)
 //       Backtest OOS (2023-Nov 2026): +21.3% CAGR (0% cash) / MaxDD -15.8% / MAR 1.34
-//   - BOOK 2 (TRADE v2.6 / Multi-Speed CTA Ensemble, Zero Leverage):
+//   - BOOK 2 (TRADE v2.7 / Multi-Speed CTA + G3 Liquidity Ensemble, Zero Leverage):
 //       Default (`--trade-mode=btc`):
-//         60% Engine 1B (4H EMA50>200 + ST 10/3 + KER(24)>=0.22 + Entry-Lock InvVol + No-FOMO Top/Credit Gate)
-//       + 40% TV-1 (TSMOM 20/40/80d, rebalanced ONCE DAILY at 00:00 UTC) * Monetary Macro Throttle (0.4x if Trinity<35)
+//         52.5% Engine 1B (4H EMA50>200 + ST 10/3 + KER(24)>=0.22 + Entry-Lock InvVol + No-FOMO Top/Credit Gate)
+//       + 32.5% TV-1 (TSMOM 20/40/80d, rebalanced ONCE DAILY at 00:00 UTC) * Monetary Macro Throttle (0.4x if Trinity<35)
+//       + 15.0% Price-Confirmed G3 Global CB Liquidity Leg (FedNet + ECB USD + BOJ USD, 72D ROC EMA12 causal lead-45d > 0
+//               AND >=1/3 TV-1 horizon UP; strict pub lags Fed +2d, ECB +5d, BOJ +40d, FX +1d; auto-fallback to 60/40 if offline)
+//         Audit (2018-2026): OOS 23-26 MAR 1.53->1.93 (+26%), DD -20.9%->-18.6%, L7 27/27 OOS, Delta-Sharpe perm p=0.020 (24-26 p=0.003).
 //       + Stateful 15% Rebalance Band (cuts noisy small flips -56%; OOS MAR 1.29 -> 1.52, IS MAR unchanged 2.16)
 //       + Engine 2 Idle Cash Router (OKX 14D Funding Carry Gate >= 3.0% gross -> Carry, else Pure USDT)
 //       Optional (`--bear-gold`): Hybrid 3-Regime Idle Switch — routes 50% of idle Bear/Flat cash to Spot PAXG
 //         (1:1 tokenized Gold) ONLY when PAXG > 1D SMA50 & > SMA200 AND US 2Y 60D change <= +50bps (Rate Guard).
 //       Optional (`--trade-mode=multi`): Engine 3B (BTC/ETH/SOL/BNB Top-2 Vol-Scaled Rotation)
-//   - MACRO LIQUIDITY TRINITY (FRED + Yahoo, Strict Publication Lags +2d/+1d, p=0.010 OOS):
-//       35% FRED Fed Net Liquidity (WALCL-TGA-RRP) + 35% FRED US 2Y Yield Falling + 30% DXY Falling
+//   - MACRO LIQUIDITY TRINITY + G3 GLOBAL CB PIPELINE (FRED + Yahoo, Strict Publication Lags):
+//       Trinity (p=0.011 IS / p=0.032 OOS24): 35% FRED Fed Net Liquidity + 35% US 2Y Falling + 30% DXY Falling
+//       G3 Pipeline (p=0.001 OOS 90D): FedNet (+2d) + ECB USD (+5d) + BOJ USD (+40d), 72D ROC EMA12 (Now = 45-60D season, Lead-45d = active leg)
 //   - DERIBIT OPTIONS & ENGINE 4 SMART MONEY RADAR:
 //       Live Deribit DVOL vs RV30, Put/Call OI, 15-45D OTM Put-Call IV Skew,
 //       Wyckoff CMF 30D, Pure Absorption Divergence, DefiLlama Stablecoin Fuel, OKX Retail L/S.
@@ -103,6 +107,17 @@ const ema = (v, p) => {
     if (i < p - 1) continue;
     if (i === p - 1) { let s = 0; for (let j = 0; j < p; j++) s += v[j]; pr = s / p; o[i] = pr; }
     else { pr = v[i] * k + pr * (1 - k); o[i] = pr; }
+  }
+  return o;
+};
+
+const emaSafe = (v, p) => {
+  const k = 2 / (p + 1), o = Array(v.length).fill(null);
+  let pr = null;
+  for (let i = 0; i < v.length; i++) {
+    if (v[i] == null) continue;
+    pr = pr == null ? v[i] : (v[i] * k + pr * (1 - k));
+    o[i] = pr;
   }
   return o;
 };
@@ -276,15 +291,19 @@ async function fetchStablecoins() {
 }
 
 async function fetchFredCsv(id) {
-  try {
-    const txt = await (await fetchSafe(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`, {}, 15000)).text();
-    const mp = new Map();
-    for (const l of txt.split('\n').slice(1)) {
-      const [d, v] = l.trim().split(',');
-      if (d && v && v !== '.' && !isNaN(+v)) mp.set(d, +v);
-    }
-    return mp;
-  } catch { return new Map(); }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const txt = await (await fetchSafe(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`, {}, 15000)).text();
+      const mp = new Map();
+      for (const l of txt.split('\n').slice(1)) {
+        const [d, v] = l.trim().split(',');
+        if (d && v && v !== '.' && !isNaN(+v)) mp.set(d, +v);
+      }
+      if (mp.size > 0) return mp;
+    } catch { /* retry */ }
+    if (attempt < 2) await new Promise(res => setTimeout(res, 1200 * (attempt + 1)));
+  }
+  return new Map();
 }
 
 async function fetchYahooDaily(sym) {
@@ -563,7 +582,7 @@ export async function fetchAllFeeds(opts = {}) {
   const syms = opts.syms || CLI_SYMS;
   const asOfRaw = opts.asOf || null;
   if (!asOfRaw) {
-    const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow, tnxMap, mstrMap, cpiAllMap, cpiCoreMap] = await Promise.all([
+    const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, ecbMap, bojMap, dxyMap, eurusdMap, usdjpyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow, tnxMap, mstrMap, cpiAllMap, cpiCoreMap] = await Promise.all([
       Promise.all(syms.map(async s => [s, await fetchClosed4H(s, 1200)])),
       fetchClosed1D_Binance(),
       fetchCoinMetrics(),
@@ -572,7 +591,11 @@ export async function fetchAllFeeds(opts = {}) {
       fetchFredCsv('WTREGEN'),
       fetchFredCsv('RRPONTSYD'),
       fetchFredCsv('DGS2'),
+      fetchFredCsv('ECBASSETSW'),
+      fetchFredCsv('JPNASSETS'),
       fetchYahooDaily('DX-Y.NYB'),
+      fetchYahooDaily('EURUSD=X'),
+      fetchYahooDaily('JPY=X'),
       fetchOkxDerivatives(),
       fetchDeribitOptionsRadar(),
       fetchClosed1D_PAXG(),
@@ -591,7 +614,11 @@ export async function fetchAllFeeds(opts = {}) {
       fetchFredCsv('CPIAUCSL'),
       fetchFredCsv('CPILFESL'),
     ]);
-    return { bars4hBySym: Object.fromEntries(bars4hEntries), bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow, tnxMap, mstrMap, cpiAllMap, cpiCoreMap };
+    const [dexuseuMap, dexjpusMap] = await Promise.all([
+      eurusdMap.size < 200 ? fetchFredCsv('DEXUSEU') : Promise.resolve(new Map()),
+      usdjpyMap.size < 200 ? fetchFredCsv('DEXJPUS') : Promise.resolve(new Map()),
+    ]);
+    return { bars4hBySym: Object.fromEntries(bars4hEntries), bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, ecbMap, bojMap, dxyMap, eurusdMap, usdjpyMap, dexuseuMap, dexjpusMap, deriv, deribit, paxg, fng, supplyPL, cbSpot, hygMap, iefMap, vixMap, ndxMap, hyOasMap, etfRaw, okxFlow, tnxMap, mstrMap, cpiAllMap, cpiCoreMap };
   }
 
   // Strictly capped historical fetch (API-level ceiling <= asOfMs so post-cutoff bars are never even downloaded)
@@ -653,7 +680,7 @@ export async function fetchAllFeeds(opts = {}) {
     } catch { return new Map(); }
   }
 
-  const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap, tnxMap, mstrMap, cpiAllMap, cpiCoreMap] = await Promise.all([
+  const [bars4hEntries, bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, ecbMap, bojMap, dxyMap, eurusdMap, usdjpyMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap, tnxMap, mstrMap, cpiAllMap, cpiCoreMap] = await Promise.all([
     Promise.all(syms.map(async s => [s, await fetchBinCap(s, '4h', start4hMs)])),
     fetchBinCap('BTC', '1d', start1dMs),
     fetchCMCap(),
@@ -662,7 +689,11 @@ export async function fetchAllFeeds(opts = {}) {
     fetchFredCsv('WTREGEN'),
     fetchFredCsv('RRPONTSYD'),
     fetchFredCsv('DGS2'),
+    fetchFredCsv('ECBASSETSW'),
+    fetchFredCsv('JPNASSETS'),
     fetchYahooCap('DX-Y.NYB'),
+    fetchYahooCap('EURUSD=X'),
+    fetchYahooCap('JPY=X'),
     fetchYahooCap('HYG'),
     fetchYahooCap('IEF'),
     fetchYahooCap('^VIX'),
@@ -673,9 +704,13 @@ export async function fetchAllFeeds(opts = {}) {
     fetchFredCsv('CPIAUCSL'),
     fetchFredCsv('CPILFESL'),
   ]);
+  const [dexuseuMap, dexjpusMap] = await Promise.all([
+    eurusdMap.size < 200 ? fetchFredCsv('DEXUSEU') : Promise.resolve(new Map()),
+    usdjpyMap.size < 200 ? fetchFredCsv('DEXJPUS') : Promise.resolve(new Map()),
+  ]);
   return {
     bars4hBySym: Object.fromEntries(bars4hEntries),
-    bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, dxyMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap, tnxMap, mstrMap, cpiAllMap, cpiCoreMap,
+    bin1dMap, cmRaw, stableMap, walcl, tga, rrp, dgs2, ecbMap, bojMap, dxyMap, eurusdMap, usdjpyMap, dexuseuMap, dexjpusMap, hygMap, iefMap, vixMap, ndxMap, hyOasMap, tnxMap, mstrMap, cpiAllMap, cpiCoreMap,
     ...EMPTY_LIVE,
   };
 }
@@ -716,7 +751,13 @@ export function evaluateMasterEngine(rawFeeds, opts = {}) {
   const tga        = sliceDateMap(rawFeeds.tga);
   const rrp        = sliceDateMap(rawFeeds.rrp);
   const dgs2       = sliceDateMap(rawFeeds.dgs2);
+  const ecbMap     = sliceDateMap(rawFeeds.ecbMap);
+  const bojMap     = sliceDateMap(rawFeeds.bojMap);
   const dxyMap     = sliceDateMap(rawFeeds.dxyMap);
+  const eurusdMap  = sliceDateMap(rawFeeds.eurusdMap);
+  const usdjpyMap  = sliceDateMap(rawFeeds.usdjpyMap);
+  const dexuseuMap = sliceDateMap(rawFeeds.dexuseuMap);
+  const dexjpusMap = sliceDateMap(rawFeeds.dexjpusMap);
   const hygMap     = sliceDateMap(rawFeeds.hygMap);
   const iefMap     = sliceDateMap(rawFeeds.iefMap);
   const vixMap     = sliceDateMap(rawFeeds.vixMap);
@@ -746,12 +787,23 @@ const dRowsMap = new Map();
 for (const r of cmRaw) {
   const dt = r.time.slice(0, 10), b = bin1dMap.get(dt);
   if (!b) continue;
-  const w = ffill(walcl, dt, 2), t = ffill(tga, dt, 2), rr = ffill(rrp, dt, 1, 7);
+  const w  = ffill(walcl, dt, 2), t = ffill(tga, dt, 2), rr = ffill(rrp, dt, 1, 7);
+  // Strict zero-lookahead G3 Central Bank publication lags:
+  // Fed +2d (Wed->Thu), ECB +5d (Fri->Tue), BOJ +40d (FRED YYYY-MM-01 represents month-end, published early next month),
+  // Yahoo FX +1d (fallback FRED H.10 FX +8d).
+  const ec = ffill(ecbMap, dt, 5, 14);
+  const bj = ffill(bojMap, dt, 40, 45);
+  const eu = ffill(eurusdMap, dt, 1, 7) ?? ffill(dexuseuMap, dt, 8, 14);
+  const jp = ffill(usdjpyMap, dt, 1, 7) ?? ffill(dexjpusMap, dt, 8, 14);
+  const netLiqB = (w != null && t != null && rr != null) ? ((w - t) / 1000 - rr) : null;
+  const ecbUsdB = (ec != null && eu != null) ? (ec * eu / 1000) : null;
+  const bojUsdB = (bj != null && jp != null) ? ((bj * 100 / jp) / 1000) : null;
+  const g3UsdB  = (netLiqB != null && ecbUsdB != null && bojUsdB != null) ? (netLiqB + ecbUsdB + bojUsdB) : null;
   dRowsMap.set(dt, {
     dt, px: b.c, c: b.c, h: b.h, l: b.l, v: b.v,
     mvrv: +r.CapMVRVCur, realPx: +r.PriceUSD / +r.CapMVRVCur,
     splyCur: +(r.SplyCur || 0), cexSply: +(r.SplyExNtv || 0), stableUsd: stableMap.get(dt) || null,
-    netLiqB: (w != null && t != null && rr != null) ? ((w - t) / 1000 - rr) : null,
+    netLiqB, ecbUsdB, bojUsdB, g3UsdB,
     dgs2: ffill(dgs2, dt, 1, 7),
     dxy: ffill(dxyMap, dt, 1, 7),
   });
@@ -800,6 +852,14 @@ const rkLiq  = rollingRank(fLiq60, 365), rk2Y = rollingRank(f2Y60, 365), rkDxy =
 const trinityArr = dRows.map((_, k) => (rkLiq[k] != null && rk2Y[k] != null && rkDxy[k] != null)
   ? (0.35 * rkLiq[k] + 0.35 * rk2Y[k] + 0.30 * rkDxy[k]) : null);
 const trinityByDate = new Map(dRows.map((r, k) => [r.dt, trinityArr[k]]));
+
+// G3 Global CB Liquidity Pipeline (FedNet + ECB USD + BOJ USD, 72D ROC smoothed EMA12)
+// - oscG3_72[k]       : current impulse -> forward 45-60D macro liquidity season (OOS 90D p=0.001)
+// - g3Lead45Arr[k]    : strictly causal lag-45d impulse arriving in BTC today (Book 2 v2.7 Price-Confirmed 15% Leg)
+const fG3_72 = dRows.map((r, k) => (k >= 72 && r.g3UsdB && dRows[k - 72].g3UsdB) ? (r.g3UsdB / dRows[k - 72].g3UsdB - 1) : null);
+const oscG3_72 = emaSafe(fG3_72, 12);
+const g3Lead45Arr = dRows.map((_, k) => (k >= 45 ? oscG3_72[k - 45] : null));
+const g3Lead45ByDate = new Map(dRows.map((r, k) => [r.dt, g3Lead45Arr[k]]));
 
 // Engine 4 Smart Money Metrics + 30D Realized Vol
 const roi30 = dRows.map((r, k) => k >= 30 ? (r.px / dRows[k - 30].px - 1) : null);
@@ -1310,30 +1370,46 @@ const yest = ts => new Date(ts - 86400000).toISOString().slice(0, 10);
     state[k] = pos; wE1B[k] = pos === 1 ? curW : 0;
   }
 
-  // TV-1 Multi-Horizon TSMOM {120, 240, 480} 4H bars (= 20d/40d/80d) — Rebalances ONCE DAILY at 00:00 UTC (20:00Z bar close)
+  // TV-1 Multi-Horizon TSMOM {120, 240, 480} 4H bars (= 20d/40d/80d) + G3 Global CB Liquidity Leg (Price-Confirmed)
+  // Rebalances ONCE DAILY at 00:00 UTC (20:00Z bar close)
   let heldTv = { raw: 0, h20: false, h40: false, h80: false, mult: 1.0, reclaim: { d20: null, d40: null, d80: null }, updatedAt: null };
+  let heldG3 = { ok: false, active: false, lead45Osc: null, priceConfirmed: false };
   const tvEffArr = Array(btc4h.length).fill(0);
+  const g3LegArr = Array(btc4h.length).fill(0);
+  const g3OkArr  = Array(btc4h.length).fill(false);
   for (let k = 0; k < btc4h.length; k++) {
     const hr = new Date(btc4h[k].t).getUTCHours();
     if (k >= 480 && hr === 20) {
+      const barDt = new Date(btc4h[k].t).toISOString().slice(0, 10);
       const h20 = cl[k] > cl[k - 120], h40 = cl[k] > cl[k - 240], h80 = cl[k] > cl[k - 480];
       const raw = ((h20 ? 1 : 0) + (h40 ? 1 : 0) + (h80 ? 1 : 0)) / 3;
-      const tr = ffill(trinityByDate, new Date(btc4h[k].t).toISOString().slice(0, 10), 1, 7);
+      const tr = ffill(trinityByDate, barDt, 1, 7);
       const mult = (tr != null && tr < 0.35) ? 0.40 : 1.00;
+      const g3Lead = ffill(g3Lead45ByDate, barDt, 1, 7);
+      const g3Ok = g3Lead != null;
+      const g3PriceConfirmed = raw > 0;
+      const g3Active = g3Ok && g3Lead > 0 && g3PriceConfirmed;
       heldTv = {
         raw, h20, h40, h80, mult,
         reclaim: { d20: +cl[k - 120].toFixed(0), d40: +cl[k - 240].toFixed(0), d80: +cl[k - 480].toFixed(0) },
         updatedAt: iso(btc4h[k].t + 14400000),
       };
+      heldG3 = { ok: g3Ok, active: g3Active, lead45Osc: g3Lead, priceConfirmed: g3PriceConfirmed };
     }
     tvEffArr[k] = heldTv.raw * heldTv.mult;
+    g3LegArr[k] = heldG3.active ? 1 : 0;
+    g3OkArr[k]  = heldG3.ok;
   }
 
   // Stateful 15% Rebalance Band across 4H bars (eliminates noisy small sub-15% clicks while always allowing clean 0% exits)
+  // Book 2 v2.7 Blend: 52.5% E1B + 32.5% TV-1*Trinity + 15.0% Price-Confirmed G3_Lead45 (auto-fallback to 60/40 if G3 offline)
+  const blendRawWeight = k => g3OkArr[k]
+    ? Math.min(1.0, 0.525 * wE1B[k] + 0.325 * tvEffArr[k] + 0.150 * g3LegArr[k])
+    : Math.min(1.0, 0.600 * wE1B[k] + 0.400 * tvEffArr[k]);
   let heldW = 0, prevHeldW = 0;
   for (let k = 0; k < btc4h.length; k++) {
     if (k === btc4h.length - 1) prevHeldW = heldW;
-    const rawW = 0.60 * wE1B[k] + 0.40 * tvEffArr[k];
+    const rawW = blendRawWeight(k);
     if (Math.abs(rawW - heldW) >= REBAL_BAND || (rawW === 0 && heldW > 0)) {
       heldW = rawW;
     }
@@ -1342,7 +1418,7 @@ const yest = ts => new Date(ts - 86400000).toISOString().slice(0, 10);
   const i = btc4h.length - 1;
   e1bNowOn = wE1B[i] > 0;
   e1bPrevOn = wE1B[i - 1] > 0;
-  const rawNow = 0.60 * wE1B[i] + 0.40 * tvEffArr[i];
+  const rawNow = blendRawWeight(i);
   const wNow = heldW;
   const wPrev = prevHeldW;
 
@@ -1365,6 +1441,11 @@ const yest = ts => new Date(ts - 86400000).toISOString().slice(0, 10);
     leg_tv1_raw_pct: +(heldTv.raw * 100).toFixed(1),
     leg_tv1_macro_mult: heldTv.mult,
     tv1_reclaim_prices: heldTv.reclaim,
+    leg_g3_available: heldG3.ok,
+    leg_g3_active: heldG3.active,
+    leg_g3_pct: heldG3.active ? 15.0 : 0.0,
+    leg_g3_lead45_osc_pct: heldG3.lead45Osc != null ? +(heldG3.lead45Osc * 100).toFixed(2) : null,
+    leg_g3_price_confirmed: heldG3.priceConfirmed,
     rebalance_band_pct: 15,
     raw_target_weight_pct: +(rawNow * 100).toFixed(1),
     blended_v2_weight_pct: +(wNow * 100).toFixed(1),
@@ -1376,7 +1457,7 @@ const yest = ts => new Date(ts - 86400000).toISOString().slice(0, 10);
     if (wNow === 0 && wPrev === 0) {
       tradeSummary = rawNow > 0
         ? `FLAT_HOLD_BAND (Raw ${(rawNow * 100).toFixed(1)}% < 15% Band)`
-        : 'FLAT_NO_TRADE (E1B=0% | TV1=0%)';
+        : 'FLAT_NO_TRADE (E1B=0% | TV1=0% | G3=0%)';
     } else if (wNow > wPrev + 1e-6) {
       tradeSummary = `INCREASE_BTC_LONG (${(wPrev * 100).toFixed(0)}% -> ${(wNow * 100).toFixed(1)}%)`;
     } else if (wNow < wPrev - 1e-6) {
@@ -1976,14 +2057,23 @@ const dailyBriefDue = prevCsvDate
   ? (curBarDate !== prevCsvDate)
   : (btc4hSnap.bar_close_utc.slice(11, 13) === '00');
 
+const g3OscNow = oscG3_72[di];
+const g3Lead45Now = g3Lead45Arr[di];
+const g3ForwardSeason = g3OscNow == null ? 'UNAVAILABLE' : (g3OscNow > 0 ? 'EXPANSION (45-60D Tailwind)' : 'CONTRACTION (45-60D Headwind)');
+const g3Lead45Regime = g3Lead45Now == null ? 'UNAVAILABLE' : (g3Lead45Now > 0 ? 'TAILWIND_BULL' : 'HEADWIND_BEAR');
+
 const output = {
-  version: '2.9.0',
-  engine: 'BTC Master Command Engine v2.9.0 (Trade v2.6 + Invest + Full Regime-Split BEAR/BULL Top & Pre-Pump Radars)',
+  version: '2.10.0',
+  engine: 'BTC Master Command Engine v2.10.0 (Trade v2.7 +G3 CB Liquidity + Invest + Full Regime-Split Radars)',
   generated_at_utc: asOfMs ? new Date(asOfMs).toISOString().slice(0, 19) + 'Z' : new Date().toISOString().slice(0, 19) + 'Z',
   as_of_mode: asOfDate ? `HISTORICAL_CAUSAL (${asOfDate})` : 'LIVE',
   capital_usd: CAPITAL,
   split_pct: { invest: +(INVEST_SHARE * 100).toFixed(1), trade: +(TRADE_SHARE * 100).toFixed(1) },
-  trade_mode: TRADE_MODE === 'multi' ? 'Engine 3B (Multi-Asset Top-2 Vol-Scaled)' : 'v2.6 CTA Ensemble (60% E1B+NoFOMO + 40% TV-1 Daily 00Z * Macro | 15% Band)',
+  trade_mode: TRADE_MODE === 'multi'
+    ? 'Engine 3B (Multi-Asset Top-2 Vol-Scaled)'
+    : (btc4hSnap.leg_g3_available
+      ? 'v2.7 CTA+G3 Ensemble (52.5% E1B+NoFOMO + 32.5% TV-1*Macro + 15% G3-Lead45 PriceConf | 15% Band)'
+      : 'v2.6 Fallback CTA Ensemble (60% E1B+NoFOMO + 40% TV-1 Daily 00Z * Macro | 15% Band)'),
   bear_gold_mode: BEAR_GOLD ? 'ACTIVE (50% Idle -> PAXG when Uptrend & RateGuard OK)' : 'MONITOR_ONLY (pass --bear-gold to enable)',
   master_verdict: masterHeadline,
   signal_change: effInvChanged || tradeChanged,
@@ -2032,6 +2122,16 @@ const output = {
     us_2y_60d_chg_bps: us2y60dChgBps,
     dxy_level: dCur.dxy != null ? +dCur.dxy.toFixed(2) : null,
     dxy_60d_pct: fDxy60[di] != null ? +(-fDxy60[di] * 100).toFixed(2) : null,
+    g3_global_cb_liquidity: {
+      g3_total_usd_b: dCur.g3UsdB != null ? +dCur.g3UsdB.toFixed(1) : null,
+      ecb_usd_b: dCur.ecbUsdB != null ? +dCur.ecbUsdB.toFixed(1) : null,
+      boj_usd_b: dCur.bojUsdB != null ? +dCur.bojUsdB.toFixed(1) : null,
+      g3_72d_osc_now_pct: g3OscNow != null ? +(g3OscNow * 100).toFixed(2) : null,
+      g3_forward_season_45_60d: g3ForwardSeason,
+      g3_lead45_active_osc_pct: g3Lead45Now != null ? +(g3Lead45Now * 100).toFixed(2) : null,
+      g3_lead45_active_regime: g3Lead45Regime,
+      strict_pub_lags_days: { fed: 2, ecb: 5, boj: 40, fx: 1 },
+    },
   },
   options_and_smart_money_radar: {
     deribit_dvol_iv_pct: deribit.dvol_iv_pct,
@@ -2126,7 +2226,7 @@ if (!opts.silent) {
     const mark = b => b ? 'AKTIF' : 'aman';
     const markOn = b => b ? 'AKTIF' : 'belum';
     console.log('\n================================================================================');
-    console.log(`             BTC MASTER COMMAND ENGINE v2.9.0 — ${asOfDate ? `AS-OF ${asOfDate} REPLAY` : 'FINAL DECISION BRIEF'}            `);
+    console.log(`             BTC MASTER COMMAND ENGINE v2.10.0 — ${asOfDate ? `AS-OF ${asOfDate} REPLAY` : 'FINAL DECISION BRIEF'}           `);
     console.log('================================================================================');
     console.log(`Waktu Data  : 4H Close ${btc4hSnap.bar_close_utc} | 1D Close ${dCur.dt} | BTC ${fmtUsd(btc4hSnap.price)}`);
     console.log(`Modal Total : ${fmtUsd(CAPITAL)}  (Buku Invest ${(INVEST_SHARE*100).toFixed(0)}% = ${fmtUsd(investCap)} | Buku Trade ${(TRADE_SHARE*100).toFixed(0)}% = ${fmtUsd(tradeCap)})`);
@@ -2155,16 +2255,19 @@ if (!opts.silent) {
     console.log(`    Target  : ${(invTargetBtc*100).toFixed(0)}% Spot BTC (${fmtUsd(totalUsd.btc_spot_invest)})${investPaxgPct > 0 ? `  |  ${(investPaxgPct*100).toFixed(0)}% PAXG (${fmtUsd(totalUsd.paxg_spot_invest)})` : ''}  |  ${(investSafeCashPct*100).toFixed(0)}% Safe Cash (${fmtUsd(totalUsd.safe_cash_invest)})`);
     console.log(`    On-Chain: MVRV ${dCur.mvrv.toFixed(3)} (4Y-p${output.book_1_invest_v2.mvrv_4y_percentile} | 90D-SMA ${br.key_levels_usd.mvrv_90d_sma}) | Realized ${fmtUsd(dCur.realPx)} | 1D SMA200 ${fmtUsd(lastSma200)}`);
     console.log('--------------------------------------------------------------------------------');
-    console.log(`[2] BUKU TRADE v2.6 (${output.trade_mode})`);
+    const g3m = m.g3_global_cb_liquidity;
+    console.log(`[2] BUKU TRADE v2.7 (${output.trade_mode})`);
     console.log(`    Status  : ${tradeSummary}  |  No-FOMO Gate: ${btc4hSnap.e1b_nofomo_blocked ? `🛑 BLOCKED (${btc4hSnap.e1b_nofomo_reason})` : 'CLEAR'}`);
-    console.log(`    Leg 60% : 4H Engine 1B = ${btc4hSnap.leg_e1b_pct}% (Regime ${btc4hSnap.regime_4h} | ST ${btc4hSnap.supertrend_dir} | KER ${btc4hSnap.ker24})`);
-    console.log(`    Leg 40% : TV-1 Daily 00Z = ${btc4hSnap.leg_tv1_raw_pct}% (20D:${btc4hSnap.leg_tv1_horizons.d20} 40D:${btc4hSnap.leg_tv1_horizons.d40} 80D:${btc4hSnap.leg_tv1_horizons.d80}) x Macro ${btc4hSnap.leg_tv1_macro_mult}x [upd ${btc4hSnap.leg_tv1_last_update_utc}]`);
+    console.log(`    Leg 52.5: 4H Engine 1B = ${btc4hSnap.leg_e1b_pct}% (Regime ${btc4hSnap.regime_4h} | ST ${btc4hSnap.supertrend_dir} | KER ${btc4hSnap.ker24})`);
+    console.log(`    Leg 32.5: TV-1 Daily 00Z = ${btc4hSnap.leg_tv1_raw_pct}% (20D:${btc4hSnap.leg_tv1_horizons.d20} 40D:${btc4hSnap.leg_tv1_horizons.d40} 80D:${btc4hSnap.leg_tv1_horizons.d80}) x Macro ${btc4hSnap.leg_tv1_macro_mult}x [upd ${btc4hSnap.leg_tv1_last_update_utc}]`);
+    console.log(`    Leg 15% : G3 CB Lead-45d = ${btc4hSnap.leg_g3_active ? 'AKTIF (15%)' : 'OFF (0%)'} (Lead45 Osc ${btc4hSnap.leg_g3_lead45_osc_pct != null ? `${btc4hSnap.leg_g3_lead45_osc_pct >= 0 ? '+' : ''}${btc4hSnap.leg_g3_lead45_osc_pct}%` : 'n/a'} | PriceConf ${btc4hSnap.leg_g3_price_confirmed ? 'OK' : 'NO'})`);
     console.log(`    IdleCash: ${idleRouterStatus}`);
     console.log(`    Alokasi : Crypto ${fmtUsd(totalUsd.btc_spot_trade + totalUsd.eth_spot_trade + totalUsd.sol_spot_trade + totalUsd.bnb_spot_trade)}${totalUsd.paxg_spot_trade > 0 ? ` | PAXG ${fmtUsd(totalUsd.paxg_spot_trade)}` : ''} | Carry ${fmtUsd(totalUsd.carry_sleeve_trade)} | Pure USDT ${fmtUsd(totalUsd.pure_cash_trade)}`);
     console.log('--------------------------------------------------------------------------------');
-    console.log('[3] MACRO LIQUIDITY TRINITY & CREDIT STRESS HUD (FRED + Yahoo)');
+    console.log('[3] MACRO LIQUIDITY TRINITY & G3 GLOBAL CB PIPELINE (FRED + Yahoo)');
     console.log(`    Trinity : ${m.trinity_score_0_100 ?? 'n/a'}/100  ->  ${m.regime}`);
     console.log(`    Detail  : Fed NetLiq $${m.fed_net_liquidity_usd_b ?? 'n/a'}B (${m.fed_net_liquidity_60d_pct >= 0 ? '+' : ''}${m.fed_net_liquidity_60d_pct ?? 'n/a'}% 60D) | US 2Y ${m.us_2y_yield_pct ?? 'n/a'}% (${m.us_2y_60d_chg_bps >= 0 ? '+' : ''}${m.us_2y_60d_chg_bps ?? 'n/a'}bps) | DXY ${m.dxy_level ?? 'n/a'} (${m.dxy_60d_pct >= 0 ? '+' : ''}${m.dxy_60d_pct ?? 'n/a'}%)`);
+    console.log(`    G3 CB   : $${g3m.g3_total_usd_b != null ? (g3m.g3_total_usd_b / 1000).toFixed(2) : 'n/a'}T (Fed $${m.fed_net_liquidity_usd_b != null ? (m.fed_net_liquidity_usd_b / 1000).toFixed(2) : 'n/a'}T + ECB $${g3m.ecb_usd_b != null ? (g3m.ecb_usd_b / 1000).toFixed(2) : 'n/a'}T + BOJ $${g3m.boj_usd_b != null ? (g3m.boj_usd_b / 1000).toFixed(2) : 'n/a'}T) | 72D-Osc Now ${g3m.g3_72d_osc_now_pct != null ? `${g3m.g3_72d_osc_now_pct >= 0 ? '+' : ''}${g3m.g3_72d_osc_now_pct}%` : 'n/a'} -> ${g3m.g3_forward_season_45_60d}`);
     console.log(`    Credit  : ${macroCreditStress.emoji} ${macroCreditStress.label} | ${macroCreditStress.summary}`);
     console.log('--------------------------------------------------------------------------------');
     console.log('[4] DERIBIT OPTIONS & SMART MONEY RADAR');
@@ -2336,9 +2439,10 @@ export function formatTelegramHtml(o) {
 
   const trdWt = b2.blended_v2_weight_pct ?? 0;
   const trdNoFomo = b2.e1b_nofomo_blocked ? ' · 🛑 No-FOMO' : '';
+  const g3LegTag = b2.leg_g3_available ? ` | G3 ${b2.leg_g3_active ? '15%' : '0%'}` : '';
   const trdLine = trdWt > 0
-    ? `<b>${trdWt}% LONG (${usd(alloc.btc_spot_trade)})</b> <i>(E1B ${b2.leg_e1b_pct}% | TV1 ${b2.leg_tv1_raw_pct}%)${trdNoFomo}</i>`
-    : `<b>0% FLAT</b> <i>(E1B 0% | TV1 0%)${trdNoFomo}</i>`;
+    ? `<b>${trdWt}% LONG (${usd(alloc.btc_spot_trade)})</b> <i>(E1B ${b2.leg_e1b_pct}% | TV1 ${b2.leg_tv1_raw_pct}%${g3LegTag})${trdNoFomo}</i>`
+    : `<b>0% FLAT</b> <i>(E1B 0% | TV1 0%${g3LegTag})${trdNoFomo}</i>`;
   const trdTag = b2.changed ? ' ⚡ <b>UBAH!</b>' : '';
 
   let idleShort = 'USDT Cash';
@@ -2409,6 +2513,10 @@ export function formatTelegramHtml(o) {
 
   // Macro & Derivatives lines
   const macReg = (mac.regime || '').split(' ')[0] || 'n/a';
+  const g3 = mac.g3_global_cb_liquidity;
+  const g3SeasonShort = (g3?.g3_forward_season_45_60d || '').startsWith('EXPANSION') ? '🟢 Ekspansi'
+    : (g3?.g3_forward_season_45_60d || '').startsWith('CONTRACTION') ? '🔴 Kontraksi' : '⚪ n/a';
+  const g3TotTxt = g3?.g3_total_usd_b != null ? `$${(g3.g3_total_usd_b / 1000).toFixed(2)}T` : 'n/a';
   const crFlags = [
     `VIX ${cr?.vix != null ? cr.vix.toFixed(1) : 'n/a'}`,
     cr?.hyg_ief_below_sma50 != null ? `HYG/IEF${cr.hyg_ief_below_sma50 ? '&lt;50D' : '&gt;50D'}` : null,
@@ -2461,6 +2569,7 @@ export function formatTelegramHtml(o) {
     '',
     '<b>━━━ 🌍 MAKRO &amp; DERIVATIF ━━━</b>',
     `• <b>Trinity:</b> <b>${mac.trinity_score_0_100 ?? 'n/a'}/100</b> (${esc(macReg)})`,
+    `• <b>G3 CB Liq:</b> ${g3SeasonShort} <i>(${esc(g3TotTxt)} · Now ${sgn(g3?.g3_72d_osc_now_pct, '%', 2)} · Lead45 ${sgn(g3?.g3_lead45_active_osc_pct, '%', 2)})</i>`,
     `• <b>Kredit:</b> ${cr?.emoji ?? '⚪'} <b>${esc(crMap[cr?.status] || cr?.status)}</b>`,
     `   <i>${crFlags}</i>`,
     `• <b>Opsi &amp; Fund:</b> DVOL ${opt.deribit_dvol_iv_pct ?? 'n/a'}% · Skew ${sgn(opt.deribit_otm_put_minus_call_skew_pts, '')} · Fund ${opt.okx_funding_14d_gross_pct ?? 'n/a'}%`,
