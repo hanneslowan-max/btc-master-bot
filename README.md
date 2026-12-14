@@ -56,4 +56,13 @@ Cron bawaan GitHub kadang *delay* di jam sibuk. Supaya selalu tepat di `00:05, 0
 ```bash
 node btc_master_engine.mjs --capital=10000 --invest=50 --trade=50
 node btc_master_engine.mjs --capital=10000 --bear-gold
+python3 ihsg_bandar_alert.py --force
 ```
+
+---
+
+## Modul Terisolasi: IHSG Bandar Siap Terbang Alert (`ihsg-bandar-alert.yml`)
+- **Terisolasi 100% dari bot BTC** (`permissions: contents: read`, `concurrency` terpisah, Python 3.12 *stdlib only* tanpa API key).
+- Menggunakan **bot Telegram yang sama** (`TG_BOT_TOKEN` & `TG_CHAT_ID`) dengan jadwal otomatis **Senin–Jumat 16:35 WIB (`09:35 UTC`)** pasca-closing BEI.
+- **Anti-Spam Pintar:** Hanya mengirim Telegram jika ada **Breakout Valid baru** (`Close > Prior 20D High`, `Vol ≥ 1.5x`, `DayChg ≤ +12%`, KSEI *Scrip-Adjusted* bersih), **perubahan Rezim IHSG** (`^JKSE` vs `SMA50/SMA200`), **rilis KSEI bulanan baru**, kandidat `COILED` baru, **rekap mingguan Jumat**, atau manual `workflow_dispatch` (`force_notify=true`). Otomatis diam saat hari libur BEI.
+

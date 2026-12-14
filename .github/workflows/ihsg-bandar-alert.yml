@@ -1,0 +1,111 @@
+name: ihsg-bandar-alert
+
+# Event-driven IHSG Bandar Akumulasi Siap Terbang Alert Bot (Zero-Spam Telegram Push)
+# Runs Monday-Friday at 09:35 UTC (16:35 WIB — right after IDX market close) on this
+# PUBLIC runner repo (unlimited free GitHub Actions minutes).
+# 100% isolated from btc-master-bot.yml & btc-ltf-1h-alert.yml (contents: read, own concurrency).
+# Sends Telegram push ONLY when:
+#   - New valid anti-chase breakout fires (Close > Prior 20D High, Vol >= 1.5x, DayChg <= +12%)
+#   - IHSG Macro Regime Gate flips (^JKSE vs SMA50/SMA200: BEAR <-> RECOVERY <-> BULL)
+#   - New monthly official KSEI BalanceposEfek archive drops
+#   - New COILED candidate forms
+#   - Friday weekly digest (or manual workflow_dispatch with force_notify=true)
+# Automatically suppresses alerts on IDX public holidays / duplicate bars.
+on:
+  schedule:
+    - cron: '35 9 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      force_notify:
+        description: 'Kirim ringkasan Radar IHSG ke Telegram walau tidak ada pemicu baru'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ihsg-bandar-alert
+  cancel-in-progress: false
+
+jobs:
+  ihsg-bandar-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore anti-spam state and KSEI ZIP cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ihsg_alert_state.json
+            .ksei_cache
+          key: ihsg-bandar-state-${{ github.run_id }}
+          restore-keys: |
+            ihsg-bandar-state-
+
+      - name: Run IHSG Bandar Siap Terbang Alert Engine v1.0.0
+        id: ihsg_alert
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FORCE: ${{ inputs.force_notify }}
+        run: |
+          FORCE_FLAG=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_FORCE" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python3 ihsg_bandar_alert.py ${FORCE_FLAG} --json \
+            --state-file=ihsg_alert_state.json \
+            --cache-dir=.ksei_cache > ihsg_alert_out.json
+
+          SHOULD_ALERT=$(jq -r '.should_alert' ihsg_alert_out.json)
+          TRIGGERED_COUNT=$(jq -r '.triggered_count' ihsg_alert_out.json)
+          REGIME_CODE=$(jq -r '.regime_code' ihsg_alert_out.json)
+          echo "should_alert=${SHOULD_ALERT}" >> "$GITHUB_OUTPUT"
+          echo "triggered_count=${TRIGGERED_COUNT}" >> "$GITHUB_OUTPUT"
+          echo "regime_code=${REGIME_CODE}" >> "$GITHUB_OUTPUT"
+
+          # Write readable summary to GitHub Actions Step Summary
+          {
+            echo "## IHSG Bandar Siap Terbang Check"
+            echo "- **Waktu:** $(jq -r '.timestamp_wib' ihsg_alert_out.json) (Bar: $(jq -r '.market_date' ihsg_alert_out.json))"
+            echo "- **IHSG Regime:** $(jq -r '.regime_label' ihsg_alert_out.json) (\`^JKSE $(jq -r '.ihsg_close' ihsg_alert_out.json)\` | SMA50 \`$(jq -r '.ihsg_sma50' ihsg_alert_out.json)\` | SMA200 \`$(jq -r '.ihsg_sma200' ihsg_alert_out.json)\`)"
+            echo "- **KSEI Archive:** \`$(jq -r '.ksei_latest' ihsg_alert_out.json)\`"
+            echo "- **Triggered:** ${TRIGGERED_COUNT} (\`$(jq -r '.triggered_codes | join(", ")' ihsg_alert_out.json)\`) | **should_alert:** \`${SHOULD_ALERT}\`"
+            echo ""
+            echo '```text'
+            python3 -c 'import html, json, re; d=json.load(open("ihsg_alert_out.json")); print(html.unescape(re.sub(r"<[^>]+>", "", d["telegram_html"])))'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save updated cooldown state and KSEI cache
+        uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: |
+            ihsg_alert_state.json
+            .ksei_cache
+          key: ihsg-bandar-state-${{ github.run_id }}
+
+      - name: Send Telegram Alert (Same Bot as BTC Master)
+        if: steps.ihsg_alert.outputs.should_alert == 'true'
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+            echo "::warning::TG_BOT_TOKEN / TG_CHAT_ID not configured — skipping Telegram push."
+            exit 0
+          fi
+          TEXT=$(jq -r '.telegram_html' ihsg_alert_out.json)
+          curl -fsS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+               --data-urlencode "chat_id=${TG_CHAT}" \
+               --data-urlencode "parse_mode=HTML" \
+               --data-urlencode "disable_web_page_preview=true" \
+               --data-urlencode "text=${TEXT}" > /dev/null
+          echo "Telegram IHSG Bandar alert sent successfully."
