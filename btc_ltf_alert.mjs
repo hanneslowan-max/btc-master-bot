@@ -33,7 +33,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.4.0';
+export const LTF_ALERT_VERSION = '1.5.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -176,14 +176,16 @@ export async function fetchMicrostructure(spotRef) {
     ? +(((okxOiNowUsd / okxOi24hUsd) - 1) * 100).toFixed(2)
     : null;
 
-  // Gate.io Futures (Account L/S, Top Position L/S, 12H cumulative Long Liquidations)
-  let gateAccLs = null, gateTopPosLs = null, gateLongLiq12hM = null;
+  // Gate.io Futures (Account L/S, Top Position L/S, 12H cumulative Long & Short Liquidations)
+  let gateAccLs = null, gateTopPosLs = null, gateLongLiq12hM = null, gateShortLiq12hM = null;
   if (Array.isArray(gateStats) && gateStats.length > 0) {
     const latestGate = gateStats[gateStats.length - 1];
     if (latestGate.lsr_account != null) gateAccLs = +Number(latestGate.lsr_account).toFixed(2);
     if (latestGate.top_lsr_size != null) gateTopPosLs = +Number(latestGate.top_lsr_size).toFixed(3);
-    const sumLiq = gateStats.reduce((acc, g) => acc + (Number(g.long_liq_usd) || 0), 0);
-    gateLongLiq12hM = +(sumLiq / 1e6).toFixed(2);
+    const sumLongLiq = gateStats.reduce((acc, g) => acc + (Number(g.long_liq_usd) || 0), 0);
+    const sumShortLiq = gateStats.reduce((acc, g) => acc + (Number(g.short_liq_usd) || 0), 0);
+    gateLongLiq12hM = +(sumLongLiq / 1e6).toFixed(2);
+    gateShortLiq12hM = +(sumShortLiq / 1e6).toFixed(2);
   }
 
   // Hyperliquid Perp (8H equivalent funding, basis, OI BTC)
@@ -250,6 +252,7 @@ export async function fetchMicrostructure(spotRef) {
     gate_acc_ls_1h: gateAccLs,
     gate_top_pos_ls_1h: gateTopPosLs,
     gate_long_liq_12h_usd_m: gateLongLiq12hM,
+    gate_short_liq_12h_usd_m: gateShortLiq12hM,
     hl_funding_8h_pct: hlFunding8hPct,
     hl_basis_usd: hlBasisUsd,
     hl_oi_btc: hlOiBtc,
@@ -530,6 +533,31 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     }
   }
 
+  // 9. Multi-Exchange Short Washout & Short Squeeze Detector ("Cuci Short")
+  const shortWash = evaluateShortWashout(micro, eng);
+  if (shortWash.status === 'COMPLETE') {
+    pushAlert(
+      'SHORT_WASHOUT_COMPLETE',
+      'CRITICAL',
+      `✅ BAHAN BAKAR CUCI SHORT SELESAI (${shortWash.score}/6 Multi-Bursa!)`,
+      `${shortWash.passed.join(' | ')} — Pantulan sudah menghabiskan short, rawan mentok / balik turun!`
+    );
+  } else if (shortWash.status === 'EARLY') {
+    pushAlert(
+      'SHORT_WASHOUT_EARLY',
+      'HIGH',
+      `🟡 CUCI SHORT MULAI HABIS (${shortWash.score}/6 Multi-Bursa)`,
+      `${shortWash.passed.join(' | ')} — Sebagian short sudah tercuci, waspada atap sementara!`
+    );
+  } else if (shortWash.status === 'SQUEEZE_RISK') {
+    pushAlert(
+      'SHORT_SQUEEZE_BUILDING',
+      'HIGH',
+      `🔥 RAWAN CUCI SHORT (Short Terlalu Padat!)`,
+      `${shortWash.squeeze_clues.join(' | ')} — Hati-hati nge-short di bawah, rawan tarikan naik cepat!`
+    );
+  }
+
   return alerts;
 }
 
@@ -624,6 +652,127 @@ export function evaluateLongWashout(micro) {
   };
 }
 
+export function evaluateShortWashout(micro, eng = null) {
+  const passed = [];
+  const pending = [];
+
+  // Mandatory upward bounce / squeeze context gate so downtrend crashes NEVER false-trigger "Cuci Short Selesai"
+  const h1Dir = eng?.ltf_1h_hud?.supertrend_10_3_dir ?? null;
+  const m30Dir = eng?.ltf_30m_hud?.supertrend_10_3_dir ?? null;
+  const rangePos24h = eng?.microstructure_range?.range_24h_pos_pct ?? null;
+  const upContext = h1Dir === 'UP' || m30Dir === 'UP' || (rangePos24h != null && rangePos24h >= 55);
+  const shortLiqSwept = micro.gate_short_liq_12h_usd_m != null && micro.gate_short_liq_12h_usd_m >= 1.5;
+  const hadShortFlushMove = upContext && shortLiqSwept;
+
+  // #1 Shorts washed / crowd back FOMO long
+  const crowdBackLong =
+    (micro.okx_ls_1h != null && micro.okx_ls_1h >= 2.00) ||
+    (micro.gate_acc_ls_1h != null && micro.gate_acc_ls_1h >= 1.50 && micro.okx_ls_1h != null && micro.okx_ls_1h >= 1.85);
+  if (crowdBackLong) {
+    passed.push(`Ritel balik penuh long (OKX ${micro.okx_ls_1h ?? 'n/a'})`);
+  } else {
+    pending.push(`OKX L/S >= 2.00 (kini ${micro.okx_ls_1h ?? 'n/a'})`);
+  }
+
+  // #2 Global funding flipped positive (short-squeeze fuel gone)
+  const okxFundPos = micro.okx_funding_8h_pct != null && micro.okx_funding_8h_pct >= 0.002;
+  const peerFundPos =
+    (micro.hl_funding_8h_pct != null && micro.hl_funding_8h_pct >= 0.002) ||
+    (micro.bitget_funding_8h_pct != null && micro.bitget_funding_8h_pct >= 0.002) ||
+    (micro.hl_funding_8h_pct == null && micro.bitget_funding_8h_pct == null);
+  const fundingFlippedPos = okxFundPos && peerFundPos;
+  if (fundingFlippedPos) {
+    passed.push(`Funding balik positif (OKX ${fmtSigned(micro.okx_funding_8h_pct, '%', 4)})`);
+  } else {
+    pending.push(`Funding >= +0.002%`);
+  }
+
+  // #3 Real short liquidations swept on Gate.io (>= $1.5M in 12H)
+  if (shortLiqSwept) {
+    passed.push(`Likuidasi short 12H $${micro.gate_short_liq_12h_usd_m}M`);
+  } else {
+    pending.push(`Short Liq 12H >= $1.5M (kini $${micro.gate_short_liq_12h_usd_m ?? 'n/a'}M)`);
+  }
+
+  // #4 Whales capping the bounce (staying/reloading net short)
+  const whaleCapping =
+    (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h <= 0.94) ||
+    (micro.gate_top_pos_ls_1h != null && micro.gate_top_pos_ls_1h <= 0.96);
+  if (whaleCapping) {
+    passed.push(`Whale tetap net short (OKX ${micro.okx_top_pos_ls_1h ?? 'n/a'} / Gate ${micro.gate_top_pos_ls_1h ?? 'n/a'})`);
+  } else {
+    pending.push(`Whale net short di atap`);
+  }
+
+  // #5 US spot not chasing the bounce (Coinbase Premium remains red)
+  const cbNotChasing = micro.cb_prem_bps != null && micro.cb_prem_bps <= -2.0;
+  if (cbNotChasing) {
+    passed.push(`AS tidak mengejar (CB Prem ${fmtSigned(micro.cb_prem_bps, ' bps', 1)})`);
+  } else {
+    pending.push(`CB Prem <= -2 bps`);
+  }
+
+  // #6 Spot distribution into bounce or elevated options put skew
+  const spotDistOrSkew =
+    (micro.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc <= -100) ||
+    (micro.deribit_otm_skew_pts != null && micro.deribit_otm_skew_pts >= 18.0);
+  if (spotDistOrSkew) {
+    passed.push(`Distribusi spot/opsi tinggi (SpotΔ ${fmtSigned(micro.binance_spot_delta_1h_btc, ' BTC', 0)} / Skew ${micro.deribit_otm_skew_pts ?? 'n/a'})`);
+  } else {
+    pending.push(`Spot jual / Skew >= 18`);
+  }
+
+  // Early "Short Squeeze Building" detection (crowded shorting + bottom absorption)
+  const squeezeClues = [];
+  const globalNegFund =
+    (micro.okx_funding_8h_pct != null && micro.okx_funding_8h_pct <= -0.005) &&
+    ((micro.hl_funding_8h_pct != null && micro.hl_funding_8h_pct <= -0.005) ||
+     (micro.bitget_funding_8h_pct != null && micro.bitget_funding_8h_pct <= -0.003));
+  const crowdedShorts =
+    (micro.okx_ls_1h != null && micro.okx_ls_1h <= 1.60) ||
+    (micro.gate_acc_ls_1h != null && micro.gate_acc_ls_1h <= 1.25) ||
+    (micro.hl_basis_usd != null && micro.hl_basis_usd <= -35);
+  const bounceTrigger =
+    (micro.cb_prem_bps != null && micro.cb_prem_bps >= -1.0) ||
+    (micro.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc >= 150) ||
+    (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h >= 0.98) ||
+    (micro.gate_top_pos_ls_1h != null && micro.gate_top_pos_ls_1h >= 1.03);
+  if (globalNegFund) squeezeClues.push(`Funding negatif serempak`);
+  if (crowdedShorts) squeezeClues.push(`Short padat`);
+  if (bounceTrigger) squeezeClues.push(`Mulai ada serapan beli`);
+  const squeezeRisk = globalNegFund && crowdedShorts && bounceTrigger;
+
+  const score = passed.length;
+  const coreClean = crowdBackLong || fundingFlippedPos;
+  const status = (hadShortFlushMove && coreClean && score >= 4)
+    ? 'COMPLETE'
+    : (hadShortFlushMove && coreClean && score === 3)
+      ? 'EARLY'
+      : squeezeRisk
+        ? 'SQUEEZE_RISK'
+        : 'NOT_YET';
+
+  return {
+    score,
+    max_score: 6,
+    up_context: upContext,
+    had_short_flush_move: hadShortFlushMove,
+    squeeze_risk: squeezeRisk,
+    status,
+    checks: {
+      crowd_back_long: crowdBackLong,
+      funding_flipped_pos: fundingFlippedPos,
+      short_liq_swept: shortLiqSwept,
+      whale_capping: whaleCapping,
+      cb_not_chasing: cbNotChasing,
+      spot_dist_or_skew: spotDistOrSkew,
+    },
+    passed,
+    pending,
+    squeeze_clues: squeezeClues,
+  };
+}
+
 function toWibShort(isoOrMs) {
   const ms = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
   if (!isFinite(ms)) return String(isoOrMs);
@@ -658,6 +807,16 @@ function summarizeEventsPlain(alerts) {
     sentences.push(`Bahan bakar cuci long sudah SELESAI${m ? ` (${m[1]} tanda lintas bursa terpenuhi)` : ''}.`);
   } else if (keys.has('LONG_WASHOUT_EARLY')) {
     sentences.push('Cuci long mulai memasuki tahap awal bersih (3/6 tanda), tapi belum penuh.');
+  }
+
+  if (keys.has('SHORT_WASHOUT_COMPLETE')) {
+    const a = alerts.find(x => x.key === 'SHORT_WASHOUT_COMPLETE');
+    const m = a.title.match(/\((\d+\/\d+)/);
+    sentences.push(`Bahan bakar cuci short sudah SELESAI${m ? ` (${m[1]} tanda lintas bursa terpenuhi)` : ''} — pantulan naik sudah menghabiskan posisi short.`);
+  } else if (keys.has('SHORT_WASHOUT_EARLY')) {
+    sentences.push('Cuci short mulai mendekati habis (3/6 tanda) — pantulan mulai kehilangan tenaga.');
+  } else if (keys.has('SHORT_SQUEEZE_BUILDING')) {
+    sentences.push('Posisi short lintas bursa mulai terlalu padat dan mulai terlihat serapan beli — rawan cuci short (pantulan naik cepat).');
   }
 
   if (keys.has('H4_ST_FLIP_DOWN')) {
@@ -707,7 +866,7 @@ function summarizeEventsPlain(alerts) {
   if (keys.has('MICRO_CB_PREM_GREEN')) {
     sentences.push('Pembeli spot dari AS (Coinbase) mulai berbalik aktif membeli.');
   }
-  if (keys.has('MICRO_FUNDING_NEG_EXTREME')) {
+  if (keys.has('MICRO_FUNDING_NEG_EXTREME') && !keys.has('SHORT_SQUEEZE_BUILDING')) {
     sentences.push('Posisi short mulai terlalu padat, rawan pantulan tiba-tiba.');
   } else if (keys.has('MICRO_FUNDING_POS_EXTREME')) {
     sentences.push('Posisi long leverage terlalu panas, rawan dibanting lagi.');
@@ -721,18 +880,23 @@ function summarizeEventsPlain(alerts) {
   return sentences.slice(0, 3).join(' ');
 }
 
-export function interpretAlertNarrative({ eng, micro, alerts, wash }) {
+export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = null }) {
   const h1 = eng.ltf_1h_hud;
   const m30 = eng.ltf_30m_hud;
   const h4 = eng.htf_4h_anchor;
   const livePx = micro.live_spot_usd ?? eng.price_usd;
   const keys = new Set(alerts.map(a => a.key));
+  const sw = shortWash ?? evaluateShortWashout(micro, eng);
 
   // 1. Headline tone
   let badge = '📋 CEK KONDISI BTC';
   if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL')) {
     badge = '✅ SINYAL PENTING BTC';
-  } else if (keys.has('LONG_WASHOUT_EARLY') || keys.has('MICRO_WHALE_FLIP_LONG') || keys.has('MICRO_CB_PREM_GREEN')) {
+  } else if (keys.has('SHORT_WASHOUT_COMPLETE')) {
+    badge = '⚠️ WASPADA ATAP BTC';
+  } else if (keys.has('SHORT_SQUEEZE_BUILDING')) {
+    badge = '🔥 WASPADA CUCI SHORT BTC';
+  } else if (keys.has('LONG_WASHOUT_EARLY') || keys.has('SHORT_WASHOUT_EARLY') || keys.has('MICRO_WHALE_FLIP_LONG') || keys.has('MICRO_CB_PREM_GREEN')) {
     badge = '🟡 PANTAU KETAT BTC';
   } else if (alerts.length > 0) {
     badge = '🚨 UPDATE BTC';
@@ -751,10 +915,16 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash }) {
   const whaleLong = (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h >= 1.0)
     && (micro.gate_top_pos_ls_1h == null || micro.gate_top_pos_ls_1h >= 1.0);
 
-  if (wash.status === 'COMPLETE') {
+  if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
+    reads.push(`Cuci short sudah <b>SELESAI (${sw.score}/6 tanda)</b> — posisi short sudah banyak terlikuidasi, ritel balik FOMO long, sementara whale tetap menahan di posisi short.`);
+  } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
+    reads.push(`Posisi short terlalu padat lintas bursa (funding negatif serempak) dan mulai terlihat serapan beli — <b>rawan tarikan cuci short mendadak</b>.`);
+  } else if (wash.status === 'COMPLETE') {
     reads.push(`Cuci long sudah <b>SELESAI (${wash.score}/6 tanda)</b> — posisi long ritel sudah banyak tercuci dan tekanan paksa jual jauh berkurang.`);
   } else if (wash.status === 'EARLY') {
     reads.push(`Cuci long <b>mulai bersih tahap awal (${wash.score}/6 tanda)</b> — sebagian leverage sudah terbuang, tapi belum bersih total.`);
+  } else if (sw.status === 'EARLY') {
+    reads.push(`Cuci short <b>mulai mendekati habis (${sw.score}/6 tanda)</b> — tenaga pantulan mulai berkurang dan rawan tertahan di resisten.`);
   } else {
     const ritelTxt = retailHeavy ? 'ritel masih banyak yang ngeyel serok long' : 'posisi ritel mulai berkurang tapi funding belum dingin';
     const whaleTxt = whaleShort
@@ -802,10 +972,18 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash }) {
 
   // 4. Clear Actionable Verdict
   let action = '';
-  if (wash.status === 'COMPLETE' || keys.has('LONG_WASHOUT_COMPLETE')) {
+  if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
+    action = `<b>Waspada atap sementara — JANGAN FOMO kejar beli di sini!</b> Bahan bakar cuci short sudah habis. Jika sedang pegang posisi long dari bawah, area ini rawan jadi tempat ambil untung atau naikkan batas aman karena harga rawan dibanting balik.`;
+  } else if ((wash.status === 'COMPLETE' || keys.has('LONG_WASHOUT_COMPLETE')) && (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING'))) {
+    action = `<b>Sinyal kuat di bawah — cuci long selesai sekaligus short terlalu padat!</b> Jangan FOMO nge-short di sini (rawan disapu naik mendadak). Sudah masuk zona pantau cicil bertahap saat candle 1H mulai menahan, tetap pasang batas risiko ketat bila jebol di bawah ${supHint}.`;
+  } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
+    action = `<b>Jangan FOMO ikut nge-short di bawah!</b> Posisi short terlalu menumpuk dan mulai ada serapan — rawan disapu naik mendadak. Jika sedang pegang short, amankan profit atau pasang batas risiko ketat.`;
+  } else if (wash.status === 'COMPLETE' || keys.has('LONG_WASHOUT_COMPLETE')) {
     action = `<b>Sudah masuk zona pantau serok / cicil bertahap!</b> Bahan bakar cuci long sudah jauh berkurang. Tetap jangan all-in sekaligus — tunggu candle 1H mulai menahan/hijau dan jaga batas risiko ketat bila jebol di bawah ${supHint}.`;
   } else if (wash.status === 'EARLY' || keys.has('LONG_WASHOUT_EARLY')) {
     action = `<b>Siapkan rencana saja dulu, belum perlu buru-buru masuk penuh.</b> Tunggu notif "Cuci Long Selesai" atau tunggu pembeli AS dan whale benar-benar masuk sebelum ambil posisi.`;
+  } else if (sw.status === 'EARLY' || keys.has('SHORT_WASHOUT_EARLY')) {
+    action = `<b>Waspada pantulan mulai kehabisan tenaga.</b> Hindari mengejar beli di atas; kalau pegang long pendek, mulai siap-siap amankan sebagian profit.`;
   } else if (keys.has('H4_ST_FLIP_UP') || (allUp && !whaleShort && (micro.cb_prem_bps == null || micro.cb_prem_bps >= 0))) {
     action = `<b>Tren besar membaik.</b> Boleh mulai pertimbangkan masuk bertahap sesuai rencana, hindari mengejar jika harga sudah terlalu jauh naik dari support.`;
   } else if (h4.regime_4h === 'BEAR' && h1.supertrend_10_3_dir === 'UP' && (whaleShort || (micro.cb_prem_bps != null && micro.cb_prem_bps < -1))) {
@@ -821,7 +999,8 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash }) {
 
 export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false }) {
   const wash = evaluateLongWashout(micro);
-  const nar = interpretAlertNarrative({ eng, micro, alerts, wash });
+  const shortWash = evaluateShortWashout(micro, eng);
+  const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash });
 
   const header = isManualForce && alerts.length === 0
     ? `📋 <b>CEK KONDISI BTC — ${fmtUsd(nar.livePx)}</b>`
@@ -884,6 +1063,7 @@ if (isMain) {
   const shouldAlert = force || alerts.length > 0;
   const telegramHtml = buildTelegramHtml({ eng, micro, alerts, isManualForce: force && alerts.length === 0 });
   const longWashout = evaluateLongWashout(micro);
+  const shortWashout = evaluateShortWashout(micro, eng);
 
   // Persist updated cooldown state (skip if --dry-run)
   let stateSaved = false;
@@ -918,6 +1098,7 @@ if (isMain) {
     alert_count: alerts.length,
     alerts,
     long_washout: longWashout,
+    short_washout: shortWashout,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status },
     microstructure: {
@@ -934,6 +1115,7 @@ if (isMain) {
       gate_acc_ls_1h: micro.gate_acc_ls_1h,
       gate_top_pos_ls_1h: micro.gate_top_pos_ls_1h,
       gate_long_liq_12h_usd_m: micro.gate_long_liq_12h_usd_m,
+      gate_short_liq_12h_usd_m: micro.gate_short_liq_12h_usd_m,
       hl_funding_8h_pct: micro.hl_funding_8h_pct,
       hl_basis_usd: micro.hl_basis_usd,
       hl_oi_btc: micro.hl_oi_btc,
