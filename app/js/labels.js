@@ -1,0 +1,217 @@
+import { pct } from './format.js';
+
+// Engine codes -> plain Indonesian labels and status tones.
+// Unknown codes fall back to a tidied version of the raw code, so a new engine value never breaks a screen.
+
+export function tidy(code) {
+  if (code == null || code === '') return '–';
+  const txt = String(code).replace(/_/g, ' ').trim().toLowerCase();
+  return txt.charAt(0).toUpperCase() + txt.slice(1);
+}
+
+const pick = (map, code) => map[code] ?? tidy(code);
+
+// ---------- HTF ----------
+const LIGHT_TONE = { HIJAU: 'good', AMAN: 'good', KUNING: 'warning', ORANYE: 'serious', MERAH: 'critical', OFF: 'neutral' };
+const LIGHT_LABEL = { HIJAU: 'Hijau', AMAN: 'Aman', KUNING: 'Kuning', ORANYE: 'Oranye', MERAH: 'Merah', OFF: 'Off' };
+export const lightTone = light => LIGHT_TONE[light] ?? 'neutral';
+export const lightLabel = light => LIGHT_LABEL[light] ?? tidy(light);
+
+const INVEST_REGIME = {
+  BEAR_SHIELD: 'Bear shield (bertahan di kas)',
+  BULL_EXPANSION: 'Bull expansion',
+  DEEP_VALUE_ACCUM: 'Deep value — akumulasi',
+  DEEP_VALUE_EXTREME: 'Deep value ekstrem',
+  ADAPTIVE_CYCLE_TOP_LOCK: 'Kunci puncak siklus',
+};
+export const investRegime = code => pick(INVEST_REGIME, code);
+const INVEST_SHORT = { BEAR_SHIELD: 'Bear shield', BULL_EXPANSION: 'Bull expansion', DEEP_VALUE_ACCUM: 'Deep value', DEEP_VALUE_EXTREME: 'Deep value ekstrem', ADAPTIVE_CYCLE_TOP_LOCK: 'Kunci puncak' };
+export const investRegimeShort = code => pick(INVEST_SHORT, code);
+
+export function investAction(code) {
+  if (!code) return '–';
+  const hold = /^HOLD_(\d+)PCT/.exec(code);
+  if (hold) return `Tahan spot ${hold[1]}%`;
+  const m = /^(BUY_SPOT|TRIM_SPOT)_TO_(\d+)PCT$/.exec(code);
+  if (m) return (m[1] === 'BUY_SPOT' ? 'Beli spot sampai ' : 'Kurangi spot sampai ') + m[2] + '%';
+  if (code.startsWith('HOLD')) return 'Tahan posisi';
+  return tidy(code);
+}
+
+// Trade action looks like "FLAT_NO_TRADE (E1B=0% | TV1=0% | G3=0%)": translate the verb, keep the detail.
+const TRADE_VERB = {
+  FLAT_NO_TRADE: 'Flat, tidak ada trade',
+  FLAT_HOLD_BAND: 'Flat, sinyal masih di bawah band',
+  INCREASE_BTC_LONG: 'Tambah long BTC',
+  REDUCE_BTC_LONG: 'Kurangi long BTC',
+  HOLD_BTC_LONG: 'Tahan long BTC',
+  'EXIT_FULL_TO_CASH/CARRY': 'Keluar penuh ke kas/carry',
+};
+export function tradeAction(text) {
+  if (!text) return { label: '–', detail: '' };
+  const m = /^([A-Z0-9_/]+)\s*(?:\((.*)\))?$/.exec(String(text).trim());
+  if (!m) return { label: String(text), detail: '' };
+  return { label: pick(TRADE_VERB, m[1]), detail: m[2] || '' };
+}
+
+const SM_PHASE = {
+  ACTIVE_ACCUMULATION: 'Akumulasi aktif',
+  STEALTH_ABSORPTION: 'Penyerapan diam-diam',
+  STEALTH_DISTRIBUTION: 'Distribusi diam-diam',
+  NET_DISTRIBUTION: 'Distribusi bersih',
+  NEUTRAL: 'Netral',
+};
+export const smartMoneyPhase = code => pick(SM_PHASE, code);
+
+const STATUS_TONE = {
+  // whale flow
+  DOUBLE_DUMP_INFLOW: 'critical', INFLOW_SURGE: 'serious', US_SPOT_DISCOUNT: 'warning', NET_DRAIN_ACCUM: 'good', NET_DRAIN_NON_VALUE: 'info', NEUTRAL_MIXED: 'neutral',
+  // chasing vs bounce
+  REAL_CHASING_BREAKOUT: 'good', TRANSITIONING: 'warning', BEAR_TRAP_ZONE: 'serious', TECH_BOUNCE_SHORT_COVERING: 'warning', BEAR_NO_CHASING: 'critical',
+  // macro credit
+  PEAK_VIX_CLIMAX: 'critical', EARLY_CREDIT_CRACK: 'serious', EQUITY_CAUTION: 'warning', RISK_ON_CALM: 'good',
+  // ETF flow
+  HEAVY_OUTFLOW: 'critical', MILD_OUTFLOW: 'serious', STRONG_INFLOW: 'good', STABILIZING_INFLOW: 'warning', NEUTRAL: 'neutral',
+  UNAVAILABLE: 'neutral',
+};
+export const statusTone = code => STATUS_TONE[code] ?? 'neutral';
+
+const STATUS_LABEL = {
+  DOUBLE_DUMP_INFLOW: 'Inflow ganda', INFLOW_SURGE: 'Lonjakan inflow', US_SPOT_DISCOUNT: 'Diskon spot AS', NET_DRAIN_ACCUM: 'Penarikan + value',
+  NET_DRAIN_NON_VALUE: 'Penarikan bursa', NEUTRAL_MIXED: 'Netral / campur',
+  PEAK_VIX_CLIMAX: 'Puncak VIX', EARLY_CREDIT_CRACK: 'Kredit mulai retak', EQUITY_CAUTION: 'Saham waspada', RISK_ON_CALM: 'Risk-on tenang',
+  UNAVAILABLE: 'Tidak tersedia',
+};
+export const statusLabel = code => pick(STATUS_LABEL, code);
+
+// Card headlines, rebuilt in Indonesian from the status code. An unknown code returns null so the
+// caller can fall back to the engine's own sentence.
+const CHASING_HEAD = {
+  REAL_CHASING_BREAKOUT: 'Breakout sungguhan, transisi ke bull',
+  TRANSITIONING: 'Masa transisi, tinggal satu syarat lagi',
+  BEAR_TRAP_ZONE: 'Zona jebakan bear',
+  TECH_BOUNCE_SHORT_COVERING: 'Pantulan teknikal / short covering',
+  BEAR_NO_CHASING: 'Tren turun, jangan dikejar',
+};
+const WHALE_HEAD = {
+  DOUBLE_DUMP_INFLOW: 'Inflow ganda: deposit bursa tinggi dan Coinbase menjual',
+  INFLOW_SURGE: 'Lonjakan inflow, deposit ke bursa tinggi',
+  US_SPOT_DISCOUNT: 'Diskon spot AS, Coinbase menjual',
+  NET_DRAIN_ACCUM: 'Penarikan dari bursa di zona value',
+  NET_DRAIN_NON_VALUE: 'Penarikan dari bursa (MVRV ≥ 1,0)',
+  NEUTRAL_MIXED: 'Netral, sinyal campur',
+};
+const ETF_HEAD = {
+  HEAVY_OUTFLOW: 'Outflow besar, distribusi institusi',
+  MILD_OUTFLOW: 'Outflow ringan',
+  STRONG_INFLOW: 'Inflow kuat, akumulasi institusi',
+  STABILIZING_INFLOW: 'Mulai stabil / inflow',
+  NEUTRAL: 'Netral',
+  UNAVAILABLE: 'Tidak tersedia',
+};
+const MACRO_HEAD = {
+  PEAK_VIX_CLIMAX: 'Puncak kepanikan VIX, pantau rebound 30 hari',
+  EARLY_CREDIT_CRACK: 'Spread kredit mulai retak',
+  EQUITY_CAUTION: 'Saham waspada (Nasdaq / VIX)',
+  RISK_ON_CALM: 'Risk-on tenang, kredit dan saham sehat',
+  UNAVAILABLE: 'Data makro tidak tersedia',
+};
+export const chasingHeadline = status => CHASING_HEAD[status] ?? null;
+export const whaleHeadline = status => WHALE_HEAD[status] ?? null;
+export const etfHeadline = status => ETF_HEAD[status] ?? null;
+export function macroHeadline(mc) {
+  if (!mc) return null;
+  if (mc.status === 'EARLY_CREDIT_CRACK' && mc.ndx_below_sma50) return 'Kredit dan saham teknologi mulai retak, zona rawan drawdown';
+  return MACRO_HEAD[mc.status] ?? null;
+}
+
+// First word of an engine phrase such as "NEUTRAL (Full TV-1 Active)" -> Indonesian.
+const WORDS = {
+  NEUTRAL: 'Netral', EASING: 'Melonggar', TIGHTENING: 'Mengetat', BALANCED: 'Seimbang', EXPANSION: 'Ekspansi', CONTRACTION: 'Kontraksi',
+  HIGH: 'Tinggi', ELEVATED: 'Meningkat', LOW: 'Rendah', UNAVAILABLE: 'Tidak tersedia', 'N/A': '–',
+  EXTREME_CRASH_HEDGING: 'Lindung nilai crash ekstrem', DEFENSIVE_PUT_DEMAND: 'Permintaan put defensif', CALL_FOMO_EUPHORIA: 'Euforia call',
+  PARK_IDLE_IN_PURE_USDT: 'Parkir di USDT', PARK_IDLE_IN_CARRY: 'Parkir di carry funding', HYBRID_PAXG_GOLD: 'Sebagian ke emas PAXG',
+  FULLY_DEPLOYED_DIRECTIONAL: 'Terpakai penuh', MONITOR_ONLY: 'Hanya dipantau, tidak aktif', ACTIVE: 'Aktif',
+};
+export function word(text) {
+  if (text == null || text === '') return '–';
+  return pick(WORDS, String(text).split(' ')[0]);
+}
+
+const FNG = { 'Extreme Fear': 'Takut ekstrem', Fear: 'Takut', Neutral: 'Netral', Greed: 'Serakah', 'Extreme Greed': 'Serakah ekstrem' };
+export const fearGreed = cls => FNG[cls] ?? (cls || '–');
+
+// The engine's headline, rebuilt in Indonesian from the allocation percentages.
+export function masterVerdict(d) {
+  const a = d?.combined_allocation_pct || {};
+  const crypto = a.total_directional_crypto_pct, gold = a.total_paxg_gold_pct || 0, cash = a.total_cash_pct || 0;
+  if (typeof crypto !== 'number') return d?.master_verdict || '–';
+  const p = x => pct(x, 1, { sign: false });
+  const carry = Math.max(0, 100 - crypto - gold - cash);
+  if (crypto === 0 && gold === 0 && carry < 0.05) return '100% kas defensif — tahan USDT, jangan beli di harga sekarang';
+  if (crypto === 0 && gold > 0) return `Mode aset aman — 0% kripto, ${p(gold)} emas PAXG, sisanya kas dan carry`;
+  if (crypto === 0) return 'Mode carry defensif — 0% posisi arah, panen funding di buku Trade';
+  return `Eksposur aktif ${p(crypto)} kripto · ${p(100 - crypto)} kas dan aset aman`;
+}
+
+const LL_TONE = { TINGGI: 'critical', WASPADA: 'serious', RENDAH: 'good' };
+export const lowerLowTone = level => LL_TONE[level] ?? 'neutral';
+
+export function squeezeRiskTone(text) {
+  const t = String(text || '');
+  return t.startsWith('HIGH') ? 'serious' : t.startsWith('ELEVATED') ? 'warning' : 'neutral';
+}
+
+const TRIGGER_LABEL = {
+  invest_deep_value_buy_45pct_usd: 'Invest: beli siklus 45% (MVRV < 1,00)',
+  invest_extreme_value_buy_60pct_usd: 'Invest: beli ekstrem 60% (MVRV < 0,85)',
+  invest_bull_reclaim_50pct_usd: 'Invest: reclaim bull 50% (SMA200 1D +3%)',
+  invest_adaptive_top_lock_15pct_usd: 'Invest: kunci puncak 15% (MVRV p90)',
+  bear_radar_1d_supertrend_flip_usd: 'Bear radar: Supertrend 1D berbalik naik',
+  trade_tv1_first_step_20d_usd: 'Trade: leg TV-1 mulai masuk (break 20 hari)',
+  trade_4h_ema200_regime_usd: 'Trade: EMA200 4H (batas rezim)',
+};
+export const triggerLabel = key => TRIGGER_LABEL[key] ?? tidy(key.replace(/_usd$/, ''));
+
+// ---------- LTF ----------
+const ALIGN = {
+  '3/3_ALIGNED_UP': { label: 'Selaras naik 3/3', tone: 'good' },
+  '3/3_ALIGNED_DOWN': { label: 'Selaras turun 3/3', tone: 'critical' },
+  MIXED_CONFLICT_NOISE: { label: 'Campur', tone: 'warning' },
+};
+export const alignment = code => ALIGN[code] ?? { label: tidy(code), tone: 'neutral' };
+
+const TACTICAL = {
+  COUNTER_TREND_RELIEF_BOUNCE_IN_4H_BEAR: 'Pantulan lawan tren di dalam tren turun 4H. Risiko jebakan tinggi, jangan dikejar.',
+  INTRADAY_PULLBACK_IN_4H_BULL: 'Pullback intraday di dalam tren naik 4H. Pantau garis Supertrend 1H/30m bila sedang pegang posisi.',
+  SEVERE_INTRADAY_CHOP: 'Chop berat intraday (KER < 0,22 di 1H dan 30m). Lebih baik lepas tangan.',
+  VOLATILITY_COMPRESSION_COIL: 'Volatilitas menyempit (BBW ≤ p30). Siap-siap gerakan besar, tunggu konfirmasi HTF.',
+  NORMAL_EXECUTION_ENVIRONMENT: 'Kondisi intraday normal.',
+};
+export function tacticalNote(text) {
+  const code = String(text || '').split(' ')[0];
+  return TACTICAL[code] ?? (text ? String(text) : '–');
+}
+
+export const dir = d => d === 'UP' ? 'Naik' : d === 'DOWN' ? 'Turun' : tidy(d);
+export const bias = b => b === 'BULL' ? 'Bull' : b === 'BEAR' ? 'Bear' : tidy(b);
+export const chop = c => c === 'CHOP_NOISE' ? 'Chop' : c === 'TRENDING_IMPULSE' ? 'Trending' : tidy(c);
+
+export function squeeze(state, pctRank) {
+  const p = pctRank != null ? `, BBW p${Math.round(pctRank)}` : '';
+  if (state === 'SQUEEZE_COIL') return 'Coil' + p;
+  if (state === 'VOL_EXPANSION') return 'Ekspansi' + p;
+  if (state === 'NORMAL') return 'Normal' + p;
+  if (state === 'WARMUP') return 'Pemanasan data';
+  return tidy(state);
+}
+
+const SHIELD = {
+  IDLE_4H_FLAT: 'Idle, engine 4H tanpa posisi',
+  SHIELD_INTACT_HOLD: 'Utuh, tahan posisi',
+  SHIELD_TRIPPED_EARLY_EXIT_WARNING: 'Jebol, peringatan keluar dini',
+};
+export const shield = code => pick(SHIELD, code);
+
+const E1B = { ACTIVE_LONG: 'Long aktif', FLAT_CASH: 'Flat, kas' };
+export const e1bStatus = code => pick(E1B, code);

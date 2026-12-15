@@ -1,0 +1,104 @@
+name: btc-terminal-dashboard
+
+# Builds the BTC Terminal web app (app/ + a fresh engine snapshot) and publishes it
+# with GitHub Pages. 100% isolated from the Telegram bots: read-only on the repo,
+# never writes the paper journal, never sends Telegram, never sees CAPITAL.
+#
+# One-time setup: Settings -> Pages -> Source: "GitHub Actions".
+on:
+  # Off-peak minute. GitHub often delays or skips scheduled runs, so the two
+  # triggers below also refresh the site whenever one of the bots has run.
+  schedule:
+    - cron: '11 * * * *'
+  workflow_run:
+    workflows: ['btc-master-v2-bot', 'btc-ltf-1h-alert']
+    types: [completed]
+  # Manual button, or an exact hourly POST /dispatches from cron-job.org.
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/**'
+      - 'tools/**'
+      - 'lib/**'
+      - 'btc_ltf_engine.mjs'
+      - 'btc_master_engine.mjs'
+      - '.github/workflows/dashboard.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btc-terminal-dashboard-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Tests (no network)
+        run: node --test tools/test_dashboard.mjs
+
+      - name: Build site + engine snapshot (read-only)
+        shell: bash
+        env:
+          INVEST_PCT: ${{ vars.INVEST_PCT || '50' }}
+          TRADE_PCT: ${{ vars.TRADE_PCT || '50' }}
+          BEAR_GOLD: ${{ vars.BEAR_GOLD || 'false' }}
+        run: |
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          # If a data source is down, the last published snapshot keeps that panel on screen.
+          PREV="https://${OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data/snapshot.json"
+          node tools/build_dashboard.mjs --out=_site --prev-url="${PREV}" 2>&1 | tee build.log
+          {
+            echo '### BTC Terminal'
+            echo '```'
+            grep '^\[dashboard\]' build.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload site for GitHub Pages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check that GitHub Pages is switched on
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if TYPE=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq '.build_type' 2>/dev/null); then
+            if [ "$TYPE" = "workflow" ]; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            MSG="GitHub Pages aktif, tetapi sumbernya bukan GitHub Actions."
+          else
+            MSG="GitHub Pages belum diaktifkan di repo ini."
+          fi
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          echo "::warning title=Dashboard belum tayang::${MSG} Buka Settings > Pages > Source, pilih GitHub Actions, lalu jalankan workflow ini lagi."
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        if: steps.pages.outputs.ready == 'true'
+        uses: actions/deploy-pages@v4
