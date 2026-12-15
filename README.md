@@ -66,3 +66,31 @@ python3 ihsg_bandar_alert.py --force
 - Menggunakan **bot Telegram yang sama** (`TG_BOT_TOKEN` & `TG_CHAT_ID`) dengan jadwal otomatis **Senin–Jumat 16:35 WIB (`09:35 UTC`)** pasca-closing BEI.
 - **Anti-Spam Pintar:** Hanya mengirim Telegram jika ada **Breakout Valid baru** (`Close > Prior 20D High`, `Vol ≥ 1.5x`, `DayChg ≤ +12%`, KSEI *Scrip-Adjusted* bersih), **perubahan Rezim IHSG** (`^JKSE` vs `SMA50/SMA200`), **rilis KSEI bulanan baru**, kandidat `COILED` baru, **rekap mingguan Jumat**, atau manual `workflow_dispatch` (`force_notify=true`). Otomatis diam saat hari libur BEI.
 
+
+---
+
+## Modul Terisolasi: BTC Terminal — Dasbor Web (`dashboard.yml`)
+Aplikasi web pribadi (bisa dipasang di layar utama HP) yang menampilkan hasil engine HTF dan LTF. Gratis: GitHub Pages + API publik, tanpa server, tanpa API key.
+
+- **Terisolasi 100% dari bot Telegram** (`permissions: contents: read`, `concurrency` terpisah). Tidak pernah menulis `journal_master_v2.csv`, tidak mengirim Telegram, dan tidak membaca `CAPITAL`.
+- **Tiga layar:** *Ringkasan* (harga langsung, keputusan kedua engine, angka kunci, peta level), *Engine HTF* (keputusan, Buku Invest/Trade, tiga radar, risiko lower-low, arus dana, makro, opsi, pemicu, jurnal paper), *Engine LTF* (keselarasan 4H/1H/30m, noise band, kerucut volatilitas, kalkulator peluang sentuh target).
+- **Sumber data:**
+  - Harga: WebSocket Binance langsung di perangkat (cadangan: REST OKX/Binance tiap 10 detik).
+  - Engine LTF: file `btc_ltf_engine.mjs` yang sama persis dijalankan di perangkat tiap bar 30 menit; snapshot server jadi cadangan.
+  - Engine HTF: snapshot server (`data/snapshot.json`) yang dibuat workflow ini. Label *tertinggal* muncul bila umurnya lebih dari 6 jam.
+- **Hemat baterai:** semua koneksi dan timer berhenti saat layar/tab tidak terlihat.
+- **Privasi:** situs ini publik. Snapshot hanya memuat persentase alokasi; nominal modal dan teks Telegram tidak ikut. Halaman diberi `noindex` agar tidak muncul di mesin pencari.
+
+### Mengaktifkan (sekali saja)
+1. **Settings → Pages → Source:** pilih **GitHub Actions**.
+2. Jalankan workflow **btc-terminal-dashboard** dari tab **Actions** (atau tunggu jadwalnya).
+3. Buka `https://hanneslowan-max.github.io/btc-master-bot/`. Di HP: menu browser → **Tambahkan ke layar utama**.
+
+Jadwal bawaan GitHub sering terlambat atau terlewat. Workflow ini juga jalan setiap kali salah satu bot BTC selesai. Untuk pembaruan HTF yang pasti tiap jam, tambahkan satu cronjob `cron-job.org` seperti di bagian Setup Cepat langkah 2, dengan URL `.../actions/workflows/dashboard.yml/dispatches` dan body `{"ref":"main"}`.
+
+### Jalankan Lokal
+```bash
+node --test tools/test_dashboard.mjs
+node tools/build_dashboard.mjs --out=_site
+python3 -m http.server 8000 --directory _site
+```
