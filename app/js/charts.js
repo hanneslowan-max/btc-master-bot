@@ -163,6 +163,37 @@ export function coneChart({ series, price, sigmaHour, targets = [], label }) {
   };
 }
 
+// One time series against a zero baseline (funding). Values below zero stay the same hue:
+// the baseline and the axis carry the sign.
+export function zeroLineChart({ t, v, fmtY, fmtTip, label }) {
+  return w => {
+    const n = v.length;
+    const H = w < 520 ? 220 : 260, L = 58, R = 12, T = 12, B = 28;
+    const plotR = w - R, plotB = H - B;
+    let lo = Math.min(0, ...v), hi = Math.max(0, ...v);
+    if (hi === lo) hi = lo + 1;
+    const padY = (hi - lo) * 0.08; lo -= lo < 0 ? padY : 0; hi += padY;
+    const X = i => L + (n > 1 ? i / (n - 1) : 0.5) * (plotR - L);
+    const Y = val => T + (1 - (val - lo) / (hi - lo)) * (plotB - T);
+
+    const svgEl = s('svg', { class: 'chart-svg', width: w, height: H, role: 'img', tabindex: 0, 'aria-label': label + ' Tekan panah kiri atau kanan untuk membaca nilainya.' });
+    for (const tick of niceTicks(lo, hi, w < 520 ? 4 : 5)) {
+      const zero = Math.abs(tick) < 1e-12;
+      svgEl.append(
+        s('line', { x1: L, x2: plotR, y1: Y(tick), y2: Y(tick), stroke: zero ? C.axis : C.grid, 'stroke-width': 1 }),
+        s('text', { x: L - 8, y: Y(tick) + 4, 'text-anchor': 'end', fill: C.ink2, 'font-size': 11, class: 'tnum' }, fmtY(tick)));
+    }
+    const pts = v.map((val, i) => [X(i), Y(val)]);
+    svgEl.append(
+      s('path', { d: path(pts), fill: 'none', stroke: C.series, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }),
+      s('circle', { cx: pts[n - 1][0], cy: pts[n - 1][1], r: 5, fill: C.series, stroke: C.surface, 'stroke-width': 2 }));
+    const xl = (x, anchor, text) => s('text', { x, y: H - 8, 'text-anchor': anchor, fill: C.ink2, 'font-size': 11 }, text);
+    svgEl.append(xl(L, 'start', wibShort(t[0])), xl(plotR, 'end', wibShort(t[n - 1])));
+    const stops = pts.map((p, i) => ({ x: p[0], y: p[1], rows: [[fmtTip(v[i]), wibShort(t[i]) + ' WIB']] }));
+    return [svgEl, hoverLayer({ svgEl, w, top: T, bottom: plotB, stops, startIndex: n - 1 })];
+  };
+}
+
 export function legend(items) {
   return h('div', { class: 'legend' }, items.map(it => h('span', null, h('i', { class: 'key key-' + it.kind, style: { background: it.color } }), it.label)));
 }

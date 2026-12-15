@@ -50,6 +50,15 @@ export function usdMillions(m) {
   return s + '$' + fmt(a, 0, 0) + ' jt';
 }
 
+// Unsigned dollars, shortened: $1,44 miliar / $752 jt / $45.640
+export function usdCompact(x) {
+  if (!ok(x)) return DASH;
+  const a = Math.abs(x), s = x < 0 ? MINUS : '';
+  if (a >= 1e9) return s + '$' + fmt(a / 1e9, 2, 2) + ' miliar';
+  if (a >= 1e6) return s + '$' + fmt(a / 1e6, 0, 0) + ' jt';
+  return s + '$' + fmt(a, 0, 0);
+}
+
 export function axisUsd(x) {
   if (!ok(x)) return '';
   if (Math.abs(x) >= 10000) return fmt(x / 1000, 0, 1) + 'K';

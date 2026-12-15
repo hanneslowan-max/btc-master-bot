@@ -35,8 +35,8 @@ export function kv(rows, { cls = '' } = {}) {
 }
 
 // cols: [{ label, num?, w? }] · rows: arrays of cell content; a row may carry { cells, cls }
-export function table(cols, rows, { minWidth, caption, dense = false } = {}) {
-  const t = h('table', { class: 'tbl' + (dense ? ' tbl-dense' : ''), style: minWidth ? { minWidth: minWidth + 'px' } : null },
+export function table(cols, rows, { minWidth, caption, dense = false, sticky = false } = {}) {
+  const t = h('table', { class: 'tbl' + (dense ? ' tbl-dense' : '') + (sticky ? ' tbl-sticky' : ''), style: minWidth ? { minWidth: minWidth + 'px' } : null },
     caption ? h('caption', { class: 'sr' }, caption) : null,
     h('thead', null, h('tr', null, cols.map(c => h('th', { scope: 'col', class: c.num ? 'num' : null, style: c.w ? { width: c.w } : null }, c.label)))),
     h('tbody', null, rows.map(r => {
@@ -44,7 +44,17 @@ export function table(cols, rows, { minWidth, caption, dense = false } = {}) {
       return h('tr', { class: Array.isArray(r) ? null : r.cls }, cells.map((cell, i) =>
         i === 0 ? h('th', { scope: 'row', class: cols[i].num ? 'num' : null }, cell) : h('td', { class: cols[i].num ? 'num' : null }, cell)));
     })));
-  return h('div', { class: 'scroll-x' }, t);
+  const scroller = h('div', { class: 'scroll-x' }, t);
+  if (!minWidth) return scroller;
+  // A table wider than a phone scrolls sideways: say so, and make the region reachable by keyboard.
+  const hint = h('p', { class: 'sub scroll-hint', hidden: true }, 'Geser tabel ke samping untuk kolom lainnya.');
+  new ResizeObserver(() => {
+    const over = scroller.scrollWidth > scroller.clientWidth + 1;
+    hint.hidden = !over;
+    if (over) { scroller.tabIndex = 0; scroller.setAttribute('role', 'region'); scroller.setAttribute('aria-label', caption || 'Tabel, bisa digeser ke samping'); }
+    else { scroller.removeAttribute('tabindex'); scroller.removeAttribute('role'); scroller.removeAttribute('aria-label'); }
+  }).observe(scroller);
+  return h('div', null, hint, scroller);
 }
 
 // 0–100 meter. The fill carries severity; the track is a darker step of the same hue.

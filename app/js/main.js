@@ -5,12 +5,14 @@ import { usd, pct, wibDateTime, wibTime, ageHours } from './format.js';
 import { state, ltfModel, priceNow } from './store.js';
 import { createTicker } from './live_price.js';
 import { computeLtfLive, loadEngine } from './ltf_live.js';
+import { refreshDerivs, CURRENT_EVERY_MS } from './derivs_live.js';
 import { viewRingkasan } from './views/ringkasan.js';
+import { viewDerivatif } from './views/derivatif.js';
 import { viewHtf } from './views/htf.js';
 import { viewLtf } from './views/ltf.js';
 
-const ROUTES = { ringkasan: viewRingkasan, htf: viewHtf, ltf: viewLtf };
-const TITLES = { ringkasan: 'Ringkasan', htf: 'Engine HTF', ltf: 'Engine LTF' };
+const ROUTES = { ringkasan: viewRingkasan, derivatif: viewDerivatif, htf: viewHtf, ltf: viewLtf };
+const TITLES = { ringkasan: 'Ringkasan', derivatif: 'Derivatif', htf: 'Engine HTF', ltf: 'Engine LTF' };
 const SNAPSHOT_URL = 'data/snapshot.json';
 const SNAPSHOT_EVERY_MS = 10 * 60000;
 const HALF_HOUR = 30 * 60000;
@@ -24,7 +26,7 @@ function render() {
   const active = document.activeElement;
   if (active && active.tagName === 'INPUT' && view.contains(active)) { renderWaiting = true; return; }
   renderWaiting = false;
-  replace(view, ROUTES[state.route]());
+  replace(view, ROUTES[state.route](render));
   paintLive();
   paintChrome();
 }
@@ -116,6 +118,19 @@ const ticker = createTicker(
   t => { state.ticker = t; const now = Date.now(); if (now - lastPaint >= 1000) { lastPaint = now; paintLive(); } },
   status => { if (status !== state.tickerStatus) { state.tickerStatus = status; if (status === 'off' || status === 'down') state.ticker = null; paintChrome(); paintLive(); } });
 
+// ---------- Derivatives: polled only while their screen is the one being looked at ----------
+let derivsTimer = null;
+async function tickDerivs() {
+  if (document.hidden || state.route !== 'derivatif') return;
+  if (await refreshDerivs() && state.route === 'derivatif') render();
+}
+function scheduleDerivs() {
+  clearInterval(derivsTimer); derivsTimer = null;
+  if (document.hidden || state.route !== 'derivatif') return;
+  tickDerivs();
+  derivsTimer = setInterval(tickDerivs, CURRENT_EVERY_MS);
+}
+
 // ---------- Timers: everything stops while the page is hidden ----------
 let snapTimer = null, ltfTimer = null;
 const lastHalfHour = () => Math.floor(Date.now() / HALF_HOUR) * HALF_HOUR;
@@ -133,11 +148,13 @@ function wake() {
   clearInterval(snapTimer);
   snapTimer = setInterval(loadSnapshot, SNAPSHOT_EVERY_MS);
   scheduleLtf();
+  scheduleDerivs();
 }
 
 function sleep() {
   ticker.stop();
   clearInterval(snapTimer); clearTimeout(ltfTimer);
+  clearInterval(derivsTimer); derivsTimer = null;
 }
 
 document.addEventListener('visibilitychange', () => (document.hidden ? sleep() : wake()));
@@ -150,6 +167,7 @@ function readRoute() {
 window.addEventListener('hashchange', () => {
   state.route = readRoute();
   render();
+  scheduleDerivs();
   window.scrollTo(0, 0);
   view.focus({ preventScroll: true });
 });

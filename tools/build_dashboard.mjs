@@ -3,7 +3,7 @@
 // ============================================================================
 // Assembles the dashboard into an output folder that GitHub Pages can serve:
 //   1. copies the app shell (app/**) and the LTF engine files the browser runs,
-//   2. runs both engines read-only and writes data/snapshot.json.
+//   2. runs both engines read-only, collects public derivatives data, and writes data/snapshot.json.
 //
 // Read-only by design: it never writes the paper journal, never sends Telegram,
 // and never publishes capital amounts (the site is public).
@@ -27,6 +27,8 @@ import { fileURLToPath } from 'node:url';
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine, loadLtfFeeds } from '../btc_ltf_engine.mjs';
 import { hourlyCloses, sigma4hBar, sigmaFromHud, stats24h } from '../app/js/ltf_core.js';
+import { EXCHANGES } from '../app/js/derivs_core.js';
+import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
 
 export const SNAPSHOT_SCHEMA = 1;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,6 +121,23 @@ async function buildHtf() {
   }
 }
 
+// Funding, open interest, funding history and options from the exchanges' public APIs.
+// Exchanges that refuse this machine (Binance futures and Bybit block US servers) are recorded
+// as unavailable; the app then reads them from the user's own device.
+async function buildDerivs(prev) {
+  const ids = EXCHANGES.map(e => e.id);
+  const exchanges = await fetchAllCurrent(ids);
+  const funding_hist = {};
+  await Promise.all(ids.map(async id => {
+    try { funding_hist[id] = await fetchFundingHistory(id, 90); }
+    catch { if (prev?.funding_hist?.[id]) funding_hist[id] = prev.funding_hist[id]; }
+  }));
+  let options = null;
+  try { options = await fetchOptions(); } catch { options = prev?.options ?? null; }
+  if (!ids.some(id => exchanges[id].ok) && !options) throw new Error('semua sumber derivatif gagal');
+  return { ok: true, fresh: true, error: null, at_utc: iso(Date.now()), exchanges, funding_hist, options };
+}
+
 async function fetchPrev(url) {
   if (!url) return null;
   try {
@@ -141,7 +160,7 @@ export async function buildSnapshot({ prev = null, skipHtf = false } = {}) {
     schema: SNAPSHOT_SCHEMA,
     built_at_utc: iso(Date.now()),
     build: { commit: (process.env.GITHUB_SHA || '').slice(0, 7) || null, run_id: process.env.GITHUB_RUN_ID || null },
-    htf: null, ltf: null, price: null,
+    htf: null, ltf: null, price: null, derivs: null,
     journal: readJournal(JOURNAL),
   };
 
@@ -151,6 +170,14 @@ export async function buildSnapshot({ prev = null, skipHtf = false } = {}) {
   } catch (e) {
     snap.ltf = orPrevious('LTF engine', e, prev?.ltf);
     snap.price = prev?.price ?? null;
+  }
+
+  try { snap.derivs = await buildDerivs(prev?.derivs); }
+  catch (e) {
+    console.error(`[dashboard] derivatives failed: ${errText(e)}`);
+    snap.derivs = prev?.derivs?.exchanges
+      ? { ...prev.derivs, fresh: false, error: errText(e) }
+      : { ok: false, fresh: false, error: errText(e), at_utc: null, exchanges: {}, funding_hist: {}, options: null };
   }
 
   if (skipHtf) {
@@ -211,6 +238,8 @@ if (isMain) {
 
   console.error(`[dashboard] shell ${site.buildId} (${site.files} files) -> ${outDir}`);
   console.error(`[dashboard] LTF ok=${snap.ltf.ok} fresh=${snap.ltf.fresh} sigma_exact=${snap.ltf.sigma_exact ?? 'n/a'} | HTF ok=${snap.htf.ok} fresh=${snap.htf.fresh} | snapshot ${(json.length / 1024).toFixed(1)} KB`);
+  const dv = snap.derivs, exOk = Object.entries(dv.exchanges).filter(([, x]) => x.ok).map(([id]) => id);
+  console.error(`[dashboard] derivatives fresh=${dv.fresh} exchanges=${exOk.join(',') || 'none'} funding_hist=${Object.keys(dv.funding_hist).join(',') || 'none'} options=${dv.options ? dv.options.expiries.length + ' expiries' : 'none'}`);
   // A build with no usable data at all is a failure; a partial one still ships.
   if (!snap.ltf.data && !snap.htf.data) process.exit(1);
 }

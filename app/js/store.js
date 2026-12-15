@@ -1,4 +1,5 @@
 // App state and the read models the screens draw from.
+import { EXCHANGES, totals } from './derivs_core.js';
 
 export const state = {
   route: 'ringkasan',
@@ -12,6 +13,10 @@ export const state = {
   ticker: null,          // { price, change_pct, high, low, src, ts } from the live price feed
   tickerStatus: 'off',   // off | connecting | live | polling | down
   calc: { up: '', dn: '' },
+  // Derivatives fetched by this device: cur[id] = { ok, data | error }, hist[id] = { t0, r }
+  derivs: { cur: null, hist: {}, options: null, status: 'idle' },
+  fundingDays: 30,
+  fundingTableOpen: false,
 };
 
 // LTF read model: the browser's own engine run when it is at least as new as the snapshot.
@@ -42,4 +47,33 @@ export function priceNow() {
   const htf = htfModel();
   if (htf?.data?.book_2_trade_v2?.price > 0) return { price: htf.data.book_2_trade_v2.price, kind: 'close4h' };
   return null;
+}
+
+const FILL_MAX_AGE_MS = 6 * 3600000;
+
+// Derivatives read model. Per exchange: this device's own reading first, then the server snapshot.
+export function derivsModel() {
+  const snap = state.snap?.derivs, live = state.derivs;
+  const rows = EXCHANGES.map(ex => {
+    const mine = live.cur?.[ex.id], srv = snap?.exchanges?.[ex.id];
+    if (mine?.ok) {
+      // Some statistics endpoints (OKX open-interest history and long/short) cannot be read from
+      // a browser. A recent server reading fills just those fields.
+      const data = { ...mine.data }, filled = [];
+      if (srv?.ok && data.at_ms - srv.data.at_ms < FILL_MAX_AGE_MS) {
+        for (const key of ['oi_24h_chg_pct', 'ls_ratio']) if (data[key] == null && srv.data[key] != null) { data[key] = srv.data[key]; filled.push(key); }
+      }
+      return { ...ex, origin: 'live', data, filled, filledAt: filled.length ? srv.data.at_ms : null };
+    }
+    if (srv?.ok) return { ...ex, origin: 'snapshot', data: srv.data };
+    return { ...ex, origin: 'none', data: null, error: mine?.error ?? srv?.error ?? null };
+  });
+  const srvOpt = snap?.options ?? null, myOpt = live.options;
+  return {
+    rows,
+    totals: totals(rows.map(r => r.data)),
+    hist: { ...(snap?.funding_hist || {}), ...live.hist },
+    options: myOpt && (!srvOpt || myOpt.at_ms >= srvOpt.at_ms) ? myOpt : srvOpt,
+    loading: live.status === 'loading' && !live.cur && !snap?.exchanges,
+  };
 }

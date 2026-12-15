@@ -92,6 +92,18 @@ main { max-width: 1376px; margin: 0 auto; padding: 24px 32px 32px; display: flex
 .pillars li:last-child { border-bottom: 0; padding-bottom: 0; }
 .pillar-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; font-weight: 500; }
 .pillar-detail { font-size: 13px; color: var(--ink-mid); }
+.scroll-hint { margin-bottom: 6px; }
+.tbl .two-left { align-items: flex-start; }
+.tbl-sticky th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.tbl .row-total th, .tbl .row-total td { border-top: 1px solid var(--line-strong); font-weight: 600; }
+.note { margin-top: 12px; }
+.notes { margin-top: 12px; padding-left: 16px; list-style: disc; font-size: 12px; color: var(--ink-2); }
+.notes li + li { margin-top: 4px; }
+.segctl { display: inline-flex; flex: none; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+.segctl button { appearance: none; background: transparent; color: var(--ink-2); border: 0; padding: 0 12px; min-height: 36px; font: inherit; font-size: 12px; cursor: pointer; }
+.segctl button + button { border-left: 1px solid var(--line-strong); }
+.segctl button:hover { color: var(--ink); }
+.segctl button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); font-weight: 600; }
 .tableview summary { cursor: pointer; padding: 6px 0; font-size: 12px; color: var(--link); }
 
 /* ---------- Hero ---------- */
