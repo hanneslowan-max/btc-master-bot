@@ -33,7 +33,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.5.0';
+export const LTF_ALERT_VERSION = '1.6.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -270,6 +270,7 @@ function loadState(statePath) {
     last_price_usd: null,
     last_1h_st_dir: null,
     last_4h_st_dir: null,
+    last_e1b_status: null,
     last_cb_prem_bps: null,
     last_skew_pts: null,
     last_top_pos_ls: null,
@@ -283,6 +284,7 @@ function loadState(statePath) {
       last_price_usd: parsed.last_price_usd ?? null,
       last_1h_st_dir: parsed.last_1h_st_dir ?? null,
       last_4h_st_dir: parsed.last_4h_st_dir ?? null,
+      last_e1b_status: parsed.last_e1b_status ?? null,
       last_cb_prem_bps: parsed.last_cb_prem_bps ?? null,
       last_skew_pts: parsed.last_skew_pts ?? null,
       last_top_pos_ls: parsed.last_top_pos_ls ?? null,
@@ -295,6 +297,7 @@ function loadState(statePath) {
 
 export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels, cooldownHours = 6, nowMs = Date.now() }) {
   const h1 = eng.ltf_1h_hud;
+  const m30 = eng.ltf_30m_hud;
   const h4 = eng.htf_4h_anchor;
   const barTs = eng.decision_timestamp_utc;
   const cooldownMs = cooldownHours * 3600 * 1000;
@@ -558,6 +561,85 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     );
   }
 
+  // 10. Validated 4H E1B Long-Only Core Signal Change (delay-proof)
+  const e1bChangedByState = Boolean(state.last_e1b_status && state.last_e1b_status !== h4.e1b_long_only_status);
+  const e1bChanged = Boolean((h4.e1b_changed && is4hBoundary) || e1bChangedByState);
+  if (e1bChanged) {
+    if (h4.e1b_long_only_status === 'ACTIVE_LONG') {
+      const wt = h4.e1b_long_only_weight_pct != null ? Math.round(h4.e1b_long_only_weight_pct) : null;
+      pushAlert(
+        'E1B_4H_ENTRY_LONG',
+        'CRITICAL',
+        `🚀 Sinyal Utama Tren Besar 4H Aktif${wt ? ` (~${wt}%)` : ''}`,
+        `Strategi tren besar 4H resmi menyala hijau pada close ${fmtUsd(h4.close_usd)}`
+      );
+    } else {
+      pushAlert(
+        'E1B_4H_EXIT_CASH',
+        'CRITICAL',
+        `🛑 Sinyal Utama Tren Besar 4H Keluar ke Cash`,
+        `Struktur naik 4H patah pada close ${fmtUsd(h4.close_usd)} — kembali defensif ke cash`
+      );
+    }
+  }
+
+  // 11. Validated F4A Passive Risk Shield Warning (only while 4H E1B position is ACTIVE_LONG)
+  if (h4.e1b_long_only_status === 'ACTIVE_LONG') {
+    const shield1h = h1.f4a_passive_shield_status === 'SHIELD_TRIPPED_EARLY_EXIT_WARNING';
+    const shield30m = m30?.f4a_passive_shield_status === 'SHIELD_TRIPPED_EARLY_EXIT_WARNING';
+    if (shield1h || shield30m) {
+      pushAlert(
+        'RISK_SHIELD_WARNING',
+        'HIGH',
+        `🛡️ Peringatan Dini Pelindung Risiko`,
+        `Tren besar 4H masih hijau, tetapi pergerakan ${shield1h ? '1 jam' : '30 menit'} mulai patah duluan`
+      );
+    }
+  }
+
+  // 12. Extreme Volatility Compression Coil ("Pasar Sangat Tenang, Siap Meledak 1-3 Jam")
+  const rk1h = h1.bbw_360_percentile;
+  const rk30m = m30?.bbw_360_percentile;
+  const extremeCoil = (rk1h != null && rk30m != null) && (
+    (rk1h <= 30 && rk30m <= 5) || (rk1h <= 10 && rk30m <= 15)
+  );
+  if (extremeCoil) {
+    pushAlert(
+      'EXTREME_SQUEEZE_COIL',
+      'MEDIUM',
+      `💣 Pasar Sangat Sempit — Siap Meledak!`,
+      `Volatilitas sangat terkompresi — rawan gerak tajam dalam 1-3 jam ke depan`
+    );
+  }
+
+  // 13. Validated U1A 48H Overextended Stretch (OOS 14/14 Reflection Cone p75)
+  const d48 = h1.donchian_48h;
+  const h48 = eng.calibrated_probability_hud?.horizons?.h48;
+  const curPx = liveSpot ?? h1.close_usd;
+  if (d48?.hi && d48?.lo && curPx && h48?.pullback_quantiles_pct?.p75 != null && h48?.upside_quantiles_pct?.p75 != null) {
+    const dd48Pct = ((curPx / d48.hi) - 1) * 100;
+    const up48Pct = ((curPx / d48.lo) - 1) * 100;
+    const p75DnThresh = h48.pullback_quantiles_pct.p75 * 1.15; // e.g. -6.1% when p75 is -5.3%
+    const p75UpThresh = h48.upside_quantiles_pct.p75 * 1.15;
+    const near48Lo = d48.posInRangePct == null || d48.posInRangePct <= 15;
+    const near48Hi = d48.posInRangePct == null || d48.posInRangePct >= 85;
+    if (dd48Pct <= p75DnThresh && near48Lo) {
+      pushAlert(
+        'OVEREXTENDED_48H_DROP',
+        'MEDIUM',
+        `📏 Penurunan 2 Hari Sudah Terlalu Melar (${dd48Pct.toFixed(1)}%)`,
+        `Harga sudah turun jauh melewati batas wajar 48 jam — rawan pantulan sesaat`
+      );
+    } else if (up48Pct >= p75UpThresh && near48Hi) {
+      pushAlert(
+        'OVEREXTENDED_48H_PUMP',
+        'MEDIUM',
+        `📏 Kenaikan 2 Hari Sudah Terlalu Melar (+${up48Pct.toFixed(1)}%)`,
+        `Harga sudah naik terlalu cepat dalam 48 jam — rawan koreksi sehat dulu`
+      );
+    }
+  }
+
   return alerts;
 }
 
@@ -659,7 +741,7 @@ export function evaluateShortWashout(micro, eng = null) {
   // Mandatory upward bounce / squeeze context gate so downtrend crashes NEVER false-trigger "Cuci Short Selesai"
   const h1Dir = eng?.ltf_1h_hud?.supertrend_10_3_dir ?? null;
   const m30Dir = eng?.ltf_30m_hud?.supertrend_10_3_dir ?? null;
-  const rangePos24h = eng?.microstructure_range?.range_24h_pos_pct ?? null;
+  const rangePos24h = eng?.ltf_1h_hud?.donchian_24h?.posInRangePct ?? eng?.microstructure_range?.range_24h_pos_pct ?? null;
   const upContext = h1Dir === 'UP' || m30Dir === 'UP' || (rangePos24h != null && rangePos24h >= 55);
   const shortLiqSwept = micro.gate_short_liq_12h_usd_m != null && micro.gate_short_liq_12h_usd_m >= 1.5;
   const hadShortFlushMove = upContext && shortLiqSwept;
@@ -785,8 +867,14 @@ function toWibShort(isoOrMs) {
   return `${day} ${mon}, ${hh}:${mm} WIB`;
 }
 
-function nearestSupportHint(px) {
+function nearestSupportHint(px, h1StLine = null) {
   if (px == null || !isFinite(px)) return 'area support di bawahnya';
+  if (px > 51500) {
+    return (h1StLine != null && h1StLine < px)
+      ? `sekitar ${fmtUsd(h1StLine)} lalu area $50,0k`
+      : 'area psikologis $50,0k';
+  }
+  if (px > 48500) return '$48,0k lalu $46,0k';
   if (px > 46000) return '$45,8k lalu $45,0k';
   if (px > 44300) return '$44,0k lalu jaring besar $42,0k–$42,5k';
   if (px > 42600) return 'jaring besar $42,0k–$42,5k lalu benteng $40,0k–$40,8k';
@@ -801,6 +889,19 @@ function summarizeEventsPlain(alerts) {
   const sentences = [];
   const keys = new Set(alerts.map(a => a.key));
 
+  // 1. Validated 4H Main Core Signal (Highest Priority)
+  if (keys.has('E1B_4H_ENTRY_LONG')) {
+    sentences.push('Sinyal utama tren besar 4H resmi menyala HIJAU — tren naik sudah terkonfirmasi rapi.');
+  } else if (keys.has('E1B_4H_EXIT_CASH')) {
+    sentences.push('Sinyal utama tren besar 4H resmi keluar balik ke CASH — struktur naik sudah patah.');
+  }
+
+  // 2. Early Risk Protection Warning while 4H Core is active
+  if (keys.has('RISK_SHIELD_WARNING')) {
+    sentences.push('Peringatan dini pelindung risiko menyala — tren besar 4H masih hijau, tetapi gerak jangka pendek mulai patah lebih dulu.');
+  }
+
+  // 3. Multi-Exchange Long & Short Washout
   if (keys.has('LONG_WASHOUT_COMPLETE')) {
     const a = alerts.find(x => x.key === 'LONG_WASHOUT_COMPLETE');
     const m = a.title.match(/\((\d+\/\d+)/);
@@ -819,18 +920,29 @@ function summarizeEventsPlain(alerts) {
     sentences.push('Posisi short lintas bursa mulai terlalu padat dan mulai terlihat serapan beli — rawan cuci short (pantulan naik cepat).');
   }
 
-  if (keys.has('H4_ST_FLIP_DOWN')) {
+  // 4. Volatility Squeeze Coil & 48H Overextended Stretch
+  if (keys.has('EXTREME_SQUEEZE_COIL')) {
+    sentences.push('Pergerakan harga sedang sangat sempit dan tenang — biasanya tanda akan ada ledakan gerak tajam dalam 1–3 jam ke depan.');
+  }
+  if (keys.has('OVEREXTENDED_48H_DROP')) {
+    sentences.push('Penurunan dalam 2 hari terakhir sudah terlalu melar melewati batas wajar.');
+  } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
+    sentences.push('Kenaikan dalam 2 hari terakhir sudah terlalu melar dan panas melewati batas wajar.');
+  }
+
+  // 5. Trend Flips (avoid repeating when main 4H core signal already stated it)
+  if (keys.has('H4_ST_FLIP_DOWN') && !keys.has('E1B_4H_EXIT_CASH')) {
     sentences.push('Tren besar 4H resmi berbalik turun.');
-  } else if (keys.has('H4_ST_FLIP_UP')) {
+  } else if (keys.has('H4_ST_FLIP_UP') && !keys.has('E1B_4H_ENTRY_LONG')) {
     sentences.push('Tren besar 4H resmi berbalik naik.');
-  } else if (keys.has('H1_ST_FLIP_DOWN')) {
+  } else if (keys.has('H1_ST_FLIP_DOWN') && !keys.has('RISK_SHIELD_WARNING')) {
     sentences.push('Arah jangka pendek 1H kembali patah ke bawah.');
   } else if (keys.has('H1_ST_FLIP_UP')) {
     sentences.push('Arah jangka pendek 1H mulai mencoba memantul naik.');
   }
 
   if (keys.has('SUPPORT_455K_BOUNCE_SIGNAL')) {
-    sentences.push('Muncul tanda serapan/pantulan di area support $45,5k.');
+    sentences.push('Muncul tanda serapan atau pantulan di area support $45,5k.');
   }
   if (keys.has('H1_SPIKE_BEAR_FLUSH')) {
     sentences.push('Barusan terjadi bantingan turun yang cukup tajam dalam 1 jam terakhir.');
@@ -888,9 +1000,15 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   const keys = new Set(alerts.map(a => a.key));
   const sw = shortWash ?? evaluateShortWashout(micro, eng);
 
-  // 1. Headline tone
+  // 1. Headline tone (priority-ordered)
   let badge = '📋 CEK KONDISI BTC';
-  if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL')) {
+  if (keys.has('E1B_4H_ENTRY_LONG')) {
+    badge = '🚀 LAMPU HIJAU TREN BESAR BTC';
+  } else if (keys.has('E1B_4H_EXIT_CASH')) {
+    badge = '🛑 KELUAR KE CASH BTC';
+  } else if (keys.has('RISK_SHIELD_WARNING')) {
+    badge = '🛡️ PERINGATAN PROTEKSI BTC';
+  } else if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL')) {
     badge = '✅ SINYAL PENTING BTC';
   } else if (keys.has('SHORT_WASHOUT_COMPLETE')) {
     badge = '⚠️ WASPADA ATAP BTC';
@@ -898,6 +1016,12 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     badge = '🔥 WASPADA CUCI SHORT BTC';
   } else if (keys.has('LONG_WASHOUT_EARLY') || keys.has('SHORT_WASHOUT_EARLY') || keys.has('MICRO_WHALE_FLIP_LONG') || keys.has('MICRO_CB_PREM_GREEN')) {
     badge = '🟡 PANTAU KETAT BTC';
+  } else if (keys.has('EXTREME_SQUEEZE_COIL')) {
+    badge = '💣 PASAR SIAP MELEDAK BTC';
+  } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
+    badge = '📏 KENAIKAN TERLALU MELAR BTC';
+  } else if (keys.has('OVEREXTENDED_48H_DROP')) {
+    badge = '📏 PENURUNAN TERLALU MELAR BTC';
   } else if (alerts.length > 0) {
     badge = '🚨 UPDATE BTC';
   }
@@ -914,17 +1038,28 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     || (micro.gate_top_pos_ls_1h != null && micro.gate_top_pos_ls_1h < 0.97);
   const whaleLong = (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h >= 1.0)
     && (micro.gate_top_pos_ls_1h == null || micro.gate_top_pos_ls_1h >= 1.0);
+  const washRelevant = h4.regime_4h === 'BEAR' || keys.has('LONG_WASHOUT_COMPLETE') || keys.has('LONG_WASHOUT_EARLY');
 
   if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
     reads.push(`Cuci short sudah <b>SELESAI (${sw.score}/6 tanda)</b> — posisi short sudah banyak terlikuidasi, ritel balik FOMO long, sementara whale tetap menahan di posisi short.`);
   } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
     reads.push(`Posisi short terlalu padat lintas bursa (funding negatif serempak) dan mulai terlihat serapan beli — <b>rawan tarikan cuci short mendadak</b>.`);
-  } else if (wash.status === 'COMPLETE') {
+  } else if (washRelevant && wash.status === 'COMPLETE') {
     reads.push(`Cuci long sudah <b>SELESAI (${wash.score}/6 tanda)</b> — posisi long ritel sudah banyak tercuci dan tekanan paksa jual jauh berkurang.`);
-  } else if (wash.status === 'EARLY') {
+  } else if (washRelevant && wash.status === 'EARLY') {
     reads.push(`Cuci long <b>mulai bersih tahap awal (${wash.score}/6 tanda)</b> — sebagian leverage sudah terbuang, tapi belum bersih total.`);
   } else if (sw.status === 'EARLY') {
     reads.push(`Cuci short <b>mulai mendekati habis (${sw.score}/6 tanda)</b> — tenaga pantulan mulai berkurang dan rawan tertahan di resisten.`);
+  } else if (!washRelevant) {
+    if (whaleLong) {
+      reads.push(`Posisi pasar mendukung tren naik — whale berada di sisi beli dan posisi ritel masih cukup sehat.`);
+    } else if (whaleShort) {
+      reads.push(`Perlu hati-hati — di tengah tren naik, whale besar mulai banyak berjaga di posisi short.`);
+    } else if (retailHeavy) {
+      reads.push(`Ritel mulai ramai masuk long, sementara whale cenderung berhati-hati dan belum ikut mengejar.`);
+    } else {
+      reads.push(`Posisi ritel dan whale terlihat relatif seimbang — belum ada kepanikan jual berlebih.`);
+    }
   } else {
     const ritelTxt = retailHeavy ? 'ritel masih banyak yang ngeyel serok long' : 'posisi ritel mulai berkurang tapi funding belum dingin';
     const whaleTxt = whaleShort
@@ -959,8 +1094,16 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   // Point C: Trend structure & nearest zone
   const allDown = h4.supertrend_dir === 'DOWN' && h1.supertrend_10_3_dir === 'DOWN' && m30.supertrend_10_3_dir === 'DOWN';
   const allUp = h4.supertrend_dir === 'UP' && h1.supertrend_10_3_dir === 'UP';
-  const supHint = nearestSupportHint(livePx);
-  if (allDown) {
+  const supHint = nearestSupportHint(livePx, h1.supertrend_line_usd);
+  if (keys.has('RISK_SHIELD_WARNING')) {
+    reads.push(`Tren besar 4H masih hijau, tetapi pijakan jangka pendek mulai retak — area penahan terdekat ada di <b>${supHint}</b>.`);
+  } else if (keys.has('EXTREME_SQUEEZE_COIL')) {
+    reads.push(`Ruang gerak harga sedang sangat menyempit di dalam tren besar ${h4.regime_4h === 'BEAR' ? 'turun' : 'naik'} — waspadai ledakan arah di sekitar <b>${supHint}</b>.`);
+  } else if (keys.has('OVEREXTENDED_48H_DROP')) {
+    reads.push(`Harga sudah turun terlalu jauh dalam 2 hari terakhir (rawan pantulan teknikal sesaat), dengan jaring penahan di <b>${supHint}</b>.`);
+  } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
+    reads.push(`Harga sudah naik terlalu cepat dalam 2 hari terakhir dan mulai menjauh dari pijakan — rawan tarik napas dulu ke area support terdekat.`);
+  } else if (allDown) {
     reads.push(`Seluruh arah (30m, 1H, 4H) kompak turun; jaring penahan terdekat ada di <b>${supHint}</b>.`);
   } else if (h4.regime_4h === 'BEAR' && h1.supertrend_10_3_dir === 'UP') {
     reads.push(`Jangka pendek 1H sedang memantul naik, tapi tren besar 4H masih turun — tetap waspada pantulan sementara.`);
@@ -970,20 +1113,34 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     reads.push(`Arah jangka pendek masih tarik-menarik di dalam tren besar ${h4.regime_4h === 'BEAR' ? 'turun' : 'naik'}; pantau area ${supHint}.`);
   }
 
-  // 4. Clear Actionable Verdict
+  // 4. Clear Actionable Verdict (priority-ordered, plain Indonesian)
   let action = '';
-  if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
+  if (keys.has('E1B_4H_ENTRY_LONG')) {
+    action = `<b>Sudah waktunya mulai eksekusi rencana beli bertahap sesuai strategi utama!</b> Tren besar 4H resmi menyala hijau. Jangan panik kalau ada koreksi tipis, biarkan posisi berjalan selama lampu hijau ini masih aktif dan tetap jaga batas aman.`;
+  } else if (keys.has('E1B_4H_EXIT_CASH')) {
+    action = `<b>Amankan modal dan kembali defensif ke cash!</b> Struktur tren besar 4H sudah resmi patah. Jangan memaksa menahan posisi swing beli saat sinyal utama sudah dimatikan.`;
+  } else if (keys.has('RISK_SHIELD_WARNING')) {
+    action = `<b>Waspada lebih awal jika sedang pegang posisi beli!</b> Tren besar memang belum keluar, tetapi gerak jangka pendek mulai patah duluan. Mulai rapikan batas aman (stop-loss) atau pertimbangkan amankan sebagian profit sebelum tren besar ikut rusak.`;
+  } else if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
     action = `<b>Waspada atap sementara — JANGAN FOMO kejar beli di sini!</b> Bahan bakar cuci short sudah habis. Jika sedang pegang posisi long dari bawah, area ini rawan jadi tempat ambil untung atau naikkan batas aman karena harga rawan dibanting balik.`;
-  } else if ((wash.status === 'COMPLETE' || keys.has('LONG_WASHOUT_COMPLETE')) && (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING'))) {
+  } else if ((washRelevant && wash.status === 'COMPLETE' || keys.has('LONG_WASHOUT_COMPLETE')) && (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING'))) {
     action = `<b>Sinyal kuat di bawah — cuci long selesai sekaligus short terlalu padat!</b> Jangan FOMO nge-short di sini (rawan disapu naik mendadak). Sudah masuk zona pantau cicil bertahap saat candle 1H mulai menahan, tetap pasang batas risiko ketat bila jebol di bawah ${supHint}.`;
   } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
     action = `<b>Jangan FOMO ikut nge-short di bawah!</b> Posisi short terlalu menumpuk dan mulai ada serapan — rawan disapu naik mendadak. Jika sedang pegang short, amankan profit atau pasang batas risiko ketat.`;
-  } else if (wash.status === 'COMPLETE' || keys.has('LONG_WASHOUT_COMPLETE')) {
+  } else if ((washRelevant && wash.status === 'COMPLETE') || keys.has('LONG_WASHOUT_COMPLETE')) {
     action = `<b>Sudah masuk zona pantau serok / cicil bertahap!</b> Bahan bakar cuci long sudah jauh berkurang. Tetap jangan all-in sekaligus — tunggu candle 1H mulai menahan/hijau dan jaga batas risiko ketat bila jebol di bawah ${supHint}.`;
-  } else if (wash.status === 'EARLY' || keys.has('LONG_WASHOUT_EARLY')) {
+  } else if ((washRelevant && wash.status === 'EARLY') || keys.has('LONG_WASHOUT_EARLY')) {
     action = `<b>Siapkan rencana saja dulu, belum perlu buru-buru masuk penuh.</b> Tunggu notif "Cuci Long Selesai" atau tunggu pembeli AS dan whale benar-benar masuk sebelum ambil posisi.`;
   } else if (sw.status === 'EARLY' || keys.has('SHORT_WASHOUT_EARLY')) {
     action = `<b>Waspada pantulan mulai kehabisan tenaga.</b> Hindari mengejar beli di atas; kalau pegang long pendek, mulai siap-siap amankan sebagian profit.`;
+  } else if (keys.has('EXTREME_SQUEEZE_COIL')) {
+    action = h4.regime_4h === 'BEAR'
+      ? `<b>Siaga penuh — jangan tebak arah duluan!</b> Harga sedang menumpuk tenaga untuk gerak tajam dalam 1–3 jam ke depan, sementara tren besar masih turun. Tunggu arah pecahnya jelas dulu (dan tunggu cuci long selesai kalau mau beli); kalau punya posisi aktif, pastikan batas aman sudah rapi.`
+      : `<b>Siaga penuh — jangan lengah atau masuk sembarangan!</b> Harga sedang menumpuk tenaga dan rawan loncat tajam dalam 1–3 jam ke depan. Tunggu arah pecahnya jelas dulu, dan kalau punya posisi aktif pastikan batas aman sudah rapi.`;
+  } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
+    action = `<b>Jangan FOMO kejar beli di atas!</b> Kenaikan 2 hari terakhir sudah terlalu melar dan rawan koreksi sehat dulu. Kalau sedang pegang posisi beli dari bawah, boleh mulai pertimbangkan amankan sebagian profit atau naikkan batas aman.`;
+  } else if (keys.has('OVEREXTENDED_48H_DROP')) {
+    action = `<b>Jangan panik ikut jual atau nge-short di bawah!</b> Penurunan 2 hari terakhir sudah terlalu melar dan rawan memantul sesaat. Meski begitu, <b>tetap jangan serok penuh</b> sebelum cuci long selesai — pantau reaksi aman di sekitar <b>${supHint}</b>.`;
   } else if (keys.has('H4_ST_FLIP_UP') || (allUp && !whaleShort && (micro.cb_prem_bps == null || micro.cb_prem_bps >= 0))) {
     action = `<b>Tren besar membaik.</b> Boleh mulai pertimbangkan masuk bertahap sesuai rencana, hindari mengejar jika harga sudah terlalu jauh naik dari support.`;
   } else if (h4.regime_4h === 'BEAR' && h1.supertrend_10_3_dir === 'UP' && (whaleShort || (micro.cb_prem_bps != null && micro.cb_prem_bps < -1))) {
@@ -991,7 +1148,7 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   } else if (h4.regime_4h === 'BEAR') {
     action = `<b>Tahan dulu — JANGAN buru-buru serok atau tangkap pisau di sini.</b> Harga masih rawan meluncur mencari jaring bawah di <b>${supHint}</b>. Tunggu sampai masuk notif "Cuci Long Selesai" baru lirik masuk.`;
   } else {
-    action = `<b>Santai dulu di pinggir (wait &amp; see).</b> Belum ada sinyal bersih yang kuat; tunggu arah jelas sebelum ambil keputusan.`;
+    action = `<b>Santai dulu di pinggir (tunggu arah).</b> Belum ada sinyal bersih yang kuat; tunggu konfirmasi jelas sebelum ambil keputusan.`;
   }
 
   return { badge, livePx, happened, reads, action };
@@ -1073,6 +1230,7 @@ if (isMain) {
       last_price_usd: micro.live_spot_usd ?? eng.price_usd,
       last_1h_st_dir: eng.ltf_1h_hud.supertrend_10_3_dir,
       last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
+      last_e1b_status: eng.htf_4h_anchor.e1b_long_only_status,
       last_cb_prem_bps: micro.cb_prem_bps,
       last_skew_pts: micro.deribit_otm_skew_pts,
       last_top_pos_ls: micro.okx_top_pos_ls_1h,
@@ -1100,7 +1258,16 @@ if (isMain) {
     long_washout: longWashout,
     short_washout: shortWashout,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
-    h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status },
+    h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
+    ltf_engine_signals: {
+      f4a_shield_1h: eng.ltf_1h_hud.f4a_passive_shield_status,
+      f4a_shield_30m: eng.ltf_30m_hud?.f4a_passive_shield_status ?? null,
+      bbw_pct_1h: eng.ltf_1h_hud.bbw_360_percentile,
+      bbw_pct_30m: eng.ltf_30m_hud?.bbw_360_percentile ?? null,
+      donchian_48h: eng.ltf_1h_hud.donchian_48h,
+      h48_p75_dn_pct: eng.calibrated_probability_hud?.horizons?.h48?.pullback_quantiles_pct?.p75 ?? null,
+      h48_p75_up_pct: eng.calibrated_probability_hud?.horizons?.h48?.upside_quantiles_pct?.p75 ?? null,
+    },
     microstructure: {
       cb_prem_usd: micro.cb_prem_usd,
       cb_prem_bps: micro.cb_prem_bps,
