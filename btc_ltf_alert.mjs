@@ -33,7 +33,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.6.0';
+export const LTF_ALERT_VERSION = '1.7.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -124,6 +124,7 @@ export async function fetchMicrostructure(spotRef) {
     okx1h, okxFund, okxLs, okxTopPos, okxTk, okxOi,
     cbSpot, binSpot, bin1h, derOpts,
     gateStats, hlMeta, bgTick,
+    cbBook, binBook,
   ] = await Promise.all([
     safeJson('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=30'),
     safeJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP'),
@@ -142,6 +143,8 @@ export async function fetchMicrostructure(spotRef) {
       body: JSON.stringify({ type: 'metaAndAssetCtxs' }),
     }),
     safeJson('https://api.bitget.com/api/v2/mix/market/ticker?symbol=BTCUSDT&productType=USDT-FUTURES'),
+    safeJson('https://api.exchange.coinbase.com/products/BTC-USD/book?level=2', 9000),
+    safeJson('https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=5000', 9000),
   ]);
 
   // Parse closed 1H candles from OKX (confirm === '1')
@@ -237,6 +240,41 @@ export async function fetchMicrostructure(spotRef) {
   const deribitAtmIv = atmN ? +(atmSum / atmN).toFixed(1) : null;
   const deribitSkewPts = (pN && cN) ? +((pSum / pN) - (cSum / cN)).toFixed(2) : null;
 
+  // Compact live Spot Orderbook Walls (Coinbase + Binance Spot) within ±15% of live price
+  const bidWalls = [];
+  const askWalls = [];
+  if (liveSpot && isFinite(liveSpot) && (cbBook || binBook)) {
+    const step = liveSpot >= 80000 ? 1000 : 500;
+    const minPx = liveSpot * 0.85;
+    const maxPx = liveSpot * 1.15;
+    const bidMap = new Map();
+    const askMap = new Map();
+    const addLevels = (rows, map, side) => {
+      if (!Array.isArray(rows)) return;
+      for (const r of rows) {
+        const px = Number(r[0]), sz = Number(r[1]);
+        if (!isFinite(px) || !isFinite(sz) || sz <= 0) continue;
+        if (side === 'bid' && (px < minPx || px > liveSpot)) continue;
+        if (side === 'ask' && (px < liveSpot || px > maxPx)) continue;
+        const lo = Math.floor(px / step) * step;
+        map.set(lo, (map.get(lo) || 0) + sz);
+      }
+    };
+    addLevels(cbBook?.bids, bidMap, 'bid');
+    addLevels(binBook?.bids, bidMap, 'bid');
+    addLevels(cbBook?.asks, askMap, 'ask');
+    addLevels(binBook?.asks, askMap, 'ask');
+
+    for (const [lo, btc] of bidMap.entries()) {
+      if (btc >= 60) bidWalls.push({ lo, hi: lo + step, btc: +btc.toFixed(1) });
+    }
+    for (const [lo, btc] of askMap.entries()) {
+      if (btc >= 40) askWalls.push({ lo, hi: lo + step, btc: +btc.toFixed(1) });
+    }
+    bidWalls.sort((a, b) => b.lo - a.lo);
+    askWalls.sort((a, b) => a.lo - b.lo);
+  }
+
   return {
     live_spot_usd: liveSpot,
     closed_1h_bars: closed1h,
@@ -261,6 +299,8 @@ export async function fetchMicrostructure(spotRef) {
     binance_spot_delta_1h_btc: binSpotDelta1h,
     deribit_atm_iv_pct: deribitAtmIv,
     deribit_otm_skew_pts: deribitSkewPts,
+    bid_walls: bidWalls.slice(0, 12),
+    ask_walls: askWalls.slice(0, 12),
   };
 }
 
@@ -867,6 +907,151 @@ function toWibShort(isoOrMs) {
   return `${day} ${mon}, ${hh}:${mm} WIB`;
 }
 
+function fmtK(px) {
+  if (px == null || !isFinite(px)) return 'n/a';
+  return '$' + (Math.round(px / 100) / 10).toFixed(1).replace('.', ',') + 'k';
+}
+
+export function computeSupportResistance({ eng, micro }) {
+  const h1 = eng.ltf_1h_hud || {};
+  const m30 = eng.ltf_30m_hud || {};
+  const h4 = eng.htf_4h_anchor || {};
+  const h48 = eng.calibrated_probability_hud?.horizons?.h48 || {};
+  const livePx = micro?.live_spot_usd ?? eng.price_usd ?? h1.close_usd;
+  if (!livePx || !isFinite(livePx)) {
+    return { s1_label: 'area support bawah', s2_label: null, r1_label: 'area resisten atas', r2_label: null, support_line: 'area support bawah', resistance_line: 'area resisten atas' };
+  }
+
+  const step = livePx >= 80000 ? 1000 : 500;
+  const bidWalls = Array.isArray(micro?.bid_walls) ? micro.bid_walls : [];
+  const askWalls = Array.isArray(micro?.ask_walls) ? micro.ask_walls : [];
+  const fmtWall = (w) => `${fmtK(w.lo)}–${fmtK(w.hi)}`;
+
+  // Structural candidates (strictly numeric, finite)
+  const structSupports = [
+    h1.supertrend_10_3_dir === 'UP' ? h1.supertrend_line_usd : null,
+    h4.supertrend_dir === 'UP' ? h4.supertrend_line_usd : null,
+    h1.ema50_usd,
+    h1.ema200_usd,
+    h4.ema50_usd,
+    h1.donchian_24h?.lo,
+    h1.donchian_48h?.lo,
+    h48.cone_1sd_usd?.low,
+    h48.pullback_quantiles_usd?.p75,
+  ].filter(v => v != null && isFinite(v));
+
+  const structResists = [
+    h1.supertrend_10_3_dir === 'DOWN' ? h1.supertrend_line_usd : null,
+    m30.supertrend_10_3_dir === 'DOWN' ? m30.supertrend_line_usd : null,
+    h4.supertrend_dir === 'DOWN' ? h4.supertrend_line_usd : null,
+    h1.ema50_usd,
+    h1.ema200_usd,
+    h4.ema50_usd,
+    h1.donchian_24h?.lo, // broken 24H low flips into resistance
+    h1.donchian_24h?.hi,
+    h1.donchian_48h?.hi,
+    h48.cone_1sd_usd?.high,
+    h48.upside_quantiles_usd?.p75,
+  ].filter(v => v != null && isFinite(v));
+
+  // ---- SUPPORT S1 (nearest: 0.3% - 4.0% below livePx) ----
+  let s1Label = null, s1Lo = null;
+  const nearBidWalls = bidWalls.filter(w => w.hi <= livePx * 0.998 && w.lo >= livePx * 0.960 && w.btc >= 120);
+  if (nearBidWalls.length) {
+    const best = nearBidWalls.reduce((a, b) => (b.btc > a.btc ? b : a));
+    s1Label = fmtWall(best);
+    s1Lo = best.lo;
+  } else {
+    const cands = structSupports.filter(v => v <= livePx * 0.994 && v >= livePx * 0.955).sort((a, b) => b - a);
+    if (cands.length) {
+      s1Lo = cands[0];
+      s1Label = fmtK(s1Lo);
+    } else {
+      s1Lo = Math.floor((livePx * 0.985) / step) * step;
+      s1Label = fmtK(s1Lo);
+    }
+  }
+
+  // ---- SUPPORT S2 (major floor below S1: 2% - 12% below S1) ----
+  let s2Label = null, s2Lo = null;
+  const midBidWalls = bidWalls.filter(w => w.hi <= s1Lo * 0.980 && w.lo >= s1Lo * 0.925 && w.btc >= 180);
+  const deepBidWalls = bidWalls.filter(w => w.hi <= s1Lo * 0.980 && w.lo >= livePx * 0.85 && w.btc >= 120);
+  if (midBidWalls.length) {
+    const best = midBidWalls.reduce((a, b) => (b.btc > a.btc ? b : a));
+    s2Label = fmtWall(best);
+    s2Lo = best.lo;
+  } else if (deepBidWalls.length) {
+    const best = deepBidWalls.reduce((a, b) => (b.btc > a.btc ? b : a));
+    s2Label = fmtWall(best);
+    s2Lo = best.lo;
+  } else {
+    const cands = structSupports.filter(v => v <= s1Lo * 0.978 && v >= livePx * 0.86).sort((a, b) => b - a);
+    if (cands.length) {
+      s2Lo = cands[0];
+      s2Label = fmtK(s2Lo);
+    } else {
+      s2Lo = Math.floor((s1Lo * 0.955) / step) * step;
+      s2Label = fmtK(s2Lo);
+    }
+  }
+
+  // ---- RESISTANCE R1 (nearest: 0.6% - 4.0% above livePx) ----
+  let r1Label = null, r1Hi = null;
+  const nearAskWalls = askWalls.filter(w => w.lo >= livePx * 1.003 && w.lo <= livePx * 1.038 && w.btc >= 120);
+  if (nearAskWalls.length) {
+    const best = nearAskWalls.reduce((a, b) => (b.btc > a.btc ? b : a));
+    r1Label = fmtWall(best);
+    r1Hi = best.hi;
+  } else {
+    const cands = structResists.filter(v => v >= livePx * 1.006 && v <= livePx * 1.045).sort((a, b) => a - b);
+    if (cands.length) {
+      r1Hi = cands[0];
+      r1Label = fmtK(r1Hi);
+    } else {
+      r1Hi = Math.ceil((livePx * 1.020) / step) * step;
+      r1Label = fmtK(r1Hi);
+    }
+  }
+
+  // ---- RESISTANCE R2 (major ceiling above R1: >= 2% above R1, within +12%) ----
+  let r2Label = null, r2Hi = null;
+  // Prefer major trend barriers (4H ST/EMA50, 1H ST/EMA200, 48H high) if available cleanly above R1, else ask walls
+  const majorStructAbove = [
+    h4.supertrend_dir === 'DOWN' ? h4.supertrend_line_usd : null,
+    h4.ema50_usd,
+    h1.supertrend_10_3_dir === 'DOWN' ? h1.supertrend_line_usd : null,
+    h1.donchian_48h?.hi,
+    h48.upside_quantiles_usd?.p75,
+  ].filter(v => v != null && isFinite(v) && v >= r1Hi * 1.018 && v <= livePx * 1.12).sort((a, b) => a - b);
+
+  const farAskWalls = askWalls.filter(w => w.lo >= r1Hi * 1.018 && w.hi <= livePx * 1.12 && w.btc >= 80);
+  if (majorStructAbove.length) {
+    r2Hi = majorStructAbove[0];
+    r2Label = fmtK(r2Hi);
+  } else if (farAskWalls.length) {
+    const best = farAskWalls.reduce((a, b) => (b.btc > a.btc ? b : a));
+    r2Label = fmtWall(best);
+    r2Hi = best.hi;
+  } else {
+    r2Hi = Math.ceil((r1Hi * 1.040) / step) * step;
+    r2Label = fmtK(r2Hi);
+  }
+
+  return {
+    s1_usd: s1Lo,
+    s2_usd: s2Lo,
+    r1_usd: r1Hi,
+    r2_usd: r2Hi,
+    s1_label: s1Label,
+    s2_label: s2Label,
+    r1_label: r1Label,
+    r2_label: r2Label,
+    support_hint: s2Label ? `${s1Label} lalu ${s2Label}` : s1Label,
+    support_line: s2Label ? `<b>${s1Label}</b> • Kuat: <b>${s2Label}</b>` : `<b>${s1Label}</b>`,
+    resistance_line: r2Label ? `<b>${r1Label}</b> • Kuat: <b>${r2Label}</b>` : `<b>${r1Label}</b>`,
+  };
+}
+
 function nearestSupportHint(px, h1StLine = null) {
   if (px == null || !isFinite(px)) return 'area support di bawahnya';
   if (px > 51500) {
@@ -1091,10 +1276,11 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
         : 'dengan aliran transaksi yang relatif seimbang';
   reads.push(`${usTxt}, ${flowTxt}.`);
 
-  // Point C: Trend structure & nearest zone
+  // Point C: Trend structure & nearest zone (synced with dynamic S/R)
   const allDown = h4.supertrend_dir === 'DOWN' && h1.supertrend_10_3_dir === 'DOWN' && m30.supertrend_10_3_dir === 'DOWN';
   const allUp = h4.supertrend_dir === 'UP' && h1.supertrend_10_3_dir === 'UP';
-  const supHint = nearestSupportHint(livePx, h1.supertrend_line_usd);
+  const sr = computeSupportResistance({ eng, micro });
+  const supHint = sr.support_hint || nearestSupportHint(livePx, h1.supertrend_line_usd);
   if (keys.has('RISK_SHIELD_WARNING')) {
     reads.push(`Tren besar 4H masih hijau, tetapi pijakan jangka pendek mulai retak — area penahan terdekat ada di <b>${supHint}</b>.`);
   } else if (keys.has('EXTREME_SQUEEZE_COIL')) {
@@ -1108,7 +1294,7 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   } else if (h4.regime_4h === 'BEAR' && h1.supertrend_10_3_dir === 'UP') {
     reads.push(`Jangka pendek 1H sedang memantul naik, tapi tren besar 4H masih turun — tetap waspada pantulan sementara.`);
   } else if (allUp) {
-    reads.push(`Struktur 4H dan 1H kompak mengarah naik (support terdekat di sekitar ${fmtUsd(h1.supertrend_line_usd)}).`);
+    reads.push(`Struktur 4H dan 1H kompak mengarah naik (support terdekat di sekitar <b>${sr.s1_label}</b>).`);
   } else {
     reads.push(`Arah jangka pendek masih tarik-menarik di dalam tren besar ${h4.regime_4h === 'BEAR' ? 'turun' : 'naik'}; pantau area ${supHint}.`);
   }
@@ -1151,7 +1337,7 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     action = `<b>Santai dulu di pinggir (tunggu arah).</b> Belum ada sinyal bersih yang kuat; tunggu konfirmasi jelas sebelum ambil keputusan.`;
   }
 
-  return { badge, livePx, happened, reads, action };
+  return { badge, livePx, happened, sr, reads, action };
 }
 
 export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false }) {
@@ -1169,6 +1355,10 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false })
     '',
     `<b>📌 Yang baru terjadi:</b>`,
     escHtml(nar.happened),
+    '',
+    `<b>📍 Support &amp; Resistance:</b>`,
+    `• Support: ${nar.sr.support_line}`,
+    `• Resistance: ${nar.sr.resistance_line}`,
     '',
     `<b>🧠 Bacaan jeroan saat ini:</b>`,
     ...nar.reads.map(r => `• ${r}`),
@@ -1221,6 +1411,7 @@ if (isMain) {
   const telegramHtml = buildTelegramHtml({ eng, micro, alerts, isManualForce: force && alerts.length === 0 });
   const longWashout = evaluateLongWashout(micro);
   const shortWashout = evaluateShortWashout(micro, eng);
+  const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
   let stateSaved = false;
@@ -1255,6 +1446,12 @@ if (isMain) {
     should_alert: shouldAlert,
     alert_count: alerts.length,
     alerts,
+    support_resistance: {
+      s1: supportResistance.s1_label,
+      s2: supportResistance.s2_label,
+      r1: supportResistance.r1_label,
+      r2: supportResistance.r2_label,
+    },
     long_washout: longWashout,
     short_washout: shortWashout,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
@@ -1298,6 +1495,6 @@ if (isMain) {
   if (asJson) {
     console.log(JSON.stringify(payload, null, 2));
   } else {
-    console.log(telegramHtml.replace(/<[^>]+>/g, ''));
+    console.log(telegramHtml.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
   }
 }
