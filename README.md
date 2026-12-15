@@ -79,7 +79,8 @@ Aplikasi web pribadi (bisa dipasang di layar utama HP) yang menampilkan hasil en
   - Engine LTF: file `btc_ltf_engine.mjs` yang sama persis dijalankan di perangkat tiap bar 30 menit; snapshot server jadi cadangan.
   - Engine HTF: snapshot server (`data/snapshot.json`) yang dibuat workflow ini. Label *tertinggal* muncul bila umurnya lebih dari 6 jam.
   - Derivatif: API publik tiap exchange, dibaca langsung oleh perangkat tiap 2 menit selama layarnya terbuka; snapshot server jadi cadangan dan menyimpan riwayat funding. Binance futures dan Bybit menolak server berlokasi AS (termasuk runner GitHub), jadi keduanya hanya terbaca dari perangkat.
-- **Hemat baterai:** semua koneksi dan timer berhenti saat layar/tab tidak terlihat.
+- **Hemat baterai:** di HP semua koneksi dan timer berhenti saat aplikasi tidak terlihat. Di komputer hanya feed harga (satu pesan per detik) yang tetap hidup saat tab di belakang; pengambilan data lain tetap berhenti.
+- **Harga di judul tab:** judul tab browser diawali harga live (`$45.663 ▼4,2% · Ringkasan`), jadi terbaca tanpa membuka tabnya. Harga yang lebih tua dari satu menit tidak ditampilkan.
 - **Privasi:** situs ini publik. Snapshot hanya memuat persentase alokasi; nominal modal dan teks Telegram tidak ikut. Halaman diberi `noindex` agar tidak muncul di mesin pencari.
 
 ### Mengaktifkan (sekali saja)

@@ -1,7 +1,7 @@
 // BTC Terminal — app entry: routing, data loading, refresh timers.
 import { replace } from './dom.js';
 import { statusIcon } from './ui.js';
-import { usd, pct, wibDateTime, wibTime, ageHours } from './format.js';
+import { usd, pct, wibDateTime, wibTime, ageHours, tabTitle } from './format.js';
 import { state, ltfModel, priceNow } from './store.js';
 import { createTicker } from './live_price.js';
 import { computeLtfLive, loadEngine } from './ltf_live.js';
@@ -16,6 +16,12 @@ const TITLES = { ringkasan: 'Ringkasan', derivatif: 'Derivatif', htf: 'Engine HT
 const SNAPSHOT_URL = 'data/snapshot.json';
 const SNAPSHOT_EVERY_MS = 10 * 60000;
 const HALF_HOUR = 30 * 60000;
+
+// A desktop browser shows the page title on its tab, so the price stays readable there while
+// another tab is in front: on desktops the price feed keeps running in the background.
+// Phones show no tab title, so there every feed still stops the moment the page is hidden.
+const PRICE_IN_BACKGROUND = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const TITLE_STALE_MS = 60000;
 
 const view = document.getElementById('view');
 let renderWaiting = false;
@@ -62,7 +68,7 @@ function paintChrome() {
   for (const a of document.querySelectorAll('nav.tabs a')) {
     if (a.dataset.route === state.route) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  document.title = `${TITLES[state.route]} · BTC Terminal`;
+  paintTitle(true);
 
   const conn = document.getElementById('conn');
   const feed = { live: ['good', 'Harga langsung'], polling: ['info', 'Harga tiap 10 detik'], connecting: ['neutral', 'Menyambung…'] }[state.tickerStatus] || ['neutral', 'Harga tidak langsung'];
@@ -77,6 +83,18 @@ function paintChrome() {
     upd.className = 'updated';
     upd.textContent = state.snapStatus === 'error' ? 'Snapshot engine tidak terbaca' : 'Memuat snapshot…';
   }
+}
+
+// Tab title: live price first, because a narrow tab only shows the first few characters.
+// A price older than a minute is dropped rather than shown as if it were current.
+let titleAt = 0;
+function paintTitle(force = false) {
+  const now = Date.now();
+  if (!force && now - titleAt < (document.hidden ? 5000 : 1000)) return;
+  titleAt = now;
+  const t = state.ticker;
+  const title = tabTitle(TITLES[state.route], t && now - t.ts < TITLE_STALE_MS ? t : null);
+  if (document.title !== title) document.title = title;
 }
 
 // ---------- Data ----------
@@ -115,7 +133,12 @@ async function refreshLtfLive() {
 // ---------- Live price (throttled to one repaint a second) ----------
 let lastPaint = 0;
 const ticker = createTicker(
-  t => { state.ticker = t; const now = Date.now(); if (now - lastPaint >= 1000) { lastPaint = now; paintLive(); } },
+  t => {
+    state.ticker = t;
+    if (document.hidden) { paintTitle(); return; } // nobody is looking at the page: only the tab title moves
+    const now = Date.now();
+    if (now - lastPaint >= 1000) { lastPaint = now; paintLive(); paintTitle(); }
+  },
   status => { if (status !== state.tickerStatus) { state.tickerStatus = status; if (status === 'off' || status === 'down') state.ticker = null; paintChrome(); paintLive(); } });
 
 // ---------- Derivatives: polled only while their screen is the one being looked at ----------
@@ -143,6 +166,7 @@ function scheduleLtf() {
 
 function wake() {
   ticker.start();
+  paintLive(); paintTitle(true);
   if (Date.now() - snapAt > SNAPSHOT_EVERY_MS / 2) loadSnapshot();
   if (ltfAt < lastHalfHour() + 25000) refreshLtfLive();
   clearInterval(snapTimer);
@@ -152,7 +176,7 @@ function wake() {
 }
 
 function sleep() {
-  ticker.stop();
+  if (!PRICE_IN_BACKGROUND) ticker.stop();
   clearInterval(snapTimer); clearTimeout(ltfTimer);
   clearInterval(derivsTimer); derivsTimer = null;
 }

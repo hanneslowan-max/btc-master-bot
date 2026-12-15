@@ -91,6 +91,14 @@ test('waktu ditampilkan dalam WIB', () => {
   assert.equal(F.ago('2026-12-12T02:00:00Z', now), '3 hari lalu');
 });
 
+test('judul tab: harga di depan, tanpa harga bila tidak ada yang terbaru', () => {
+  assert.equal(F.tabTitle('Ringkasan', { price: 45663.4, change_pct: -4.22 }), '$45.663 ▼4,2% · Ringkasan · BTC Terminal');
+  assert.equal(F.tabTitle('Engine LTF', { price: 61250, change_pct: 1.04 }), '$61.250 ▲1,0% · Engine LTF · BTC Terminal');
+  assert.equal(F.tabTitle('Ringkasan', { price: 60000, change_pct: 0 }), '$60.000 0,0% · Ringkasan · BTC Terminal');
+  assert.equal(F.tabTitle('Ringkasan', { price: 60000, change_pct: null }), '$60.000 · Ringkasan · BTC Terminal');
+  assert.equal(F.tabTitle('Derivatif', null), 'Derivatif · BTC Terminal');
+});
+
 test('idText hanya mengubah angka, bukan kode dan versi', () => {
   assert.equal(F.idText('OFF (-45.6% dr 60D High)'), 'OFF (−45,6% dr 60D High)');
   assert.equal(F.idText('Fed $5,875.2B'), 'Fed $5.875,2B');
