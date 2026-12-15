@@ -33,20 +33,19 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.2.0';
+export const LTF_ALERT_VERSION = '1.3.0';
 
 const DEFAULT_WATCH_LEVELS = [
+  { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
   { price: 40800, id: 'BOTTOM_DEC5',    label: 'Bottom 5 Des ($40,8k)',              wickAlert: true,  side: 'DN' },
-  { price: 43000, id: 'PUT_WALL_2',     label: 'Put Wall #2 ($43,0k)',               wickAlert: true,  side: 'DN' },
-  { price: 43800, id: 'BID_ZONE_LO',    label: 'Batas Bawah Zona Bid ($43,8k)',      wickAlert: true,  side: 'DN' },
-  { price: 44500, id: 'BID_ZONE_HI',    label: 'Batas Atas Zona Bid ($44,5k)',       wickAlert: true,  side: 'DN' },
-  { price: 45000, id: 'PUT_WALL_1',     label: 'Put Wall #1 + Bid CB ($45,0k)',      wickAlert: true,  side: 'DN' },
-  { price: 45500, id: 'SUPPORT_4H_ST',  label: 'Support 4H ST ($45,5k)',             wickAlert: true,  side: 'DN' },
-  { price: 48272, id: 'LH_1H_BREAK',    label: 'Lower High 1H ($48,27k)',            wickAlert: false, side: 'UP' },
-  { price: 48764, id: 'RANGE_24H_HI',   label: 'Puncak Range ($48,76k)',             wickAlert: false, side: 'UP' },
+  { price: 42000, id: 'JARING_42K',     label: 'Jaring Besar #1 CB ($42,0k)',        wickAlert: true,  side: 'DN' },
+  { price: 42500, id: 'JARING_425K',    label: 'Batas Atas Jaring #1 ($42,5k)',      wickAlert: true,  side: 'DN' },
+  { price: 43000, id: 'PUT_WALL_2',     label: 'Put Wall 18DEC ($43,0k)',            wickAlert: true,  side: 'DN' },
+  { price: 44000, id: 'JARING_44K',     label: 'Jaring Depan CB + Put ($44,0k)',     wickAlert: true,  side: 'DN' },
+  { price: 45000, id: 'PUT_WALL_1',     label: 'Put Wall #1 ($45,0k)',               wickAlert: true,  side: 'DN' },
+  { price: 45800, id: 'FORMER_4H_ST',   label: 'Bekas 4H ST / Resisten ($45,8k)',    wickAlert: false, side: 'UP' },
+  { price: 48000, id: 'RESIST_48K',     label: 'Resisten 4H EMA50 ($48,0k)',         wickAlert: false, side: 'UP' },
   { price: 50000, id: 'STRIKE_50K',     label: 'Tembok Opsi $50k',                   wickAlert: true,  side: 'UP' },
-  { price: 50488, id: 'H4_ST_WALL',     label: 'Garis 4H ST ($50,49k)',              wickAlert: true,  side: 'UP' },
-  { price: 51760, id: 'REALIZED_PRICE', label: 'Realized Price ($51,76k)',           wickAlert: true,  side: 'UP' },
 ];
 
 function parseCliArgs(argv) {
@@ -105,10 +104,12 @@ function toWibLabel(isoOrMs) {
   return new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' WIB';
 }
 
-async function safeJson(url, timeoutMs = 8000) {
+async function safeJson(url, timeoutMs = 8000, fetchOpts = {}) {
   try {
+    const headers = { 'User-Agent': 'btc-ltf-alert/1.3', ...(fetchOpts.headers || {}) };
     const r = await fetch(url, {
-      headers: { 'User-Agent': 'btc-ltf-alert/1.0' },
+      ...fetchOpts,
+      headers,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!r.ok) return null;
@@ -119,16 +120,28 @@ async function safeJson(url, timeoutMs = 8000) {
 }
 
 export async function fetchMicrostructure(spotRef) {
-  const [okx1h, okxFund, okxLs, okxTopPos, okxTk, cbSpot, binSpot, bin1h, derOpts] = await Promise.all([
+  const [
+    okx1h, okxFund, okxLs, okxTopPos, okxTk, okxOi,
+    cbSpot, binSpot, bin1h, derOpts,
+    gateStats, hlMeta, bgTick,
+  ] = await Promise.all([
     safeJson('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=30'),
     safeJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP'),
     safeJson('https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H'),
     safeJson('https://www.okx.com/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader?instId=BTC-USDT-SWAP&period=1H'),
     safeJson('https://www.okx.com/api/v5/rubik/stat/taker-volume?ccy=BTC&instType=CONTRACTS&period=1H'),
+    safeJson('https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=BTC&period=1H'),
     safeJson('https://api.exchange.coinbase.com/products/BTC-USD/ticker'),
     safeJson('https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT'),
     safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=3'),
     safeJson('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option'),
+    safeJson('https://api.gateio.ws/api/v4/futures/usdt/contract_stats?contract=BTC_USDT&interval=1h&limit=12'),
+    safeJson('https://api.hyperliquid.xyz/info', 8000, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'metaAndAssetCtxs' }),
+    }),
+    safeJson('https://api.bitget.com/api/v2/mix/market/ticker?symbol=BTCUSDT&productType=USDT-FUTURES'),
   ]);
 
   // Parse closed 1H candles from OKX (confirm === '1')
@@ -152,6 +165,46 @@ export async function fetchMicrostructure(spotRef) {
   const topPosLs = okxTopPos?.data?.[0]?.[1] != null ? +(+okxTopPos.data[0][1]).toFixed(3) : null;
   const tkSellM = okxTk?.data?.[0]?.[1] != null ? +(+okxTk.data[0][1] / 1e6).toFixed(1) : null;
   const tkBuyM  = okxTk?.data?.[0]?.[2] != null ? +(+okxTk.data[0][2] / 1e6).toFixed(1) : null;
+
+  // OKX Open Interest & 24H % Change (detects leveraged long flush)
+  const oiRows = Array.isArray(okxOi?.data) ? okxOi.data : [];
+  const okxOiNowUsd = oiRows[0]?.[1] != null ? +oiRows[0][1] : null;
+  const oiRefIdx = Math.min(24, oiRows.length - 1);
+  const okxOi24hUsd = oiRefIdx >= 6 && oiRows[oiRefIdx]?.[1] != null ? +oiRows[oiRefIdx][1] : null;
+  const okxOiUsdB = okxOiNowUsd != null ? +(okxOiNowUsd / 1e9).toFixed(3) : null;
+  const okxOi24hChgPct = (okxOiNowUsd && okxOi24hUsd)
+    ? +(((okxOiNowUsd / okxOi24hUsd) - 1) * 100).toFixed(2)
+    : null;
+
+  // Gate.io Futures (Account L/S, Top Position L/S, 12H cumulative Long Liquidations)
+  let gateAccLs = null, gateTopPosLs = null, gateLongLiq12hM = null;
+  if (Array.isArray(gateStats) && gateStats.length > 0) {
+    const latestGate = gateStats[gateStats.length - 1];
+    if (latestGate.lsr_account != null) gateAccLs = +Number(latestGate.lsr_account).toFixed(2);
+    if (latestGate.top_lsr_size != null) gateTopPosLs = +Number(latestGate.top_lsr_size).toFixed(3);
+    const sumLiq = gateStats.reduce((acc, g) => acc + (Number(g.long_liq_usd) || 0), 0);
+    gateLongLiq12hM = +(sumLiq / 1e6).toFixed(2);
+  }
+
+  // Hyperliquid Perp (8H equivalent funding, basis, OI BTC)
+  let hlFunding8hPct = null, hlBasisUsd = null, hlOiBtc = null;
+  if (Array.isArray(hlMeta) && hlMeta[0]?.universe && Array.isArray(hlMeta[1])) {
+    const idx = hlMeta[0].universe.findIndex(u => u.name === 'BTC');
+    if (idx >= 0 && hlMeta[1][idx]) {
+      const ctx = hlMeta[1][idx];
+      if (ctx.funding != null) hlFunding8hPct = +(+ctx.funding * 8 * 100).toFixed(5);
+      if (ctx.markPx != null && ctx.oraclePx != null) hlBasisUsd = +(+ctx.markPx - +ctx.oraclePx).toFixed(1);
+      if (ctx.openInterest != null) hlOiBtc = Math.round(+ctx.openInterest);
+    }
+  }
+
+  // Bitget Futures (8H funding, basis)
+  let bgFunding8hPct = null, bgBasisUsd = null;
+  const bgRow = bgTick?.data?.[0];
+  if (bgRow) {
+    if (bgRow.fundingRate != null) bgFunding8hPct = +(+bgRow.fundingRate * 100).toFixed(5);
+    if (bgRow.lastPr != null && bgRow.indexPrice != null) bgBasisUsd = +(+bgRow.lastPr - +bgRow.indexPrice).toFixed(1);
+  }
 
   // Latest closed Binance 1H Spot Taker Delta (buyVol - sellVol in BTC)
   let binSpotDelta1h = null;
@@ -192,6 +245,16 @@ export async function fetchMicrostructure(spotRef) {
     okx_top_pos_ls_1h: topPosLs,
     okx_taker_1h_sell_m: tkSellM,
     okx_taker_1h_buy_m: tkBuyM,
+    okx_oi_usd_b: okxOiUsdB,
+    okx_oi_24h_chg_pct: okxOi24hChgPct,
+    gate_acc_ls_1h: gateAccLs,
+    gate_top_pos_ls_1h: gateTopPosLs,
+    gate_long_liq_12h_usd_m: gateLongLiq12hM,
+    hl_funding_8h_pct: hlFunding8hPct,
+    hl_basis_usd: hlBasisUsd,
+    hl_oi_btc: hlOiBtc,
+    bitget_funding_8h_pct: bgFunding8hPct,
+    bitget_basis_usd: bgBasisUsd,
     binance_spot_delta_1h_btc: binSpotDelta1h,
     deribit_atm_iv_pct: deribitAtmIv,
     deribit_otm_skew_pts: deribitSkewPts,
@@ -446,7 +509,119 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     }
   }
 
+  // 8. Multi-Exchange Long Washout Complete Detector ("Bahan Bakar Cuci Long Selesai")
+  // Active in 4H BEAR regime; requires core retail/funding flush so positive-funding dip buying never false-triggers.
+  if (h4.regime_4h === 'BEAR') {
+    const wash = evaluateLongWashout(micro);
+    if (wash.status === 'COMPLETE') {
+      pushAlert(
+        'LONG_WASHOUT_COMPLETE',
+        'CRITICAL',
+        `✅ BAHAN BAKAR CUCI LONG SELESAI (${wash.score}/6 Multi-Bursa!)`,
+        `${wash.passed.join(' | ')} — Tekanan cuci long sudah jauh berkurang, pantau reaksi support!`
+      );
+    } else if (wash.status === 'EARLY') {
+      pushAlert(
+        'LONG_WASHOUT_EARLY',
+        'HIGH',
+        `🟡 CUCI LONG MULAI BERSIH (${wash.score}/6 Multi-Bursa)`,
+        `${wash.passed.join(' | ')} — Baru tahap awal bersih (sisa belum lolos: ${wash.pending.slice(0, 3).join(', ')})`
+      );
+    }
+  }
+
   return alerts;
+}
+
+export function evaluateLongWashout(micro) {
+  const passed = [];
+  const pending = [];
+
+  // #1 Retail Capitulation (OKX + Gate.io cross-check)
+  const retailClean =
+    (micro.okx_ls_1h != null && micro.okx_ls_1h <= 1.75) ||
+    (micro.gate_acc_ls_1h != null && micro.gate_acc_ls_1h <= 1.35 && micro.okx_ls_1h != null && micro.okx_ls_1h <= 1.90);
+  if (retailClean) {
+    passed.push(`Ritel bersih (OKX ${micro.okx_ls_1h ?? 'n/a'}${micro.gate_acc_ls_1h != null ? ` / Gate ${micro.gate_acc_ls_1h}` : ''})`);
+  } else {
+    pending.push(`OKX L/S <= 1.75 (kini ${micro.okx_ls_1h ?? 'n/a'})`);
+  }
+
+  // #2 Global Funding Flushed (OKX <= 0 AND at least one of Hyperliquid/Bitget <= 0)
+  const okxFundNeg = micro.okx_funding_8h_pct != null && micro.okx_funding_8h_pct <= 0;
+  const peerFundNeg =
+    (micro.hl_funding_8h_pct != null && micro.hl_funding_8h_pct <= 0) ||
+    (micro.bitget_funding_8h_pct != null && micro.bitget_funding_8h_pct <= 0) ||
+    (micro.hl_funding_8h_pct == null && micro.bitget_funding_8h_pct == null);
+  const fundingClean = okxFundNeg && peerFundNeg;
+  if (fundingClean) {
+    passed.push(`Funding dingin (OKX ${fmtSigned(micro.okx_funding_8h_pct, '%', 4)} / HL ${fmtSigned(micro.hl_funding_8h_pct, '%', 4)})`);
+  } else {
+    pending.push(`Funding <= 0% (OKX ${fmtSigned(micro.okx_funding_8h_pct, '%', 4)})`);
+  }
+
+  // #3 Leveraged OI Flush / Liquidation Sweep
+  const oiFlushed =
+    (micro.okx_oi_24h_chg_pct != null && micro.okx_oi_24h_chg_pct <= -5.0) ||
+    (micro.gate_long_liq_12h_usd_m != null && micro.gate_long_liq_12h_usd_m >= 10.0);
+  if (oiFlushed) {
+    passed.push(`Cuci leverage (OI 24H ${fmtSigned(micro.okx_oi_24h_chg_pct, '%', 1)} / Gate Liq $${micro.gate_long_liq_12h_usd_m ?? 'n/a'}M)`);
+  } else {
+    pending.push(`OI flush <= -5% / Liq >= $10M`);
+  }
+
+  // #4 Whale Stop Shorting / Flip Long (OKX + Gate.io Top Trader Positions)
+  const whaleReady =
+    (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h >= 0.98) ||
+    (micro.gate_top_pos_ls_1h != null && micro.gate_top_pos_ls_1h >= 1.03 && (micro.okx_top_pos_ls_1h == null || micro.okx_top_pos_ls_1h >= 0.95));
+  if (whaleReady) {
+    passed.push(`Whale mereda/long (OKX ${micro.okx_top_pos_ls_1h ?? 'n/a'} / Gate ${micro.gate_top_pos_ls_1h ?? 'n/a'})`);
+  } else {
+    pending.push(`Whale TopPos >= 0.98 (OKX ${micro.okx_top_pos_ls_1h ?? 'n/a'})`);
+  }
+
+  // #5 US Spot Selling Exhausted (Coinbase Premium >= -1 bps)
+  const cbReady = micro.cb_prem_bps != null && micro.cb_prem_bps >= -1.0;
+  if (cbReady) {
+    passed.push(`CB Prem netral/hijau (${fmtSigned(micro.cb_prem_bps, ' bps', 1)})`);
+  } else {
+    pending.push(`CB Prem >= -1 bps (kini ${fmtSigned(micro.cb_prem_bps, ' bps', 1)})`);
+  }
+
+  // #6 Spot Absorption or Options Skew Calm
+  const spotOrSkewReady =
+    (micro.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc >= 150) ||
+    (micro.deribit_otm_skew_pts != null && micro.deribit_otm_skew_pts <= 15.0);
+  if (spotOrSkewReady) {
+    passed.push(`Serapan/Opsi reda (SpotΔ ${fmtSigned(micro.binance_spot_delta_1h_btc, ' BTC', 0)} / Skew ${micro.deribit_otm_skew_pts ?? 'n/a'})`);
+  } else {
+    pending.push(`SpotΔ >= +150 / Skew <= 15`);
+  }
+
+  const score = passed.length;
+  const coreClean = retailClean || fundingClean;
+  const status = (score >= 4 && coreClean)
+    ? 'COMPLETE'
+    : (score === 3 && coreClean)
+      ? 'EARLY'
+      : 'NOT_YET';
+
+  return {
+    score,
+    max_score: 6,
+    core_clean: coreClean,
+    status,
+    checks: {
+      retail_clean: retailClean,
+      funding_clean: fundingClean,
+      oi_flushed: oiFlushed,
+      whale_ready: whaleReady,
+      cb_ready: cbReady,
+      spot_or_skew_ready: spotOrSkewReady,
+    },
+    passed,
+    pending,
+  };
 }
 
 export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false }) {
@@ -459,6 +634,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false })
   const bars1h = micro.closed_1h_bars || [];
   const curr1h = bars1h.length ? bars1h[bars1h.length - 1] : null;
   const chg1h = curr1h ? ((curr1h.c - curr1h.o) / curr1h.o) * 100 : null;
+  const wash = evaluateLongWashout(micro);
 
   const header = alerts.length > 0
     ? `🚨 <b>BTC 1H LTF ALERT (${alerts.length} Pemicu)</b>`
@@ -500,12 +676,19 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false })
   const tkStr = (micro.okx_taker_1h_sell_m != null && micro.okx_taker_1h_buy_m != null)
     ? `Sell $${micro.okx_taker_1h_sell_m}M vs Buy $${micro.okx_taker_1h_buy_m}M`
     : 'n/a';
+  const washBadge = wash.status === 'COMPLETE'
+    ? '✅ SELESAI'
+    : wash.status === 'EARLY'
+      ? '🟡 MULAI BERSIH'
+      : '🔴 BELUM SELESAI';
   lines.push(
-    `<b>Jeroan Live:</b>`,
+    `<b>Jeroan Multi-Bursa Live:</b>`,
+    `• Cuci Long Meter: <b>${wash.score}/6 (${washBadge})</b>`,
     `• CB Prem: <b>${fmtSigned(micro.cb_prem_bps, ' bps', 1)}</b> (${fmtSigned(micro.cb_prem_usd, ' USD', 1)}) | Bin SpotΔ: <b>${fmtSigned(micro.binance_spot_delta_1h_btc, ' BTC', 0)}</b>`,
-    `• OKX Fund: <b>${fmtSigned(micro.okx_funding_8h_pct, '%', 4)}</b> | Ret L/S: ${micro.okx_ls_1h ?? 'n/a'} | Whale TopPos: <b>${micro.okx_top_pos_ls_1h ?? 'n/a'}</b>`,
-    `• Taker 1H: ${tkStr}`,
-    `• Deribit IV: ${micro.deribit_atm_iv_pct ?? 'n/a'}% | OTM Skew: ${micro.deribit_otm_skew_pts ?? 'n/a'} pts`,
+    `• OKX: Fund <b>${fmtSigned(micro.okx_funding_8h_pct, '%', 4)}</b> | Ret L/S ${micro.okx_ls_1h ?? 'n/a'} | TopPos <b>${micro.okx_top_pos_ls_1h ?? 'n/a'}</b> | OI24H ${fmtSigned(micro.okx_oi_24h_chg_pct, '%', 1)}`,
+    `• Gate: Acc ${micro.gate_acc_ls_1h ?? 'n/a'} | TopPos <b>${micro.gate_top_pos_ls_1h ?? 'n/a'}</b> | Liq12H $${micro.gate_long_liq_12h_usd_m ?? 'n/a'}M`,
+    `• HL/BG: HL Fund ${fmtSigned(micro.hl_funding_8h_pct, '%', 4)} (${fmtSigned(micro.hl_basis_usd, ' USD', 0)}) | BG Fund ${fmtSigned(micro.bitget_funding_8h_pct, '%', 4)}`,
+    `• Taker 1H: ${tkStr} | Deribit Skew: ${micro.deribit_otm_skew_pts ?? 'n/a'} pts (IV ${micro.deribit_atm_iv_pct ?? 'n/a'}%)`,
     ''
   );
 
@@ -565,6 +748,7 @@ if (isMain) {
 
   const shouldAlert = force || alerts.length > 0;
   const telegramHtml = buildTelegramHtml({ eng, micro, alerts, isManualForce: force && alerts.length === 0 });
+  const longWashout = evaluateLongWashout(micro);
 
   // Persist updated cooldown state (skip if --dry-run)
   let stateSaved = false;
@@ -598,6 +782,7 @@ if (isMain) {
     should_alert: shouldAlert,
     alert_count: alerts.length,
     alerts,
+    long_washout: longWashout,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status },
     microstructure: {
@@ -609,6 +794,16 @@ if (isMain) {
       okx_top_pos_ls_1h: micro.okx_top_pos_ls_1h,
       okx_taker_1h_sell_m: micro.okx_taker_1h_sell_m,
       okx_taker_1h_buy_m: micro.okx_taker_1h_buy_m,
+      okx_oi_usd_b: micro.okx_oi_usd_b,
+      okx_oi_24h_chg_pct: micro.okx_oi_24h_chg_pct,
+      gate_acc_ls_1h: micro.gate_acc_ls_1h,
+      gate_top_pos_ls_1h: micro.gate_top_pos_ls_1h,
+      gate_long_liq_12h_usd_m: micro.gate_long_liq_12h_usd_m,
+      hl_funding_8h_pct: micro.hl_funding_8h_pct,
+      hl_basis_usd: micro.hl_basis_usd,
+      hl_oi_btc: micro.hl_oi_btc,
+      bitget_funding_8h_pct: micro.bitget_funding_8h_pct,
+      bitget_basis_usd: micro.bitget_basis_usd,
       deribit_atm_iv_pct: micro.deribit_atm_iv_pct,
       deribit_otm_skew_pts: micro.deribit_otm_skew_pts,
     },
