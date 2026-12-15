@@ -50,6 +50,25 @@ export function usdMillions(m) {
   return s + '$' + fmt(a, 0, 0) + ' jt';
 }
 
+// Unsigned dollars, shortened: $1,44 miliar / $752 jt / $45.640
+export function usdCompact(x) {
+  if (!ok(x)) return DASH;
+  const a = Math.abs(x), s = x < 0 ? MINUS : '';
+  if (a >= 1e9) return s + '$' + fmt(a / 1e9, 2, 2) + ' miliar';
+  if (a >= 1e6) return s + '$' + fmt(a / 1e6, 0, 0) + ' jt';
+  return s + '$' + fmt(a, 0, 0);
+}
+
+// Browser tab title. The price leads because a narrow tab cuts the title after a few characters.
+// ticker: { price, change_pct } or null when there is no current price.
+export function tabTitle(screen, ticker) {
+  const tail = `${screen} · BTC Terminal`;
+  if (!(ticker?.price > 0)) return tail;
+  const c = ticker.change_pct;
+  const move = ok(c) ? ` ${c > 0.005 ? '▲' : c < -0.005 ? '▼' : ''}${pct(Math.abs(c), 1, { sign: false })}` : '';
+  return `${usd(ticker.price)}${move} · ${tail}`;
+}
+
 export function axisUsd(x) {
   if (!ok(x)) return '';
   if (Math.abs(x) >= 10000) return fmt(x / 1000, 0, 1) + 'K';

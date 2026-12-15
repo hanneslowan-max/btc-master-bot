@@ -1,0 +1,15 @@
+{
+  "diperbarui": "2026-12-15",
+  "sumber": "Disalin dari contoh peta mingguan pemilik (15 Des 2026). Belum dicek ke sumber resmi.",
+  "petunjuk": "Satu baris per acara. tanggal = TTTT-BB-HH (WIB). jam_wib boleh dikosongkan. dampak = tinggi | sedang | rendah. arah = tinggi_turun (angka di atas konsensus menekan BTC), tinggi_naik, ketat_turun (keputusan bank sentral), atau null bila dua arah. Expiry opsi Deribit tidak perlu ditulis: dihitung otomatis.",
+  "acara": [
+    { "tanggal": "2026-12-15", "jam_wib": "20:30", "nama": "US PPI November", "konsensus": "headline −0,2%, core +0,2%", "dampak": "tinggi", "arah": "tinggi_turun" },
+    { "tanggal": "2026-12-16", "jam_wib": "20:30", "nama": "US Retail Sales November", "konsensus": "0,0%", "dampak": "tinggi", "arah": null },
+    { "tanggal": "2026-12-16", "jam_wib": "21:45", "nama": "US Flash PMI", "konsensus": null, "dampak": "sedang", "arah": null },
+    { "tanggal": "2026-12-17", "jam_wib": "19:00", "nama": "Keputusan suku bunga BoE", "konsensus": null, "dampak": "sedang", "arah": "ketat_turun" },
+    { "tanggal": "2026-12-17", "jam_wib": "20:15", "nama": "Keputusan suku bunga ECB", "konsensus": null, "dampak": "tinggi", "arah": "ketat_turun" },
+    { "tanggal": "2026-12-18", "jam_wib": "10:00", "nama": "Keputusan suku bunga BoJ", "konsensus": null, "dampak": "tinggi", "arah": "ketat_turun", "catatan": "Jam BoJ perkiraan; pengumumannya tidak berjadwal tetap." },
+    { "tanggal": "2026-12-18", "jam_wib": null, "nama": "Triple Witching AS", "konsensus": null, "dampak": "sedang", "arah": null },
+    { "tanggal": "2026-12-23", "jam_wib": null, "nama": "US PCE", "konsensus": null, "dampak": "tinggi", "arah": "tinggi_turun" }
+  ]
+}

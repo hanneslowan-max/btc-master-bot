@@ -1,30 +1,40 @@
 // BTC Terminal — app entry: routing, data loading, refresh timers.
 import { replace } from './dom.js';
 import { statusIcon } from './ui.js';
-import { usd, pct, wibDateTime, wibTime, ageHours } from './format.js';
+import { usd, pct, wibDateTime, wibTime, ageHours, tabTitle } from './format.js';
 import { state, ltfModel, priceNow } from './store.js';
 import { createTicker } from './live_price.js';
 import { computeLtfLive, loadEngine } from './ltf_live.js';
+import { refreshDerivs, CURRENT_EVERY_MS } from './derivs_live.js';
+import { refreshNotif } from './notif_live.js';
 import { viewRingkasan } from './views/ringkasan.js';
+import { viewDerivatif } from './views/derivatif.js';
 import { viewHtf } from './views/htf.js';
 import { viewLtf } from './views/ltf.js';
+import { viewNotifikasi } from './views/notifikasi.js';
 
-const ROUTES = { ringkasan: viewRingkasan, htf: viewHtf, ltf: viewLtf };
-const TITLES = { ringkasan: 'Ringkasan', htf: 'Engine HTF', ltf: 'Engine LTF' };
+const ROUTES = { ringkasan: viewRingkasan, derivatif: viewDerivatif, htf: viewHtf, ltf: viewLtf, notifikasi: viewNotifikasi };
+const TITLES = { ringkasan: 'Ringkasan', derivatif: 'Derivatif', htf: 'Engine HTF', ltf: 'Engine LTF', notifikasi: 'Notifikasi' };
 const SNAPSHOT_URL = 'data/snapshot.json';
 const SNAPSHOT_EVERY_MS = 10 * 60000;
 const HALF_HOUR = 30 * 60000;
+
+// A desktop browser shows the page title on its tab, so the price stays readable there while
+// another tab is in front: on desktops the price feed keeps running in the background.
+// Phones show no tab title, so there every feed still stops the moment the page is hidden.
+const PRICE_IN_BACKGROUND = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const TITLE_STALE_MS = 60000;
 
 const view = document.getElementById('view');
 let renderWaiting = false;
 
 // ---------- Rendering ----------
 function render() {
-  // Never rebuild the screen under someone who is typing in the calculator.
+  // Never rebuild the screen under someone who is typing in the calculator or copying from a text box.
   const active = document.activeElement;
-  if (active && active.tagName === 'INPUT' && view.contains(active)) { renderWaiting = true; return; }
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') && view.contains(active)) { renderWaiting = true; return; }
   renderWaiting = false;
-  replace(view, ROUTES[state.route]());
+  replace(view, ROUTES[state.route](render));
   paintLive();
   paintChrome();
 }
@@ -60,7 +70,7 @@ function paintChrome() {
   for (const a of document.querySelectorAll('nav.tabs a')) {
     if (a.dataset.route === state.route) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  document.title = `${TITLES[state.route]} · BTC Terminal`;
+  paintTitle(true);
 
   const conn = document.getElementById('conn');
   const feed = { live: ['good', 'Harga langsung'], polling: ['info', 'Harga tiap 10 detik'], connecting: ['neutral', 'Menyambung…'] }[state.tickerStatus] || ['neutral', 'Harga tidak langsung'];
@@ -75,6 +85,18 @@ function paintChrome() {
     upd.className = 'updated';
     upd.textContent = state.snapStatus === 'error' ? 'Snapshot engine tidak terbaca' : 'Memuat snapshot…';
   }
+}
+
+// Tab title: live price first, because a narrow tab only shows the first few characters.
+// A price older than a minute is dropped rather than shown as if it were current.
+let titleAt = 0;
+function paintTitle(force = false) {
+  const now = Date.now();
+  if (!force && now - titleAt < (document.hidden ? 5000 : 1000)) return;
+  titleAt = now;
+  const t = state.ticker;
+  const title = tabTitle(TITLES[state.route], t && now - t.ts < TITLE_STALE_MS ? t : null);
+  if (document.title !== title) document.title = title;
 }
 
 // ---------- Data ----------
@@ -113,8 +135,35 @@ async function refreshLtfLive() {
 // ---------- Live price (throttled to one repaint a second) ----------
 let lastPaint = 0;
 const ticker = createTicker(
-  t => { state.ticker = t; const now = Date.now(); if (now - lastPaint >= 1000) { lastPaint = now; paintLive(); } },
+  t => {
+    state.ticker = t;
+    if (document.hidden) { paintTitle(); return; } // nobody is looking at the page: only the tab title moves
+    const now = Date.now();
+    if (now - lastPaint >= 1000) { lastPaint = now; paintLive(); paintTitle(); }
+  },
   status => { if (status !== state.tickerStatus) { state.tickerStatus = status; if (status === 'off' || status === 'down') state.ticker = null; paintChrome(); paintLive(); } });
+
+// ---------- Derivatives: polled only while their screen is the one being looked at ----------
+let derivsTimer = null;
+async function tickDerivs() {
+  if (document.hidden || state.route !== 'derivatif') return;
+  if (await refreshDerivs() && state.route === 'derivatif') render();
+}
+function scheduleDerivs() {
+  clearInterval(derivsTimer); derivsTimer = null;
+  if (document.hidden || state.route !== 'derivatif') return;
+  tickDerivs();
+  derivsTimer = setInterval(tickDerivs, CURRENT_EVERY_MS);
+}
+
+// ---------- Notifikasi: its files, the Coinbase premium and the derivatives are read when the
+// screen is opened (and on "Perbarui data"), not on a timer, so the text stays put while it is read.
+async function tickNotif(force = false) {
+  if (document.hidden || state.route !== 'notifikasi') return;
+  const changed = await Promise.all([refreshNotif({ force }), refreshDerivs()]);
+  if (changed.some(Boolean) && state.route === 'notifikasi') render();
+}
+document.addEventListener('app:refresh-notif', () => tickNotif(true));
 
 // ---------- Timers: everything stops while the page is hidden ----------
 let snapTimer = null, ltfTimer = null;
@@ -128,16 +177,20 @@ function scheduleLtf() {
 
 function wake() {
   ticker.start();
+  paintLive(); paintTitle(true);
   if (Date.now() - snapAt > SNAPSHOT_EVERY_MS / 2) loadSnapshot();
   if (ltfAt < lastHalfHour() + 25000) refreshLtfLive();
   clearInterval(snapTimer);
   snapTimer = setInterval(loadSnapshot, SNAPSHOT_EVERY_MS);
   scheduleLtf();
+  scheduleDerivs();
+  tickNotif();
 }
 
 function sleep() {
-  ticker.stop();
+  if (!PRICE_IN_BACKGROUND) ticker.stop();
   clearInterval(snapTimer); clearTimeout(ltfTimer);
+  clearInterval(derivsTimer); derivsTimer = null;
 }
 
 document.addEventListener('visibilitychange', () => (document.hidden ? sleep() : wake()));
@@ -150,6 +203,8 @@ function readRoute() {
 window.addEventListener('hashchange', () => {
   state.route = readRoute();
   render();
+  scheduleDerivs();
+  tickNotif();
   window.scrollTo(0, 0);
   view.focus({ preventScroll: true });
 });

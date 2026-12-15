@@ -3,7 +3,9 @@
 // ============================================================================
 // Assembles the dashboard into an output folder that GitHub Pages can serve:
 //   1. copies the app shell (app/**) and the LTF engine files the browser runs,
-//   2. runs both engines read-only and writes data/snapshot.json.
+//   2. runs both engines read-only, collects public derivatives data, and writes data/snapshot.json,
+//   3. checks the Telegram alert's own trigger rules on each new closed 1H bar and, when one fires,
+//      stores a template-written brief in data/briefs.json (the app's notification history).
 //
 // Read-only by design: it never writes the paper journal, never sends Telegram,
 // and never publishes capital amounts (the site is public).
@@ -27,8 +29,15 @@ import { fileURLToPath } from 'node:url';
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine, loadLtfFeeds } from '../btc_ltf_engine.mjs';
 import { hourlyCloses, sigma4hBar, sigmaFromHud, stats24h } from '../app/js/ltf_core.js';
+import { evaluateHourlyAlerts, fetchMicrostructure } from '../btc_ltf_alert.mjs';
+import { EXCHANGES, totals } from '../app/js/derivs_core.js';
+import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
+import { buildFacts, cleanTitle, ltfBrief } from '../app/js/brief_core.js';
+import { idText } from '../app/js/format.js';
 
 export const SNAPSHOT_SCHEMA = 1;
+export const BRIEFS_SCHEMA = 1;
+const BRIEFS_KEEP = 30;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const JOURNAL = join(ROOT, 'journal_master_v2.csv');
 const JOURNAL_ROWS = 30;
@@ -83,6 +92,7 @@ async function buildLtf() {
   return {
     ltf: { ok: true, fresh: true, error: null, sigma_4h_bar: sig?.sigma ?? null, sigma_exact: !!sig?.exact, data: out },
     price: { source: feeds.src15m, hourly: hourlyCloses(feeds.bars15m), stats_24h: stats24h(feeds.bars15m) },
+    feeds,
   };
 }
 
@@ -119,14 +129,126 @@ async function buildHtf() {
   }
 }
 
-async function fetchPrev(url) {
+// Funding, open interest, funding history and options from the exchanges' public APIs.
+// Exchanges that refuse this machine (Binance futures and Bybit block US servers) are recorded
+// as unavailable; the app then reads them from the user's own device.
+async function buildDerivs(prev) {
+  const ids = EXCHANGES.map(e => e.id);
+  const exchanges = await fetchAllCurrent(ids);
+  const funding_hist = {};
+  await Promise.all(ids.map(async id => {
+    try { funding_hist[id] = await fetchFundingHistory(id, 90); }
+    catch { if (prev?.funding_hist?.[id]) funding_hist[id] = prev.funding_hist[id]; }
+  }));
+  let options = null;
+  try { options = await fetchOptions(); } catch { options = prev?.options ?? null; }
+  if (!ids.some(id => exchanges[id].ok) && !options) throw new Error('semua sumber derivatif gagal');
+  return { ok: true, fresh: true, error: null, at_utc: iso(Date.now()), exchanges, funding_hist, options };
+}
+
+// Coinbase premium, taker flow and large-trader positioning: the reading the Telegram alert uses.
+// Returns the public block for the snapshot plus the raw reading (with 1H bars) for the trigger rules.
+async function buildMicro(priceRef) {
+  const raw = await fetchMicrostructure(priceRef);
+  const { closed_1h_bars, live_spot_usd, ...data } = raw;
+  if (!Object.values(data).some(v => v != null)) throw new Error('semua sumber mikrostruktur gagal');
+  return { raw, block: { ok: true, fresh: true, error: null, at_utc: iso(Date.now()), data } };
+}
+
+// ---------- Notification history (data/briefs.json) ----------
+const EMPTY_ALERT_STATE = { last_bar_utc: null, last_price_usd: null, last_1h_st_dir: null, last_4h_st_dir: null, last_cb_prem_bps: null, last_skew_pts: null, last_top_pos_ls: null, last_fired_ms: {} };
+
+// Same text format as the alert's LTF_WATCH_LEVELS setting: "price:label:side,price:label:side".
+// Without that setting no tactical levels are watched here (the alert's built-in list is private to it).
+export function parseWatchLevels(raw) {
+  const out = [];
+  for (const part of String(raw || '').split(',')) {
+    const [pxStr, labelRaw, sideRaw] = part.split(':').map(x => x?.trim());
+    const price = Number(pxStr);
+    if (!isFinite(price) || price <= 0) continue;
+    const side = sideRaw?.toUpperCase();
+    out.push({
+      price,
+      id: (labelRaw || `LVL_${Math.round(price)}`).toUpperCase().replace(/[^A-Z0-9_]+/g, '_'),
+      label: labelRaw || `$${Math.round(price).toLocaleString('en-US')}`,
+      wickAlert: side === 'WICK',
+      side: side === 'UP' ? 'UP' : side === 'DN' ? 'DN' : 'BOTH',
+    });
+  }
+  return out;
+}
+
+// One pass of the alert rules over the newest closed 1H bar. Pure: returns the next file content.
+// The rules, cooldown and state fields are the Telegram alert's own (evaluateHourlyAlerts).
+export function advanceBriefs({ prev, eng, prev4hEng = null, micro, facts, nowMs, watchLevels = [], cooldownHours = 6, evaluate = evaluateHourlyAlerts }) {
+  const base = prev && prev.schema === BRIEFS_SCHEMA ? prev : null;
+  const state = { ...EMPTY_ALERT_STATE, ...(base?.state || {}) };
+  // First run, with nothing published yet: only record the state, so that conditions which
+  // have been true for days are not reported as news.
+  const alerts = base && state.last_bar_utc !== eng.decision_timestamp_utc
+    ? evaluate({ eng, prev4hEng, micro, state, watchLevels, cooldownHours, nowMs })
+    : [];
+  const items = base?.items ? [...base.items] : [];
+  if (alerts.length) {
+    const triggers = alerts.map(a => ({ key: a.key, severity: a.severity, title: cleanTitle(a.title), detail: idText(a.detail) }));
+    items.unshift({ id: eng.decision_timestamp_utc, at_ms: nowMs, bar_utc: eng.decision_timestamp_utc, triggers, brief: ltfBrief(facts, { triggers }) });
+  }
+  const fired = { ...state.last_fired_ms };
+  for (const a of alerts) fired[a.key] = nowMs;
+  for (const [k, ts] of Object.entries(fired)) if (nowMs - ts > 7 * 24 * 3600000) delete fired[k];
+  return {
+    schema: BRIEFS_SCHEMA,
+    updated_utc: iso(nowMs),
+    new_count: alerts.length,
+    state: {
+      last_bar_utc: eng.decision_timestamp_utc,
+      last_price_usd: micro.live_spot_usd ?? eng.price_usd,
+      last_1h_st_dir: eng.ltf_1h_hud.supertrend_10_3_dir,
+      last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
+      last_cb_prem_bps: micro.cb_prem_bps ?? null,
+      last_skew_pts: micro.deribit_otm_skew_pts ?? null,
+      last_top_pos_ls: micro.okx_top_pos_ls_1h ?? null,
+      last_fired_ms: fired,
+    },
+    items: items.slice(0, BRIEFS_KEEP),
+  };
+}
+
+// The facts sheet as the server sees it at build time.
+function serverFacts(snap, microRaw, nowMs) {
+  const rows = EXCHANGES.map(ex => ({ ...ex, data: snap.derivs?.exchanges?.[ex.id]?.ok ? snap.derivs.exchanges[ex.id].data : null }));
+  return buildFacts({
+    now: nowMs,
+    price: microRaw.live_spot_usd ?? snap.price?.stats_24h?.last_usd ?? null,
+    stats: snap.price?.stats_24h ?? null,
+    ltf: snap.ltf.data, sigma: snap.ltf.sigma_4h_bar, prob: computeCalibratedProbabilities,
+    htf: snap.htf?.data ?? null,
+    derivs: { rows, totals: totals(rows.map(r => r.data)), hist: snap.derivs?.funding_hist || {}, options: snap.derivs?.options ?? null },
+    micro: { at_ms: nowMs, data: snap.micro.data },
+  });
+}
+
+// Reads the previously published file. A missing file (first deploy) or an unreadable format
+// returns null. A file that cannot be reached after retries also returns null, unless
+// required is set: the notification history lives only in the published copy, so losing the
+// connection must not be mistaken for "no history yet".
+async function fetchPrev(url, schema, { required = false } = {}) {
   if (!url) return null;
-  try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(15000), cache: 'no-store' });
-    if (!r.ok) return null;
-    const j = await r.json();
-    return j && j.schema === SNAPSHOT_SCHEMA ? j : null;
-  } catch { return null; }
+  let why = 'tidak ada jawaban';
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await new Promise(res => setTimeout(res, 2000 * attempt));
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(15000), cache: 'no-store' });
+      if (r.status === 404) return null;
+      if (r.ok) {
+        const body = await r.text();
+        try { const j = JSON.parse(body); return j && j.schema === schema ? j : null; } catch { return null; }
+      }
+      why = `HTTP ${r.status}`;
+    } catch (e) { why = errText(e); }
+  }
+  if (required) throw new Error(`${url}: ${why}`);
+  return null;
 }
 
 // Keeps the last good block on screen (marked not fresh) when a data source is down.
@@ -136,21 +258,31 @@ function orPrevious(name, err, prevBlock) {
   return { ok: false, fresh: false, error: errText(err), data: null };
 }
 
-export async function buildSnapshot({ prev = null, skipHtf = false } = {}) {
+// Returns { snap, briefs }: the two files under data/.
+export async function buildSnapshot({ prev = null, prevBriefs = null, skipHtf = false, watchLevels = [], cooldownHours = 6 } = {}) {
   const snap = {
     schema: SNAPSHOT_SCHEMA,
     built_at_utc: iso(Date.now()),
     build: { commit: (process.env.GITHUB_SHA || '').slice(0, 7) || null, run_id: process.env.GITHUB_RUN_ID || null },
-    htf: null, ltf: null, price: null,
+    htf: null, ltf: null, price: null, derivs: null, micro: null,
     journal: readJournal(JOURNAL),
   };
 
+  let feeds = null;
   try {
     const r = await buildLtf();
-    snap.ltf = r.ltf; snap.price = r.price;
+    snap.ltf = r.ltf; snap.price = r.price; feeds = r.feeds;
   } catch (e) {
     snap.ltf = orPrevious('LTF engine', e, prev?.ltf);
     snap.price = prev?.price ?? null;
+  }
+
+  try { snap.derivs = await buildDerivs(prev?.derivs); }
+  catch (e) {
+    console.error(`[dashboard] derivatives failed: ${errText(e)}`);
+    snap.derivs = prev?.derivs?.exchanges
+      ? { ...prev.derivs, fresh: false, error: errText(e) }
+      : { ok: false, fresh: false, error: errText(e), at_utc: null, exchanges: {}, funding_hist: {}, options: null };
   }
 
   if (skipHtf) {
@@ -159,7 +291,26 @@ export async function buildSnapshot({ prev = null, skipHtf = false } = {}) {
     try { snap.htf = await buildHtf(); }
     catch (e) { snap.htf = orPrevious('HTF engine', e, prev?.htf); }
   }
-  return snap;
+
+  let microRaw = null;
+  try {
+    const m = await buildMicro(snap.ltf?.data?.price_usd ?? null);
+    snap.micro = m.block; microRaw = m.raw;
+  } catch (e) { snap.micro = orPrevious('microstructure', e, prev?.micro); }
+
+  // Notification history. Without a fresh LTF run and a fresh microstructure reading the rules
+  // cannot be checked, so the previous history is carried forward untouched.
+  let briefs = prevBriefs && prevBriefs.schema === BRIEFS_SCHEMA ? { ...prevBriefs, new_count: 0 } : null;
+  if (feeds && microRaw && snap.ltf.fresh) {
+    try {
+      const eng = snap.ltf.data, nowMs = Date.now();
+      let prev4hEng = null;
+      try { if (feeds.bars4h?.length > 250) prev4hEng = evaluateLtfEngine({ ...feeds, bars4h: feeds.bars4h.slice(0, -1) }); } catch { prev4hEng = null; }
+      briefs = advanceBriefs({ prev: prevBriefs, eng, prev4hEng, micro: microRaw, facts: serverFacts(snap, microRaw, nowMs), nowMs, watchLevels, cooldownHours });
+    } catch (e) { console.error(`[dashboard] briefs failed: ${errText(e)}`); }
+  }
+  briefs ??= { schema: BRIEFS_SCHEMA, updated_utc: iso(Date.now()), new_count: 0, state: null, items: [] };
+  return { snap, briefs };
 }
 
 // ---------- Site assembly ----------
@@ -203,14 +354,31 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const outDir = resolve(args.out && args.out !== 'true' ? args.out : '_site');
   const site = assembleSite(outDir);
-  const prev = await fetchPrev(args['prev-url'] && args['prev-url'] !== 'true' ? args['prev-url'] : null);
-  const snap = await buildSnapshot({ prev, skipHtf: args['skip-htf'] === 'true' });
+  const prevUrl = args['prev-url'] && args['prev-url'] !== 'true' ? args['prev-url'] : null;
+  const prev = await fetchPrev(prevUrl, SNAPSHOT_SCHEMA);
+  let prevBriefs = null;
+  try { prevBriefs = await fetchPrev(prevUrl ? prevUrl.replace(/snapshot\.json$/, 'briefs.json') : null, BRIEFS_SCHEMA, { required: true }); }
+  catch (e) {
+    // Publishing now would replace the stored history with an empty one. The site that is
+    // already online stays as it is, and the next run tries again.
+    console.error(`[dashboard] previous notification history unreachable, nothing published: ${errText(e)}`);
+    process.exit(1);
+  }
+  const { snap, briefs } = await buildSnapshot({
+    prev, prevBriefs, skipHtf: args['skip-htf'] === 'true',
+    watchLevels: parseWatchLevels(process.env.LTF_WATCH_LEVELS),
+    cooldownHours: Number(process.env.LTF_COOLDOWN_HOURS) > 0 ? Number(process.env.LTF_COOLDOWN_HOURS) : 6,
+  });
   mkdirSync(join(outDir, 'data'), { recursive: true });
   const json = JSON.stringify(snap);
   writeFileSync(join(outDir, 'data', 'snapshot.json'), json);
+  writeFileSync(join(outDir, 'data', 'briefs.json'), JSON.stringify(briefs));
 
   console.error(`[dashboard] shell ${site.buildId} (${site.files} files) -> ${outDir}`);
   console.error(`[dashboard] LTF ok=${snap.ltf.ok} fresh=${snap.ltf.fresh} sigma_exact=${snap.ltf.sigma_exact ?? 'n/a'} | HTF ok=${snap.htf.ok} fresh=${snap.htf.fresh} | snapshot ${(json.length / 1024).toFixed(1)} KB`);
+  const dv = snap.derivs, exOk = Object.entries(dv.exchanges).filter(([, x]) => x.ok).map(([id]) => id);
+  console.error(`[dashboard] derivatives fresh=${dv.fresh} exchanges=${exOk.join(',') || 'none'} funding_hist=${Object.keys(dv.funding_hist).join(',') || 'none'} options=${dv.options ? dv.options.expiries.length + ' expiries' : 'none'}`);
+  console.error(`[dashboard] microstructure fresh=${snap.micro.fresh} | briefs stored=${briefs.items.length} new=${briefs.new_count}${briefs.new_count ? ' (' + briefs.items[0].triggers.map(t => t.key).join(',') + ')' : ''}${prevBriefs ? '' : ' (no previous history: state recorded only)'}`);
   // A build with no usable data at all is a failure; a partial one still ships.
   if (!snap.ltf.data && !snap.htf.data) process.exit(1);
 }
