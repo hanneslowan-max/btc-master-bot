@@ -73,12 +73,14 @@ python3 ihsg_bandar_alert.py --force
 Aplikasi web pribadi (bisa dipasang di layar utama HP) yang menampilkan hasil engine HTF dan LTF. Gratis: GitHub Pages + API publik, tanpa server, tanpa API key.
 
 - **Terisolasi 100% dari bot Telegram** (`permissions: contents: read`, `concurrency` terpisah). Tidak pernah menulis `journal_master_v2.csv`, tidak mengirim Telegram, dan tidak membaca `CAPITAL`.
-- **Empat layar:** *Ringkasan* (harga langsung, keputusan kedua engine, angka kunci, peta level), *Derivatif* (funding, open interest, long/short, dan volume di Binance, OKX, Bybit, Deribit, Bitget, Hyperliquid; riwayat funding 90 hari; opsi Deribit per kedaluwarsa), *Engine HTF* (keputusan, Buku Invest/Trade, tiga radar, risiko lower-low, arus dana, makro, opsi, pemicu, jurnal paper), *Engine LTF* (keselarasan 4H/1H/30m, noise band, kerucut volatilitas, kalkulator peluang sentuh target).
+- **Lima layar:** *Ringkasan* (harga langsung, keputusan kedua engine, angka kunci, peta level), *Derivatif* (funding, open interest, long/short, dan volume di Binance, OKX, Bybit, Deribit, Bitget, Hyperliquid; riwayat funding 90 hari; opsi Deribit per kedaluwarsa), *Engine HTF* (keputusan, Buku Invest/Trade, tiga radar, risiko lower-low, arus dana, makro, opsi, pemicu, jurnal paper), *Engine LTF* (keselarasan 4H/1H/30m, noise band, kerucut volatilitas, kalkulator peluang sentuh target), *Notifikasi* (brief LTF dan peta mingguan dalam bentuk tulisan).
 - **Sumber data:**
   - Harga: WebSocket Binance langsung di perangkat (cadangan: REST OKX/Binance tiap 10 detik).
   - Engine LTF: file `btc_ltf_engine.mjs` yang sama persis dijalankan di perangkat tiap bar 30 menit; snapshot server jadi cadangan.
   - Engine HTF: snapshot server (`data/snapshot.json`) yang dibuat workflow ini. Label *tertinggal* muncul bila umurnya lebih dari 6 jam.
   - Derivatif: API publik tiap exchange, dibaca langsung oleh perangkat tiap 2 menit selama layarnya terbuka; snapshot server jadi cadangan dan menyimpan riwayat funding. Binance futures dan Bybit menolak server berlokasi AS (termasuk runner GitHub), jadi keduanya hanya terbaca dari perangkat.
+- **Notifikasi tanpa AI:** brief LTF dan peta mingguan ditulis oleh aturan tetap (*template*) dari angka engine dan API publik. Tiga belas aturannya, lengkap dengan ambangnya, bisa dibaca di layar itu sendiri. Tombol **Salin untuk Gemini** menyalin instruksi gaya, lembar fakta lengkap, dan draf template; tempel di aplikasi Gemini untuk versi narasi. Tidak ada API key.
+- **Riwayat pemicu:** setiap build memeriksa aturan alert Telegram (`evaluateHourlyAlerts`, jeda 6 jam per jenis) pada bar 1H terbaru dan menyimpan brief saat ada pemicu di `data/briefs.json` (30 terakhir). Riwayat ini hanya hidup di situs yang sudah tayang, jadi build berhenti tanpa menerbitkan apa pun bila file lamanya tidak terbaca. Level taktis hanya ikut dipantau bila variabel `LTF_WATCH_LEVELS` diisi (daftar bawaan alert tidak dipakai di sini). Build ini tidak mengirim Telegram.
 - **Hemat baterai:** di HP semua koneksi dan timer berhenti saat aplikasi tidak terlihat. Di komputer hanya feed harga (satu pesan per detik) yang tetap hidup saat tab di belakang; pengambilan data lain tetap berhenti.
 - **Harga di judul tab:** judul tab browser diawali harga live (`$45.663 ▼4,2% · Ringkasan`), jadi terbaca tanpa membuka tabnya. Harga yang lebih tua dari satu menit tidak ditampilkan.
 - **Privasi:** situs ini publik. Snapshot hanya memuat persentase alokasi; nominal modal dan teks Telegram tidak ikut. Halaman diberi `noindex` agar tidak muncul di mesin pencari.
@@ -89,6 +91,16 @@ Aplikasi web pribadi (bisa dipasang di layar utama HP) yang menampilkan hasil en
 3. Buka `https://hanneslowan-max.github.io/btc-master-bot/`. Di HP: menu browser → **Tambahkan ke layar utama**.
 
 Jadwal bawaan GitHub sering terlambat atau terlewat. Workflow ini juga jalan setiap kali salah satu bot BTC selesai. Untuk pembaruan HTF yang pasti tiap jam, tambahkan satu cronjob `cron-job.org` seperti di bagian Setup Cepat langkah 2, dengan URL `.../actions/workflows/dashboard.yml/dispatches` dan body `{"ref":"main"}`.
+
+### Kalender peta mingguan
+Jadwal acara ekonomi tidak diambil otomatis. Isi sendiri di `app/data/calendar.json`, biasanya sekali seminggu; kedaluwarsa opsi Deribit dihitung otomatis dan tidak perlu ditulis.
+
+```json
+{ "tanggal": "2026-12-15", "jam_wib": "20:30", "nama": "US PPI November", "konsensus": "headline −0,2%", "dampak": "tinggi", "arah": "tinggi_turun", "catatan": null }
+```
+- `dampak`: `tinggi`, `sedang`, atau `rendah`. Hari dengan dampak terbanyak ditandai *Hari paling padat*.
+- `arah`: `tinggi_turun` (angka di atas konsensus menekan harga, misalnya inflasi), `tinggi_naik`, `ketat_turun` (keputusan bank sentral), atau `null` bila arahnya tidak mau ditetapkan.
+- Ubah juga `diperbarui` dan `sumber`. Acara yang tidak ditulis di file ini tidak muncul di peta.
 
 ### Jalankan Lokal
 ```bash

@@ -1,5 +1,6 @@
 // App state and the read models the screens draw from.
 import { EXCHANGES, totals } from './derivs_core.js';
+import { buildFacts } from './brief_core.js';
 
 export const state = {
   route: 'ringkasan',
@@ -17,6 +18,10 @@ export const state = {
   derivs: { cur: null, hist: {}, options: null, status: 'idle' },
   fundingDays: 30,
   fundingTableOpen: false,
+  // Notifikasi screen: history file, hand-edited calendar, and this device's Coinbase premium reading
+  notif: { briefs: null, briefsError: null, calendar: null, calendarError: null, cb: null, status: 'idle' },
+  notifTab: 'ltf',
+  notifOpen: {},         // which <details> are open, so a data refresh does not close them
 };
 
 // LTF read model: the browser's own engine run when it is at least as new as the snapshot.
@@ -76,4 +81,28 @@ export function derivsModel() {
     options: myOpt && (!srvOpt || myOpt.at_ms >= srvOpt.at_ms) ? myOpt : srvOpt,
     loading: live.status === 'loading' && !live.cur && !snap?.exchanges,
   };
+}
+
+const HOURLY_MAX_AGE_MS = 90 * 60000; // "last hour" readings older than this are not used
+const CB_LIVE_MAX_AGE_MS = 5 * 60000;
+
+// Everything the template brief is written from, as this device sees it right now.
+export function factsNow(nowMs = Date.now()) {
+  const ltf = ltfModel();
+  if (!ltf) return null;
+  const m = derivsModel(), px = priceNow(), t = state.ticker;
+  const mic = state.snap?.micro, micAt = mic?.at_utc ? Date.parse(mic.at_utc) : null;
+  const hourlyFresh = !!mic?.data && nowMs - micAt < HOURLY_MAX_AGE_MS;
+  const cb = state.notif.cb && nowMs - state.notif.cb.at_ms < CB_LIVE_MAX_AGE_MS ? state.notif.cb : null;
+  const facts = buildFacts({
+    now: nowMs,
+    price: px?.price ?? null,
+    stats: ltf.stats ? { ...ltf.stats, change_pct: t?.change_pct ?? ltf.stats.change_pct } : null,
+    ltf: ltf.data, sigma: ltf.sigma, prob: state.engine?.computeCalibratedProbabilities ?? null,
+    htf: htfModel()?.data ?? null,
+    derivs: { rows: m.rows, totals: m.totals, hist: m.hist, options: m.options },
+    micro: hourlyFresh || cb ? { at_ms: micAt, data: hourlyFresh ? mic.data : {}, live: cb } : null,
+  });
+  if (facts) facts.meta = { ltfOrigin: ltf.origin, priceKind: px?.kind ?? null, hourlyFresh, microAt: micAt, cbLive: !!cb, derivsLive: m.rows.some(r => r.origin === 'live') };
+  return facts;
 }

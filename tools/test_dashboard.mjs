@@ -7,6 +7,8 @@
 //   - Indonesian number/time formatting and the engine-code -> label tables
 //   - the LTF probability helpers, checked against the engine's own output
 //   - derivatives parsing, funding buckets, max pain and request paging, on recorded responses
+//   - the Notifikasi screen: facts sheet, every template rule at its threshold, the LTF brief,
+//     the weekly map, the calendar file, the text copied for Gemini, and the trigger history
 //   - the snapshot builder's privacy filter and journal reader
 //   - the assembled site: service-worker stamping, byte-identical engine copies,
 //     and the import map that lets the browser run the engine file unmodified
@@ -24,10 +26,12 @@ import { computeCalibratedProbabilities, evaluateLtfEngine } from '../btc_ltf_en
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
 import { hourlyCloses, raceFirst, sigma4hBar, sigmaFromHud, stats24h, touchPct } from '../app/js/ltf_core.js';
-import { SNAPSHOT_SCHEMA, assembleSite, publicHtf, readJournal } from './build_dashboard.mjs';
+import { BRIEFS_SCHEMA, SNAPSHOT_SCHEMA, advanceBriefs, assembleSite, parseWatchLevels, publicHtf, readJournal } from './build_dashboard.mjs';
 import * as D from '../app/js/derivs_core.js';
 import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
-import { state, derivsModel } from '../app/js/store.js';
+import { state, derivsModel, factsNow } from '../app/js/store.js';
+import * as B from '../app/js/brief_core.js';
+import { premium } from '../app/js/notif_live.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const M15 = 15 * 60000, H4 = 4 * 3600000;
@@ -275,7 +279,8 @@ test('situs dirakit lengkap dan service worker distempel', () => {
       assert.ok(files.includes(need), `${need} ada di situs`);
     }
     assert.ok(!files.includes('package.json'), 'package.json tidak ikut ke situs');
-    assert.ok(!files.some(f => f.startsWith('data/')), 'perakitan tidak membuat data');
+    // The only data file that ships with the app itself is the hand-edited calendar.
+    assert.deepEqual(files.filter(f => f.startsWith('data/')), ['data/calendar.json']);
 
     // The browser runs the very same engine bytes as the Telegram bot.
     assert.ok(readFileSync(join(dir, 'engine/btc_ltf_engine.mjs')).equals(readFileSync(join(ROOT, 'btc_ltf_engine.mjs'))));
@@ -288,6 +293,7 @@ test('situs dirakit lengkap dan service worker distempel', () => {
     assert.equal(precache[0], './');
     for (const f of precache.slice(1)) assert.ok(existsSync(join(dir, f)), `${f} di daftar cache benar-benar ada`);
     assert.ok(!precache.includes('sw.js'));
+    assert.ok(!precache.some(f => f.startsWith('data/')), 'data selalu diambil dari jaringan dulu, tidak ikut cache aplikasi');
     for (const f of ['index.html', 'styles.css', 'js/main.js', 'engine/btc_ltf_engine.mjs', 'shims/node-fs.js']) assert.ok(precache.includes(f), `${f} ikut di-cache`);
 
     // Same sources -> same id, so an hourly data deploy does not make phones re-download the app.
@@ -642,4 +648,559 @@ test('derivatif: layar memakai bacaan perangkat dulu, lalu snapshot server', () 
     assert.equal(cold.options.expiries[0].code, 'SERVER');
     assert.equal(cold.loading, false);
   } finally { state.snap = before.snap; state.derivs = before.derivs; }
+});
+
+// ---------- Notifikasi: facts sheet, template rules, weekly map, history ----------
+const NOW = Date.parse('2026-12-15T03:04:00Z'); // Selasa 15 Des 2026, 10:04 WIB
+const DAY = 24 * H1;
+const BAD_TEXT = /undefined|NaN|null|Infinity|\[object|\$\d{1,3},\d{3}/; // also catches US-style "$45,245"
+
+let synCache = null;
+function synEngine() {
+  if (!synCache) {
+    const feeds = syntheticFeeds();
+    const out = evaluateLtfEngine(feeds);
+    synCache = { out, sigma: sigma4hBar(feeds, out, { atr, computeCalibratedProbabilities }).sigma, stats: stats24h(feeds.bars15m) };
+  }
+  return synCache;
+}
+
+// Public HTF output, with trigger prices placed around the given price.
+const htfFixture = px => ({
+  version: '2.10.0', generated_at_utc: '2026-12-15T03:02:00Z',
+  book_1_invest_v2: { target_btc_spot_pct: 45, regime: 'DEEP_VALUE', action: 'HOLD' },
+  book_2_trade_v2: { blended_v2_weight_pct: 0, action: 'FLAT_NO_TRADE' },
+  bear_market_radar: { score_0_100: 100, light: 'MERAH' },
+  combined_allocation_pct: { total_directional_crypto_pct: 22.5, total_cash_pct: 77.5 },
+  confluence_intelligence: {
+    us_spot_etf_flow: { ok: true, as_of: '2026-12-11', status: 'STRONG_INFLOW', sum_5d_m: 777.3 },
+    whale_flow_monitor: { cb_prem_1d_bps: -8.2, cb_prem_7d_bps: -5.9, cb_prem_live_bps: -10.7, cb_prem_live_usd: -48.7 },
+    fear_and_greed: { ok: true, value: 20, classification: 'Extreme Fear' },
+  },
+  options_and_smart_money_radar: { deribit_dvol_iv_pct: 69.3, deribit_put_call_oi: 0.821, deribit_otm_put_minus_call_skew_pts: 14.49, okx_retail_ls_ratio: 2.33, okx_retail_ls_180d_pct: 80.6 },
+  next_action_triggers_usd: {
+    invest_extreme_value_buy_60pct_usd: Math.round(px * 0.95),  // buy level still below the price
+    invest_deep_value_buy_45pct_usd: Math.round(px * 1.12),     // buy level already passed
+    invest_bull_reclaim_50pct_usd: Math.round(px * 1.10),       // reclaim level above the price
+    trade_tv1_first_step_20d_usd: Math.round(px * 1.30),        // too far to matter this week
+    carry_gate_min_gross_funding_pct: 3,                        // not a price
+  },
+});
+
+function derivsFixture(now) {
+  const row = (id, name, d) => ({ id, name, data: d && { funding_8h_pct: 0.002, oi_usd: 1e9, oi_btc: 20000, oi_24h_chg_pct: null, ls_ratio: null, vol_24h_usd: 1e9, at_ms: now - 60000, ...d } });
+  const rows = [
+    row('binance', 'Binance', null),
+    row('okx', 'OKX', { funding_8h_pct: -0.002, oi_usd: 3e9, oi_btc: 60000, oi_24h_chg_pct: -4, ls_ratio: 2.4 }),
+    row('bitget', 'Bitget', { funding_8h_pct: 0.004, oi_usd: 1e9, ls_ratio: 2.0 }),
+  ];
+  const t0 = Math.floor((now - 4 * DAY) / B8) * B8;
+  const n = Math.floor((now - t0) / B8) + 1;
+  return {
+    rows, totals: D.totals(rows.map(r => r.data)),
+    hist: { okx: { t0, r: Array(n).fill(0.01) }, bitget: { t0, r: Array(n).fill(0.02) } },
+    options: { at_ms: now, expiries: [
+      { code: '14DEC26', expiry_ms: Date.UTC(2026, 11, 14, 8), oi_btc: 1000, max_pain_usd: 60000, put_call_oi: 1 },
+      { code: '18DEC26', expiry_ms: Date.UTC(2026, 11, 18, 8), oi_btc: 32136.6, max_pain_usd: 61000, put_call_oi: 0.76 },
+      { code: '25DEC26', expiry_ms: Date.UTC(2026, 11, 25, 8), oi_btc: 90000, max_pain_usd: 62000, put_call_oi: 0.6 },
+    ] },
+  };
+}
+
+const microFixture = now => ({ at_ms: now - 2 * 60000, data: { cb_prem_bps: -6.4, cb_prem_usd: -29, okx_taker_1h_buy_m: 120, okx_taker_1h_sell_m: 100, binance_spot_delta_1h_btc: -210, okx_top_pos_ls_1h: 0.91, deribit_otm_skew_pts: 14.3, deribit_atm_iv_pct: 68 } });
+
+function facts({ now = NOW, price, htf, derivs, micro } = {}) {
+  const { out, sigma, stats } = synEngine();
+  const px = price ?? out.price_usd;
+  return B.buildFacts({
+    now, price: px, stats, ltf: out, sigma, prob: computeCalibratedProbabilities,
+    htf: htf === undefined ? htfFixture(px) : htf,
+    derivs: derivs === undefined ? derivsFixture(now) : derivs,
+    micro: micro === undefined ? microFixture(now) : micro,
+  });
+}
+
+// Sets the three Supertrend states, with each line on the correct side of the price.
+function setStruct(f, h1, h4, m30 = h1) {
+  const line = (dir, far) => f.price * (dir === 'DOWN' ? 1 + far : 1 - far);
+  f.st = { m30: { dir: m30, line: line(m30, 0.01) }, h1: { dir: h1, line: line(h1, 0.03) }, h4: { dir: h4, line: line(h4, 0.07) } };
+  return f;
+}
+
+// A facts sheet on which only the structure rule has something to say.
+function quiet(h1 = 'DOWN', h4 = 'DOWN', m30 = h1) {
+  const f = setStruct(facts({ htf: null, derivs: null, micro: null }), h1, h4, m30);
+  f.h1.chop = 'TRENDING_IMPULSE'; f.h1.squeeze = 'NORMAL'; f.h1.pos24 = 50; f.chg24 = 0;
+  return f;
+}
+const sides = f => { const s = B.signals(f); return { up: s.up.map(x => x.id), dn: s.dn.map(x => x.id), all: [...s.up, ...s.dn] }; };
+
+test('brief: lembar fakta memilih sumber yang paling baru dan tidak mengarang yang kosong', () => {
+  const { out, stats } = synEngine();
+  assert.equal(B.buildFacts({}), null, 'tanpa engine LTF tidak ada lembar fakta');
+
+  const f = facts();
+  assert.equal(f.price, out.price_usd);
+  assert.equal(f.bar_utc, out.decision_timestamp_utc);
+  assert.deepEqual([f.hi24, f.lo24], [stats.high_usd, stats.low_usd]);
+  assert.equal(f.st.h1.line, out.ltf_1h_hud.supertrend_line_usd);
+  assert.equal(f.lv.up48p75, out.calibrated_probability_hud.horizons.h48.upside_quantiles_usd.p75);
+  assert.equal(f.engineTouch.d7dn5, out.calibrated_probability_hud.horizons.d7.touch_down_prob_pct.minus_5pct);
+  assert.equal(f.touch(f.price * 1.05, 48), f.engineTouch.h48up5, 'peluang sentuh memakai fungsi engine yang sama');
+
+  // Coinbase premium: this device's reading, then the hourly snapshot, then the HTF engine.
+  assert.deepEqual([f.cb.bps, f.cb.src, f.cb.d1, f.cb.d7], [-6.4, 'snapshot', -8.2, -5.9]);
+  const live = facts({ micro: { ...microFixture(NOW), live: { bps: 3.1, usd: 14, at_ms: NOW } } });
+  assert.deepEqual([live.cb.bps, live.cb.src], [3.1, 'perangkat']);
+  const htfOnly = facts({ micro: null });
+  assert.deepEqual([htfOnly.cb.bps, htfOnly.cb.src], [-10.7, 'engine HTF']);
+  assert.equal(facts({ micro: null, htf: null }).cb, null);
+
+  // Hourly flow readings exist only when the hourly block does.
+  assert.deepEqual([f.taker.ratio, f.spotDelta, f.whale], [1.2, -210, 0.91]);
+  assert.deepEqual([htfOnly.taker, htfOnly.spotDelta, htfOnly.whale], [null, null, null]);
+  assert.equal(f.opt.skew, 14.3, 'skew per jam lebih baru dari angka engine HTF');
+  assert.equal(htfOnly.opt.skew, 14.49);
+
+  // Derivatives: only exchanges that answered; averages weighted by open interest.
+  assert.deepEqual([f.funding.n, f.funding.neg, f.funding.now], [2, 1, -0.0005]);
+  assert.equal(f.funding.yday, 0.0125, 'rata-rata kemarin = (0,01 × 3 + 0,02 × 1) ÷ 4');
+  assert.deepEqual([f.oi.usd, f.oi.chg24, f.oi.names, f.oi.n], [4e9, -4, ['OKX'], 2]);
+  assert.deepEqual([f.ls.ratio, f.ls.names, f.ls.okxPct180], [2.3, ['OKX', 'Bitget'], 80.6]);
+  const noDerivs = facts({ derivs: null });
+  assert.deepEqual([noDerivs.funding, noDerivs.oi], [null, null]);
+  assert.deepEqual([noDerivs.ls.ratio, noDerivs.ls.names], [2.33, ['OKX']], 'tanpa exchange, long/short dari engine HTF');
+  assert.deepEqual(f.opt.expiries.map(e => e.code), ['18DEC26', '25DEC26'], 'expiry yang sudah lewat tidak ikut');
+
+  // The place inside the 24h range follows the live price, not the last closed bar.
+  const mid = (stats.high_usd + stats.low_usd) / 2;
+  assert.equal(Math.round(facts({ price: mid }).h1.pos24), 50);
+  assert.equal(facts({ price: stats.low_usd * 0.99 }).h1.pos24, 0);
+  assert.equal(facts({ price: stats.high_usd * 1.01 }).h1.pos24, 100);
+
+  // HTF block carries percentages only.
+  assert.deepEqual([f.htf.trade.pct, f.htf.invest.pct, f.htf.bear.light, f.htf.etf.sum5], [0, 45, 'MERAH', 777.3]);
+  assert.equal(facts({ htf: null }).htf, null);
+});
+
+test('brief: tiap aturan template menyala tepat di ambangnya dan di sisi yang benar', () => {
+  // Structure: four combinations of 1H and 4H.
+  assert.deepEqual([sides(quiet('DOWN', 'DOWN')).up, sides(quiet('DOWN', 'DOWN')).dn], [[], ['struct']]);
+  assert.deepEqual([sides(quiet('UP', 'UP')).up, sides(quiet('UP', 'UP')).dn], [['struct'], []]);
+  assert.deepEqual([sides(quiet('UP', 'DOWN')).up, sides(quiet('UP', 'DOWN')).dn], [['struct'], ['struct4h']]);
+  assert.deepEqual([sides(quiet('DOWN', 'UP')).up, sides(quiet('DOWN', 'UP')).dn], [['struct4h'], ['struct']]);
+
+  const htf = extra => ({ etf: null, bear: null, triggers: {}, ...extra });
+  const fd = extra => ({ now: 0.002, yday: null, n: 4, neg: 0, per: [], ...extra });
+  const oi = chg24 => ({ usd: 4e9, chg24, names: ['OKX'], n: 2 });
+  const ls = (ratio, okxPct180 = null) => ({ ratio, names: ['OKX'], okxPct180 });
+  // [what changes, expected side ('up' | 'dn' | null), rule id]
+  const cases = [
+    [f => { f.cb = { bps: 5, usd: 22, d1: -8, d7: -6 }; }, 'up', 'cb'],
+    [f => { f.cb = { bps: -5, usd: -22, d1: -8, d7: -6 }; }, 'dn', 'cb'],
+    [f => { f.cb = { bps: 4.9, usd: 20, d1: -5, d7: -6 }; }, 'up', 'cb'],      // selling pressure eased
+    [f => { f.cb = { bps: 4.9, usd: 20, d1: -4.9, d7: -6 }; }, null, 'cb'],
+    [f => { f.cb = { bps: -4.9, usd: -20, d1: null, d7: null }; }, null, 'cb'],
+    [f => { f.spotDelta = 150; }, 'up', 'spotDelta'],
+    [f => { f.spotDelta = -150; }, 'dn', 'spotDelta'],
+    [f => { f.spotDelta = 149; }, null, 'spotDelta'],
+    [f => { f.taker = { ratio: 1.15 }; }, 'up', 'taker'],
+    [f => { f.taker = { ratio: 0.86 }; }, 'dn', 'taker'],
+    [f => { f.taker = { ratio: 0.9 }; }, null, 'taker'],
+    [f => { f.oi = oi(-2); f.chg24 = -1; }, 'up', 'oi'],                        // leverage flushed
+    [f => { f.oi = oi(2); f.chg24 = -1; }, 'dn', 'oi'],
+    [f => { f.oi = oi(2); f.chg24 = 1; }, 'dn', 'oi'],
+    [f => { f.oi = oi(-2); f.chg24 = 1; }, 'dn', 'oi'],
+    [f => { f.oi = oi(-1.9); f.chg24 = -3; }, null, 'oi'],
+    [f => { f.oi = oi(-5); f.chg24 = -0.9; }, null, 'oi'],
+    [f => { f.oi = oi(null); f.chg24 = -3; }, null, 'oi'],
+    [f => { f.funding = fd({ now: 0.03 }); }, 'dn', 'funding'],
+    [f => { f.funding = fd({ now: -0.01, neg: 4 }); }, 'up', 'funding'],
+    [f => { f.funding = fd({ now: 0.002, yday: 0.007 }); }, 'up', 'funding'],   // cooling
+    [f => { f.funding = fd({ now: 0.002, yday: 0.0069 }); }, null, 'funding'],
+    [f => { f.funding = fd({ now: 0.005 }); f.chg24 = -2; }, 'dn', 'funding'],  // longs not giving up
+    [f => { f.funding = fd({ now: 0.005 }); f.chg24 = -1.9; }, null, 'funding'],
+    [f => { f.funding = fd({ now: -0.001, neg: 2 }); }, 'up', 'funding'],
+    [f => { f.funding = fd({ now: -0.001, neg: 1 }); }, null, 'funding'],
+    [f => { f.ls = ls(2.0); }, 'dn', 'ls'],
+    [f => { f.ls = ls(1.5, 75); }, 'dn', 'ls'],
+    [f => { f.ls = ls(1.0); }, 'up', 'ls'],
+    [f => { f.ls = ls(1.5, 25); }, 'up', 'ls'],
+    [f => { f.ls = ls(1.5, 50); }, null, 'ls'],
+    [f => { f.whale = 1.0; }, 'up', 'whale'],
+    [f => { f.whale = 0.95; }, 'dn', 'whale'],
+    [f => { f.whale = 0.97; }, null, 'whale'],
+    [f => { f.opt.skew = 25; }, 'dn', 'skew'],
+    [f => { f.opt.skew = 8; }, 'dn', 'skew'],
+    [f => { f.opt.skew = 3; }, 'dn', 'skew'],
+    [f => { f.opt.skew = -3; }, 'up', 'skew'],
+    [f => { f.opt.skew = 2.9; }, null, 'skew'],
+    [f => { f.h1.chop = 'CHOP_NOISE'; f.h1.ker = 0.11; }, 'dn', 'chop'],
+    [f => { f.h1.squeeze = 'SQUEEZE_COIL'; f.h1.bbwPct = 12; }, 'dn', 'chop'],
+    [f => { f.h1.pos24 = 20; }, 'dn', 'range'],
+    [f => { f.h1.pos24 = 80; }, 'up', 'range'],
+    [f => { f.h1.pos24 = 21; }, null, 'range'],
+    [f => { f.htf = htf({ etf: { sum5: 300, asOf: '2026-12-11' } }); }, 'up', 'etf'],
+    [f => { f.htf = htf({ etf: { sum5: -300, asOf: '2026-12-11' } }); }, 'dn', 'etf'],
+    [f => { f.htf = htf({ etf: { sum5: 299, asOf: '2026-12-11' } }); }, null, 'etf'],
+    [f => { f.htf = htf({ bear: { score: 100, light: 'MERAH' } }); }, 'dn', 'bear'],
+    [f => { f.htf = htf({ bear: { score: 70, light: 'ORANYE' } }); }, 'dn', 'bear'],
+    [f => { f.htf = htf({ bear: { score: 20, light: 'HIJAU' } }); }, null, 'bear'],
+  ];
+  cases.forEach(([change, side, id], i) => {
+    const f = quiet(); change(f);
+    const s = sides(f);
+    assert.equal(s.up.includes(id), side === 'up', `kasus ${i + 1} (${id}): sisi pembeli`);
+    assert.equal(s.dn.includes(id), side === 'dn', `kasus ${i + 1} (${id}): sisi tekanan`);
+    for (const x of s.all) assert.ok(!BAD_TEXT.test(x.text), `kasus ${i + 1}: "${x.text}"`);
+  });
+  assert.equal(B.RULE_DOCS.length, 13, 'daftar aturan di layar');
+
+  // Wording that depends on a second number.
+  const text = (change, id) => { const f = quiet(); change(f); return B.plain(B.signals(f).dn.concat(B.signals(f).up).find(x => x.id === id).text); };
+  assert.match(text(f => { f.ls = ls(2.5); f.chg24 = -1; }, 'ls'), /^Ritel belum kapitulasi: long\/short akun 2,50 \(OKX\)\.$/);
+  assert.match(text(f => { f.ls = ls(2.5, 81); f.chg24 = 0.5; }, 'ls'), /^Ritel padat di sisi long: .*OKX lebih tinggi dari 81% hari dalam 180 hari terakhir\.$/);
+  assert.match(text(f => { f.opt.skew = 25; f.opt.dvol = 69.7; }, 'skew'), /^Opsi panik: skew put − call \+25,0 poin, DVOL 69,7\./);
+  assert.match(text(f => { f.cb = { bps: -9.3, usd: -42, d1: -8, d7: -5.9 }; }, 'cb'), /^Spot AS masih menjual: Coinbase Premium −9,3 bps \(−\$42\); rata-rata 7 hari −5,9 bps\.$/);
+  assert.match(text(f => { f.funding = fd({ now: -0.0006, n: 4, neg: 2 }); }, 'funding'), /^Funding condong negatif: rata-rata −0,0006% per 8 jam, negatif di 2 dari 4 exchange\./);
+
+  // The most important sentences come first.
+  const many = quiet();
+  many.htf = htf({ bear: { score: 100, light: 'MERAH' }, etf: { sum5: -500, asOf: '2026-12-11' } });
+  many.h1.pos24 = 5; many.whale = 0.9; many.cb = { bps: -9, usd: -40, d1: null, d7: null }; many.opt.skew = 30; many.ls = ls(2.6);
+  assert.deepEqual(sides(many).dn, ['struct', 'cb', 'ls', 'skew', 'whale', 'range', 'bear', 'etf']);
+});
+
+test('brief LTF: judul, kesimpulan, penentu dan sikap mengikuti struktur', () => {
+  assert.equal(B.ltfBrief(null), null);
+  const head = (h1, h4, m30) => B.ltfBrief(quiet(h1, h4, m30)).headline;
+  assert.equal(head('DOWN', 'DOWN', 'DOWN'), 'Tiga timeframe turun, tekanan masih utuh');
+  assert.equal(head('DOWN', 'DOWN', 'UP'), 'Pantulan 30m di dalam struktur turun');
+  assert.equal(head('UP', 'UP', 'UP'), 'Tiga timeframe naik, struktur intraday utuh');
+  assert.equal(head('UP', 'UP', 'DOWN'), 'Koreksi 30m di dalam struktur naik');
+  assert.equal(head('UP', 'DOWN'), '1H naik di dalam 4H turun: masih pantulan');
+  assert.equal(head('DOWN', 'UP'), '1H turun di dalam 4H naik: masih koreksi');
+
+  // Three timeframes down, nothing on the buyers' side.
+  const f = quiet();
+  const br = B.ltfBrief(f);
+  assert.deepEqual([br.kind, br.at_ms, br.price, br.bar_utc], ['ltf', NOW, f.price, f.bar_utc]);
+  assert.match(B.plain(br.lead), /^Harga 10:04 WIB: \$[\d.]+, 0,0% dalam 24 jam\. Rentang 24 jam \$[\d.]+ – \$[\d.]+; harga [+−][\d,]+% dari low dan [+−][\d,]+% dari high\.$/);
+  assert.match(B.plain(br.verdict), /^Tekanan masih dominan: 1H dan 4H turun\. Perlakukan kenaikan sebagai retest sampai 1H ST/);
+  assert.deepEqual([br.pros.title, br.pros.items.length, br.cons.title, br.cons.items.length], ['Belum ada tanda di sisi pembeli', 0, 'Satu rem yang masih menahan', 1]);
+  const [up, dn] = br.deciders;
+  assert.deepEqual([up.side, up.level, up.hours], ['up', f.st.h1.line, 24]);
+  const odds = F.pct(touchPct(computeCalibratedProbabilities, f.price, synEngine().sigma, f.st.h1.line, 24), 0, { sign: false });
+  assert.ok(B.plain(up.text).startsWith(`Close 1H > ${F.usd(f.st.h1.line)}: 1H ST balik naik`) && B.plain(up.text).endsWith(`Peluang tersentuh dalam 24 jam: ${odds}.`), up.text);
+  assert.ok(B.plain(up.text).includes(`${F.usd(f.st.h4.line)} (4H ST)`), 'ruang di atas menyebut 4H ST sebagai jangkar');
+  assert.equal(dn.side, 'dn');
+  assert.ok(dn.level < f.price && B.plain(dn.text).startsWith(`Close 1H < ${F.usd(dn.level)}`));
+  assert.match(B.plain(br.stance[0]), /^Jangan kejar pantulan selama harga di bawah 1H ST/);
+  assert.match(br.stance[1], /Data engine HTF belum tersedia.*bukan sinyal entry\.$/);
+
+  // 30m already up inside a falling structure: the 30m line is what decides the downside.
+  const bounce = quiet('DOWN', 'DOWN', 'UP');
+  assert.deepEqual(B.ltfBrief(bounce).deciders.map(d => [d.side, d.level]), [['up', bounce.st.h1.line], ['dn', bounce.st.m30.line]]);
+  // 1H up, 4H down: the 4H line above and the 1H line below.
+  const mixed = quiet('UP', 'DOWN');
+  assert.deepEqual(B.ltfBrief(mixed).deciders.map(d => [d.side, d.level, d.hours]), [['up', mixed.st.h4.line, 48], ['dn', mixed.st.h1.line, 24]]);
+  assert.match(B.plain(B.ltfBrief(mixed).verdict), /^Pantulan 1H sudah sah .* Ini lower high sampai ada 4H Close > \$/);
+  assert.match(B.plain(B.ltfBrief(quiet('UP', 'UP')).pros.title), /^Satu tanda kenaikan masih sehat$/);
+  assert.match(B.plain(B.ltfBrief(quiet('DOWN', 'UP')).verdict), /^Koreksi 1H di dalam 4H naik\./);
+
+  // Three buyer signs do not change the verdict while the structure is down.
+  const three = quiet(); three.whale = 1.2; three.spotDelta = 300; three.opt.skew = -5;
+  assert.match(B.ltfBrief(three).verdict, /^Ada tiga tanda pembeli, tetapi struktur BELUM berubah/);
+
+  // More sentences than fit: five shown, the rest kept for "Lihat N lainnya" and for the copied text.
+  const many = quiet();
+  many.htf = { etf: { sum5: -500, asOf: '2026-12-11' }, bear: { score: 100, light: 'MERAH' }, trade: { pct: 0, action: 'FLAT_NO_TRADE' }, invest: { pct: 22.5, regime: 'DEEP_VALUE' }, triggers: {} };
+  many.h1.pos24 = 5; many.whale = 0.9; many.cb = { bps: -9, usd: -40, d1: null, d7: null }; many.opt.skew = 30;
+  const long = B.ltfBrief(many);
+  assert.deepEqual([long.cons.title, long.cons.items.length, long.cons.more.length], ['Tujuh rem yang masih menahan', 5, 2]);
+  const txt = B.briefText(long);
+  for (const part of [long.headline.toUpperCase(), 'Kesimpulan: ', '1. Belum ada tanda di sisi pembeli', '• Tidak ada data yang melewati ambang di sisi pembeli.', '2. Tujuh rem yang masih menahan', 'Penentu berikutnya', 'Sikap paling aman', 'Buku Trade: 0% BTC', 'Buku Invest: 22,5% BTC', 'Bear Radar: 100 · Merah', 'bukan nasihat keuangan']) {
+    assert.ok(txt.includes(part), `teks salin memuat "${part}"`);
+  }
+  assert.equal(txt.split('\n').filter(l => l.startsWith('• ')).length, 1 + 7 + 2 + 2, 'semua kalimat ikut di teks salin');
+  assert.ok(!txt.includes('**') && B.briefText(long, { bold: true }).includes('**'));
+  assert.ok(!BAD_TEXT.test(txt), txt);
+  assert.equal(B.briefText(null), '');
+
+  // Written for a trigger: the headline names it, the opening carries its detail.
+  const trig = B.ltfBrief(f, { triggers: [
+    { key: 'H1_ST_FLIP_DOWN', title: '1H ST FLIP DOWN', detail: 'Close 1H $45.245 | Garis 1H ST: $46.939' },
+    { key: 'DONCHIAN_24H_BREAKDOWN', title: 'Jebol 24H Low', detail: 'x' },
+  ] });
+  assert.equal(trig.headline, `1H Supertrend berbalik turun di ${F.usd(f.st.h1.line)}`);
+  assert.ok(trig.lead.startsWith('Pemicu: Close 1H $45.245 | Garis 1H ST: $46.939. Pemicu lain pada bar yang sama: Support 24 jam jebol. Harga '), trig.lead);
+  assert.equal(B.ltfBrief(f, { triggers: [{ key: 'LVL_DN_PUT_WALL', title: 'Jebol Bawah: Put Wall ($43,0k)' }] }).headline, 'Jebol Bawah: Put Wall ($43,0k)');
+  assert.equal(B.cleanTitle('🔴 1H ST FLIP DOWN (Selaras 4H BEAR!)'), '1H ST FLIP DOWN (Selaras 4H BEAR!)');
+  assert.equal(B.cleanTitle('📉 Jebol 24H Low ($45,050)'), 'Jebol 24H Low ($45.050)');
+});
+
+test('kalender: isi yang rusak dibuang, file bawaan valid', () => {
+  const evs = B.calendarEvents({ acara: [
+    { tanggal: '2026-12-15', jam_wib: '8.30', nama: ' US PPI ', konsensus: ' +0,2% ', dampak: 'tinggi', arah: 'tinggi_turun', catatan: '' },
+    { tanggal: '2026-12-16', nama: 'Tanpa jam', dampak: 'heboh', arah: 'naik' },
+    { tanggal: '16-12-2026', nama: 'Tanggal salah' },
+    { tanggal: '2026-12-17', nama: '   ' },
+    null, 'teks',
+  ] });
+  assert.deepEqual(evs, [
+    { date: '2026-12-15', time: '08:30', name: 'US PPI', consensus: '+0,2%', impact: 'tinggi', dir: 'tinggi_turun', note: null },
+    { date: '2026-12-16', time: null, name: 'Tanpa jam', consensus: null, impact: 'sedang', dir: null, note: null },
+  ]);
+  assert.deepEqual([B.calendarEvents(null), B.calendarEvents({ acara: 'x' })], [[], []]);
+
+  const cal = JSON.parse(readFileSync(join(ROOT, 'app/data/calendar.json'), 'utf8'));
+  assert.match(cal.diperbarui, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(typeof cal.sumber === 'string' && cal.sumber.length > 10, 'asal jadwal ditulis');
+  assert.equal(B.calendarEvents(cal).length, cal.acara.length, 'semua acara di file terbaca');
+  for (const e of cal.acara) {
+    assert.ok(['tinggi', 'sedang', 'rendah'].includes(e.dampak), `${e.nama}: dampak`);
+    assert.ok(e.arah == null || ['tinggi_turun', 'tinggi_naik', 'ketat_turun'].includes(e.arah), `${e.nama}: arah`);
+    assert.ok(e.jam_wib == null || /^\d{2}:\d{2}$/.test(e.jam_wib), `${e.nama}: jam`);
+  }
+});
+
+test('peta mingguan: hari, acara, level dan peluang', () => {
+  const cal = JSON.parse(readFileSync(join(ROOT, 'app/data/calendar.json'), 'utf8'));
+  cal.acara = [ // the week of 15 Dec 2026, fixed here so that editing the shipped file does not break the test
+    { tanggal: '2026-12-15', jam_wib: '20:30', nama: 'US PPI November', konsensus: 'headline −0,2%', dampak: 'tinggi', arah: 'tinggi_turun' },
+    { tanggal: '2026-12-16', jam_wib: '21:45', nama: 'US Flash PMI', dampak: 'sedang', arah: null },
+    { tanggal: '2026-12-16', jam_wib: '20:30', nama: 'US Retail Sales', konsensus: '0,0%', dampak: 'tinggi', arah: null },
+    { tanggal: '2026-12-18', jam_wib: '10:00', nama: 'Keputusan suku bunga BoJ', dampak: 'tinggi', arah: 'ketat_turun', catatan: 'Jam perkiraan.' },
+    { tanggal: '2026-12-18', nama: 'Triple Witching AS', dampak: 'sedang', arah: null },
+    { tanggal: '2026-12-23', jam_wib: '20:30', nama: 'US PCE', dampak: 'tinggi', arah: 'tinggi_turun' },
+  ];
+  assert.equal(B.weeklyMap(null, cal), null);
+  assert.equal(B.weekStart(NOW), '2026-12-14');
+
+  const f = setStruct(facts(), 'DOWN', 'DOWN');
+  const map = B.weeklyMap(f, cal);
+  assert.equal(map.title, 'Peta pergerakan sisa minggu ini (Selasa 15 Des → Minggu 20 Des, WIB)');
+  assert.deepEqual(map.days.map(d => d.label), ['Selasa (15 Des, hari ini)', 'Rabu (16 Des)', 'Kamis (17 Des)', 'Jumat (18 Des)', 'Sabtu–Minggu (19–20 Des)']);
+  assert.deepEqual(map.days.map(d => d.items.length), [1, 2, 0, 3, 0]);
+  assert.deepEqual(map.days.map(d => d.climax), [false, false, false, true, false], 'Jumat paling padat');
+  assert.equal(map.calendar.count, 5, 'acara 23 Des di luar minggu ini');
+
+  const plainHead = it => B.plain(it.head);
+  assert.equal(plainHead(map.days[0].items[0]), 'US PPI November (20:30 WIB), konsensus headline −0,2%');
+  assert.deepEqual(map.days[0].items[0].lines, ['Di atas konsensus → jalur bawah. Di bawah atau sama dengan konsensus → jalur atas.']);
+  assert.deepEqual(map.days[1].items.map(plainHead), ['US Retail Sales (20:30 WIB), konsensus 0,0%', 'US Flash PMI (21:45 WIB)'], 'urut jam');
+  assert.deepEqual(map.days[3].items.map(plainHead), ['Keputusan suku bunga BoJ (10:00 WIB)', 'Triple Witching AS', 'Expiry opsi Deribit 18DEC26 (15:00 WIB)']);
+  assert.deepEqual(map.days[3].items[0].lines, ['Nada ketat (hawkish) → jalur bawah. Nada longgar (dovish) → jalur atas.', 'Jam perkiraan.']);
+  assert.match(B.plain(map.days[3].items[2].lines[0]), /^Max pain \$61\.000 \([+−][\d,]+% dari harga\), put\/call OI 0,76, open interest 32\.137 BTC\.$/);
+
+  // Days that end within 48 hours speak in 48-hour levels, later days in 7-day levels.
+  assert.deepEqual(map.days.map(d => d.paths?.horizon ?? null), ['level 48 jam', 'level 48 jam', null, 'level 7 hari', null]);
+  assert.match(B.plain(map.days[0].paths.up), /^Jalur atas: .* Selama belum ada 4H Close > \$[\d.]+, kenaikan masih lower high\.$/);
+  assert.match(B.plain(map.days[3].paths.up), /^Jalur atas: \$[\d.]+ \(7D UP Median\) hingga \$[\d.]+ \(7D UP p75\)\./);
+  assert.match(B.plain(map.days[3].paths.dn), /^Jalur bawah: \$[\d.]+ \(7D DD Median\) hingga \$[\d.]+ \(7D DD p75\)\.$/);
+
+  // Which level is reached first: the engine's race, shown as two shares of 100.
+  const race = raceFirst(computeCalibratedProbabilities, f.price, synEngine().sigma, f.st.h4.line, f.lv.dd48p75);
+  assert.deepEqual([map.paths.up.pct, map.paths.dn.pct], [Math.round(race.up), 100 - Math.round(race.up)]);
+  assert.ok(B.plain(map.paths.up.text).startsWith(`${F.usd(f.st.h4.line)} (4H ST) tersentuh lebih dulu; tekanan 4H baru gugur`));
+
+  // Key levels: highest first, the price in its place, the engine's own 7-day odds.
+  const prices = map.levels.map(l => l.price);
+  assert.deepEqual(prices, [...prices].sort((a, c) => c - a));
+  assert.equal(map.levels.filter(l => l.now).length, 1);
+  assert.equal(map.levels.find(l => l.now).price, f.price);
+  const names = map.levels.map(l => l.name);
+  for (const need of ['4H ST', '1H ST', '48H DD p75', '7D UP p75', 'Max pain 18DEC26', 'Invest: beli ekstrem 60% (MVRV < 0,85)', 'Invest: reclaim bull 50% (SMA200 1D +3%)']) assert.ok(names.includes(need), need);
+  assert.ok(!names.includes('Invest: beli siklus 45% (MVRV < 1,00)'), 'pemicu beli yang sudah terlewati tidak ditulis sebagai pemicu di atas');
+  assert.ok(!names.some(n => /tv1|TV1/.test(n)), 'pemicu yang lebih jauh dari 15% tidak ikut');
+  for (const l of map.levels.filter(l => !l.now)) {
+    assert.equal(l.touch7, touchPct(computeCalibratedProbabilities, f.price, synEngine().sigma, l.price, 168), l.name);
+    assert.ok(Math.abs(l.dist - ((l.price / f.price) - 1) * 100) < 1e-9);
+  }
+  assert.match(B.plain(map.stance.at(-1)), /^Pemicu Invest berikutnya di bawah harga: beli ekstrem 60% \(MVRV < 0,85\) di \$[\d.]+ \(−5,0%\)\.$/);
+  assert.match(B.plain(map.calib), /^Kalibrasi engine LTF dari close 1H \$[\d.]+: peluang menyentuh −5% .* dalam 7 hari \d+%, dan menyentuh \+5% .* dalam 48 jam \d+%\. Volatilitas tahunan dari ATR 4H: [\d,]+%\.$/);
+
+  const txt = B.briefText(map);
+  for (const part of [map.title.toUpperCase(), '4. Jumat (18 Des) — HARI PALING PADAT', '5. Sabtu–Minggu (19–20 Des)', '• Tidak ada acara di kalender.', 'Mana yang tersentuh dulu (hitungan engine)', 'Aksi resmi mesin', 'Level kunci', '— Harga sekarang']) {
+    assert.ok(txt.includes(part), `teks salin memuat "${part}"`);
+  }
+  assert.ok(!txt.includes('**') && !BAD_TEXT.test(txt), txt);
+
+  // Monday: the whole week. Sunday: through the next Sunday.
+  const monday = B.weeklyMap(f, cal, { now: Date.parse('2026-12-14T01:00:00Z') });
+  assert.equal(monday.title, 'Peta pergerakan minggu ini (Senin 14 Des → Minggu 20 Des, WIB)');
+  assert.equal(monday.days[0].label, 'Senin (14 Des, hari ini)');
+  const sunday = B.weeklyMap(f, cal, { now: Date.parse('2026-12-20T05:00:00Z') });
+  assert.equal(sunday.title, 'Peta pergerakan sisa minggu ini (Minggu 20 Des → Minggu 27 Des, WIB)');
+  assert.ok(sunday.days.some(d => d.items.some(it => it.head.startsWith('US PCE'))));
+  // Just after midnight WIB the day has already changed, although it is still the day before in UTC.
+  assert.equal(B.weeklyMap(f, cal, { now: Date.parse('2026-12-15T17:30:00Z') }).days[0].label, 'Rabu (16 Des, hari ini)');
+
+  // Empty calendar: one collapsed entry, no busiest day; a week that crosses into a new month.
+  const empty = B.weeklyMap(facts({ derivs: null }), { acara: [] });
+  assert.deepEqual(empty.days.map(d => [d.label, d.climax, d.paths]), [['Selasa–Minggu (15–20 Des)', false, null]]);
+  assert.equal(empty.calendar.count, 0);
+  const newYear = B.weeklyMap(facts({ derivs: null, now: Date.parse('2026-12-29T03:00:00Z') }), { acara: [] });
+  assert.equal(newYear.days[0].label, 'Selasa–Minggu (29 Des–3 Jan)');
+  assert.equal(newYear.title, 'Peta pergerakan sisa minggu ini (Selasa 29 Des → Minggu 3 Jan, WIB)');
+
+  // 4H up: the level above is the 48H p75, with no "lower high" caveat.
+  const upMap = B.weeklyMap(setStruct(facts(), 'UP', 'UP'), cal);
+  assert.ok(B.plain(upMap.paths.up.text).endsWith('(48H UP p75) tersentuh lebih dulu'));
+  assert.ok(!B.plain(upMap.days[0].paths.up).includes('lower high'));
+});
+
+test('salin untuk Gemini: instruksi, lembar fakta lengkap dan draf', () => {
+  const cal = { diperbarui: '2026-12-15', acara: [{ tanggal: '2026-12-15', jam_wib: '20:30', nama: 'US PPI November', konsensus: '+0,2%', dampak: 'tinggi', arah: 'tinggi_turun' }] };
+  const f = setStruct(facts(), 'DOWN', 'DOWN');
+  const sheet = B.factsText(f);
+  for (const part of ['Waktu lembar fakta: 15 Des 2026', '[Harga]', '[Struktur engine LTF (Supertrend 10,3)]', '- 1H ST: TURUN di $', '[Level dan peluang engine LTF]', '- 48H DD p75: $', '[Spot dan mikrostruktur]', '- Coinbase Premium: −6,4 bps (−29 USD) · snapshot 10:02 WIB · rata-rata kemarin −8,2 bps · rata-rata 7 hari −5,9 bps', '- Spot Binance taker beli − jual, 1H terakhir: −210 BTC', '- OKX kontrak taker beli ÷ jual, 1H terakhir: 1,20', '[Derivatif]', '- Funding rata-rata tertimbang OI: −0,0005% per 8 jam (rata-rata kemarin +0,0125%)', '- Funding per exchange: OKX −0,0020% · Bitget +0,0040%', '- Long/short akun: 2,30 (OKX dan Bitget); OKX persentil 81 dari 180 hari', '[Opsi Deribit]', '- Skew put − call (OTM, 14–45 hari): +14,3 poin', '- Expiry 18DEC26 (18 Des, 15:00 WIB): max pain $61.000, put/call 0,76, OI 32.137 BTC', '[Engine HTF v2.10.0 (keputusan posisi ada di sini)]', '- Buku Trade: 0% BTC', '- Buku Invest: 45% BTC', '- Alokasi gabungan: 22,5% kripto, 77,5% kas', '- Bear Radar: 100 dari 100 · Merah', '- ETF spot AS, arus 5 hari: +$777 jt (data 2026-12-11)']) {
+    assert.ok(sheet.includes(part), `lembar fakta memuat "${part}"\n${sheet}`);
+  }
+  assert.ok(!BAD_TEXT.test(sheet), sheet);
+  assert.ok(!/capital|modal/i.test(sheet), 'lembar fakta tidak membawa modal');
+  // Missing sources leave their lines out instead of printing blanks.
+  const bare = B.factsText(setStruct(facts({ htf: null, derivs: null, micro: null }), 'UP', 'UP'));
+  assert.ok(!BAD_TEXT.test(bare) && !bare.includes('Engine HTF') && !bare.includes('Coinbase') && !bare.includes('Funding'), bare);
+  assert.equal(B.factsText(null), '');
+
+  const br = B.ltfBrief(f);
+  const prompt = B.geminiPrompt('ltf', f, br, cal);
+  assert.ok(prompt.startsWith('Kamu analis mikrostruktur BTC. Tulis BRIEF LTF dari lembar fakta di bawah.'));
+  for (const part of ['Jangan mengarang angka, level, berita, atau jadwal.', 'jangan mengubah tulisan ini menjadi sinyal entry', 'penilaian, tidak dikalibrasi', 'LEMBAR FAKTA\n' + sheet, 'DRAF TEMPLATE', B.briefText(br)]) assert.ok(prompt.includes(part), part);
+  assert.ok(!prompt.includes('KALENDER') && !prompt.includes('**'));
+
+  const map = B.weeklyMap(f, cal);
+  const weekly = B.geminiPrompt('weekly', f, map, cal);
+  assert.ok(weekly.startsWith('Kamu analis pasar BTC. Tulis PETA MINGGUAN'));
+  for (const part of ['KALENDER (diisi manual, belum tentu lengkap) — diperbarui 2026-12-15', '- 2026-12-15 20:30 WIB: US PPI November (konsensus +0,2%) · dampak tinggi', 'LEMBAR FAKTA\n' + sheet, B.briefText(map)]) assert.ok(weekly.includes(part), part);
+  assert.ok(B.geminiPrompt('weekly', f, map, { acara: [] }).includes('- (kosong)'));
+  assert.deepEqual([B.geminiPrompt('ltf', null, br), B.geminiPrompt('ltf', f, null)], ['', '']);
+});
+
+test('riwayat pemicu: aturan dan jeda sama dengan alert Telegram', () => {
+  const eng = synEngine().out;
+  const f = facts();
+  const micro = { live_spot_usd: eng.price_usd + 12, cb_prem_bps: -3, deribit_otm_skew_pts: 12, okx_top_pos_ls_1h: 0.9, closed_1h_bars: [] };
+  const hourLater = e => ({ ...e, decision_timestamp_utc: new Date(Date.parse(e.decision_timestamp_utc) + H1).toISOString() });
+  const alert = { key: 'H1_ST_FLIP_DOWN', severity: 'HIGH', title: '🔴 1H ST FLIP DOWN (Selaras 4H BEAR!)', detail: 'Close 1H $45,245 | Garis 1H ST: $46,939' };
+  let calls = [];
+  const fire = list => args => { calls.push(args); return list; };
+
+  // First run, nothing published yet: the state is recorded, nothing is reported.
+  const first = advanceBriefs({ prev: null, eng, micro, facts: f, nowMs: NOW, evaluate: fire([alert]) });
+  assert.equal(calls.length, 0, 'kondisi yang sudah lama benar tidak dilaporkan sebagai berita');
+  assert.deepEqual([first.schema, first.items, first.new_count, first.updated_utc], [BRIEFS_SCHEMA, [], 0, '2026-12-15T03:04:00Z']);
+  assert.deepEqual(first.state, {
+    last_bar_utc: eng.decision_timestamp_utc, last_price_usd: micro.live_spot_usd,
+    last_1h_st_dir: eng.ltf_1h_hud.supertrend_10_3_dir, last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
+    last_cb_prem_bps: -3, last_skew_pts: 12, last_top_pos_ls: 0.9, last_fired_ms: {},
+  });
+  // A file in an unknown format is treated the same way.
+  assert.deepEqual(advanceBriefs({ prev: { schema: 99, items: [{ id: 'x' }], state: {} }, eng, micro, facts: f, nowMs: NOW, evaluate: fire([alert]) }).items, []);
+  assert.equal(calls.length, 0);
+
+  // The same closed bar again: not checked twice.
+  assert.equal(advanceBriefs({ prev: first, eng, micro, facts: f, nowMs: NOW + 60000, evaluate: fire([alert]) }).new_count, 0);
+  assert.equal(calls.length, 0);
+
+  // A new bar: the rules run on the carried state; a trigger is stored with its brief.
+  const eng2 = hourLater(eng), levels = parseWatchLevels('43000:Put Wall:DN');
+  const second = advanceBriefs({ prev: first, eng: eng2, prev4hEng: eng, micro, facts: f, nowMs: NOW + H1, watchLevels: levels, cooldownHours: 4, evaluate: fire([alert]) });
+  assert.equal(calls.length, 1);
+  assert.deepEqual([calls[0].state, calls[0].eng, calls[0].prev4hEng, calls[0].micro, calls[0].watchLevels, calls[0].cooldownHours, calls[0].nowMs], [first.state, eng2, eng, micro, levels, 4, NOW + H1]);
+  assert.deepEqual([second.new_count, second.items.length], [1, 1]);
+  const item = second.items[0];
+  assert.deepEqual([item.id, item.at_ms, item.bar_utc], [eng2.decision_timestamp_utc, NOW + H1, eng2.decision_timestamp_utc]);
+  assert.deepEqual(item.triggers, [{ key: 'H1_ST_FLIP_DOWN', severity: 'HIGH', title: '1H ST FLIP DOWN (Selaras 4H BEAR!)', detail: 'Close 1H $45.245 | Garis 1H ST: $46.939' }]);
+  assert.equal(item.brief.headline, `1H Supertrend berbalik turun di ${F.usd(f.st.h1.line)}`);
+  assert.ok(item.brief.lead.startsWith('Pemicu: Close 1H $45.245 | Garis 1H ST: $46.939. Harga '));
+  assert.deepEqual(second.state.last_fired_ms, { H1_ST_FLIP_DOWN: NOW + H1 });
+  assert.equal(second.state.last_bar_utc, eng2.decision_timestamp_utc);
+  assert.ok(!BAD_TEXT.test(B.briefText(item.brief)));
+  JSON.parse(JSON.stringify(second)); // the file content survives a round trip
+
+  // A quiet bar keeps the history; the newest 30 are kept; week-old cooldown marks are dropped.
+  calls = [];
+  const eng3 = hourLater(eng2);
+  const quietRun = advanceBriefs({ prev: second, eng: eng3, micro, facts: f, nowMs: NOW + 2 * H1, evaluate: fire([]) });
+  assert.deepEqual([quietRun.new_count, quietRun.items, quietRun.state.last_fired_ms], [0, second.items, second.state.last_fired_ms]);
+  const full = { ...second, items: Array.from({ length: 30 }, (_, i) => ({ id: 'lama-' + i })), state: { ...second.state, last_fired_ms: { TUA: NOW - 8 * DAY, BARU: NOW - DAY } } };
+  const capped = advanceBriefs({ prev: full, eng: eng3, micro, facts: f, nowMs: NOW + 2 * H1, evaluate: fire([alert]) });
+  assert.deepEqual([capped.items.length, capped.items[0].id, capped.items[1].id, capped.items.at(-1).id], [30, eng3.decision_timestamp_utc, 'lama-0', 'lama-28']);
+  assert.deepEqual(capped.state.last_fired_ms, { BARU: NOW - DAY, H1_ST_FLIP_DOWN: NOW + 2 * H1 });
+
+  // With the alert's real rules: a 1H Supertrend that differs from the stored state is a flip,
+  // and the 6-hour pause keeps the same trigger from repeating.
+  const dir = eng.ltf_1h_hud.supertrend_10_3_dir, other = dir === 'UP' ? 'DOWN' : 'UP', key = `H1_ST_FLIP_${dir}`;
+  const stale = { ...first, state: { ...first.state, last_1h_st_dir: other } };
+  const real = advanceBriefs({ prev: stale, eng: eng2, micro, facts: f, nowMs: NOW + H1 });
+  assert.ok(real.items[0].triggers.some(t => t.key === key), JSON.stringify(real.items[0]?.triggers));
+  assert.equal(real.state.last_1h_st_dir, dir);
+  assert.equal(real.state.last_fired_ms[key], NOW + H1);
+  assert.deepEqual([real.new_count, real.items.length], [1, 1]);
+  const steady = advanceBriefs({ prev: real, eng: eng3, micro, facts: f, nowMs: NOW + 2 * H1 });
+  assert.deepEqual([steady.new_count, steady.items.length], [0, 1], 'arah tidak berubah: tidak ada pemicu baru');
+  const flippedBack = { ...real, state: { ...real.state, last_1h_st_dir: other } };
+  const again = advanceBriefs({ prev: flippedBack, eng: eng3, micro, facts: f, nowMs: NOW + 2 * H1 });
+  assert.deepEqual([again.new_count, again.items.length], [0, 1], 'pemicu yang sama ditahan selama jeda 6 jam');
+  const later = advanceBriefs({ prev: flippedBack, eng: eng3, micro, facts: f, nowMs: NOW + 8 * H1 });
+  assert.deepEqual([later.new_count, later.items.length, later.items[0].id], [1, 2, eng3.decision_timestamp_utc], 'setelah jeda lewat, pemicu boleh muncul lagi');
+  assert.ok(later.items[0].triggers.some(t => t.key === key));
+});
+
+test('level pantauan dibaca dengan format yang sama dengan alert', () => {
+  assert.deepEqual(parseWatchLevels('43000:Put Wall #2:DN, 47500::up ,45000:Pivot:wick,abc:x,-5,'), [
+    { price: 43000, id: 'PUT_WALL_2', label: 'Put Wall #2', wickAlert: false, side: 'DN' },
+    { price: 47500, id: 'LVL_47500', label: '$47,500', wickAlert: false, side: 'UP' },
+    { price: 45000, id: 'PIVOT', label: 'Pivot', wickAlert: true, side: 'BOTH' },
+  ]);
+  assert.deepEqual([parseWatchLevels(''), parseWatchLevels(undefined)], [[], []]);
+});
+
+test('premium Coinbase dan umur data di layar Notifikasi', () => {
+  assert.deepEqual(premium('45210.5', '45250.00', 7), { bps: -8.7, usd: -39.5, at_ms: 7 });
+  assert.deepEqual(premium(45295.25, 45250, 7), { bps: 10, usd: 45.3, at_ms: 7 });
+  assert.deepEqual([premium(null, 45250), premium(45250, 0), premium('x', 'y')], [null, null, null]);
+
+  const { out, sigma, stats } = synEngine();
+  const before = { snap: state.snap, ltfLive: state.ltfLive, ticker: state.ticker, notif: state.notif, derivs: state.derivs, engine: state.engine };
+  const micro = ageMin => ({ ok: true, at_utc: new Date(NOW - ageMin * 60000).toISOString(), data: microFixture(NOW).data });
+  try {
+    state.snap = null; state.ltfLive = null;
+    assert.equal(factsNow(NOW), null, 'tanpa engine LTF tidak ada tulisan');
+
+    state.snap = { ltf: { data: out, sigma_4h_bar: sigma, sigma_exact: true, fresh: true }, price: { stats_24h: stats }, htf: { data: htfFixture(out.price_usd) }, micro: micro(30), derivs: null };
+    state.ticker = { price: out.price_usd * 1.004, change_pct: -1.25 };
+    state.notif = { ...before.notif, cb: { bps: 2.2, usd: 10, at_ms: NOW - 60000 } };
+    state.derivs = { cur: null, hist: {}, options: null, status: 'idle' };
+    state.engine = { computeCalibratedProbabilities };
+    const f = factsNow(NOW);
+    assert.deepEqual([f.price, f.chg24], [state.ticker.price, -1.25], 'harga dan perubahan 24 jam dari harga langsung');
+    assert.deepEqual([f.cb.bps, f.cb.src, f.whale], [2.2, 'perangkat', 0.91]);
+    assert.deepEqual(f.meta, { ltfOrigin: 'snapshot', priceKind: 'live', hourlyFresh: true, microAt: NOW - 30 * 60000, cbLive: true, derivsLive: false });
+    assert.ok(f.touch(f.price * 1.03, 24) > 0);
+
+    // A device reading older than 5 minutes gives way to the hourly snapshot.
+    state.notif = { ...state.notif, cb: { bps: 2.2, usd: 10, at_ms: NOW - 6 * 60000 } };
+    assert.deepEqual([factsNow(NOW).cb.bps, factsNow(NOW).cb.src, factsNow(NOW).meta.cbLive], [-6.4, 'snapshot', false]);
+
+    // "Last hour" readings older than 90 minutes are not presented as current.
+    state.snap = { ...state.snap, micro: micro(91) };
+    const old = factsNow(NOW);
+    assert.deepEqual([old.whale, old.taker, old.spotDelta, old.meta.hourlyFresh], [null, null, null, false]);
+    assert.deepEqual([old.cb.bps, old.cb.src], [-10.7, 'engine HTF']);
+    assert.equal(old.opt.skew, 14.49, 'skew kembali ke angka engine HTF');
+
+    // No price feed: the last closed 15m bar.
+    state.ticker = null;
+    assert.deepEqual([factsNow(NOW).price, factsNow(NOW).meta.priceKind, factsNow(NOW).chg24], [stats.last_usd, 'close15m', stats.change_pct]);
+  } finally { Object.assign(state, before); }
+});
+
+test('layar Notifikasi: lima tab, dan build memakai pengaturan alert yang sama', () => {
+  const html = readFileSync(join(ROOT, 'app/index.html'), 'utf8');
+  assert.deepEqual([...html.matchAll(/data-route="([a-z]+)"/g)].map(m => m[1]), ['ringkasan', 'derivatif', 'htf', 'ltf', 'notifikasi']);
+  const workflow = readFileSync(join(ROOT, '.github/workflows/dashboard.yml'), 'utf8');
+  assert.ok(workflow.includes('LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS') && workflow.includes('LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS'), 'build memakai pengaturan alert yang sama');
 });

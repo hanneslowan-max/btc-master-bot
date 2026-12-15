@@ -32,6 +32,7 @@ main:focus { outline: none; }
 .tabs { display: flex; gap: 4px; }
 .tabs a { padding: 12px 14px; color: #b4b4b4; }
 .tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--series-1); }
+.tab-short { display: none; }
 .top-meta { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .updated { font-size: 12px; color: var(--ink-2); }
 .updated.stale { color: var(--warning); }
@@ -106,6 +107,40 @@ main { max-width: 1376px; margin: 0 auto; padding: 24px 32px 32px; display: flex
 .segctl button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); font-weight: 600; }
 .tableview summary { cursor: pointer; padding: 6px 0; font-size: 12px; color: var(--link); }
 
+/* ---------- Notifikasi: written briefs ---------- */
+.segctl-page { align-self: flex-start; }
+.segctl-page button { min-height: 40px; padding: 0 16px; font-size: 13px; }
+.col { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.col > .card { flex: none; }
+.brief > .card-head h2 { font-size: 18px; line-height: 1.3; }
+.brief h3 { margin-top: 4px; font-size: 14px; }
+.brief-lead, .brief-verdict, .path { font-size: 14px; color: var(--ink-mid); }
+.brief-verdict { padding: 12px 14px; background: var(--surface-2); border-radius: 8px; color: var(--ink); }
+.brief-list { display: flex; flex-direction: column; gap: 8px; padding-left: 18px; list-style: disc; font-size: 14px; color: var(--ink-mid); }
+.brief-list strong, .brief-lead strong, .path strong { color: var(--ink); font-weight: 600; }
+.brief-list .line { display: block; margin-top: 2px; font-size: 13px; }
+.brief-list.plain { padding-left: 0; list-style: none; }
+.brief-list.plain li { display: flex; align-items: baseline; gap: 8px; }
+.copy { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.actions .more { padding: 10px 0; }
+.btn { appearance: none; align-self: flex-start; min-height: 40px; padding: 0 14px; background: transparent; color: var(--ink); border: 1px solid var(--line-strong);
+  border-radius: 8px; font: inherit; font-weight: 500; cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+.btn-primary { background: var(--series-1); border-color: var(--series-1); color: #06101c; font-weight: 600; }
+.btn-primary:hover { background: #5aa4f1; }
+.copybox { display: block; width: 100%; margin-top: 6px; padding: 10px; background: var(--bar); color: var(--ink); border: 1px solid var(--line-strong);
+  border-radius: 8px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.day { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.day-head h3 { margin: 0; }
+.hist-item { border-top: 1px solid var(--line-soft); }
+.hist-item:first-child { border-top: 0; }
+.hist-item summary { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 12px 0; cursor: pointer; font-size: 14px; }
+.hist-when { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hist-what { font-weight: 500; }
+.hist-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 16px; }
+
 /* ---------- Hero ---------- */
 .card.hero { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 20px 32px; }
 .hero-left { flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; }
@@ -179,7 +214,9 @@ main { max-width: 1376px; margin: 0 auto; padding: 24px 32px 32px; display: flex
   .top-meta { gap: 4px 10px; }
   .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; gap: 0; background: var(--bar); border-top: 1px solid var(--line);
     padding-bottom: env(safe-area-inset-bottom); }
-  .tabs a { flex: 1; padding: 14px 4px; text-align: center; font-size: 13px; }
+  .tabs a { flex: 1; padding: 14px 2px; text-align: center; font-size: 13px; white-space: nowrap; }
+  .tab-long { display: none; }
+  .tab-short { display: inline; }
   .tabs a[aria-current="page"] { box-shadow: inset 0 2px 0 var(--series-1); }
   main { padding: 16px 16px 24px; }
   .foot { padding: 0 16px calc(84px + env(safe-area-inset-bottom)); }

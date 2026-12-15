@@ -6,13 +6,15 @@ import { state, ltfModel, priceNow } from './store.js';
 import { createTicker } from './live_price.js';
 import { computeLtfLive, loadEngine } from './ltf_live.js';
 import { refreshDerivs, CURRENT_EVERY_MS } from './derivs_live.js';
+import { refreshNotif } from './notif_live.js';
 import { viewRingkasan } from './views/ringkasan.js';
 import { viewDerivatif } from './views/derivatif.js';
 import { viewHtf } from './views/htf.js';
 import { viewLtf } from './views/ltf.js';
+import { viewNotifikasi } from './views/notifikasi.js';
 
-const ROUTES = { ringkasan: viewRingkasan, derivatif: viewDerivatif, htf: viewHtf, ltf: viewLtf };
-const TITLES = { ringkasan: 'Ringkasan', derivatif: 'Derivatif', htf: 'Engine HTF', ltf: 'Engine LTF' };
+const ROUTES = { ringkasan: viewRingkasan, derivatif: viewDerivatif, htf: viewHtf, ltf: viewLtf, notifikasi: viewNotifikasi };
+const TITLES = { ringkasan: 'Ringkasan', derivatif: 'Derivatif', htf: 'Engine HTF', ltf: 'Engine LTF', notifikasi: 'Notifikasi' };
 const SNAPSHOT_URL = 'data/snapshot.json';
 const SNAPSHOT_EVERY_MS = 10 * 60000;
 const HALF_HOUR = 30 * 60000;
@@ -28,9 +30,9 @@ let renderWaiting = false;
 
 // ---------- Rendering ----------
 function render() {
-  // Never rebuild the screen under someone who is typing in the calculator.
+  // Never rebuild the screen under someone who is typing in the calculator or copying from a text box.
   const active = document.activeElement;
-  if (active && active.tagName === 'INPUT' && view.contains(active)) { renderWaiting = true; return; }
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') && view.contains(active)) { renderWaiting = true; return; }
   renderWaiting = false;
   replace(view, ROUTES[state.route](render));
   paintLive();
@@ -154,6 +156,15 @@ function scheduleDerivs() {
   derivsTimer = setInterval(tickDerivs, CURRENT_EVERY_MS);
 }
 
+// ---------- Notifikasi: its files, the Coinbase premium and the derivatives are read when the
+// screen is opened (and on "Perbarui data"), not on a timer, so the text stays put while it is read.
+async function tickNotif(force = false) {
+  if (document.hidden || state.route !== 'notifikasi') return;
+  const changed = await Promise.all([refreshNotif({ force }), refreshDerivs()]);
+  if (changed.some(Boolean) && state.route === 'notifikasi') render();
+}
+document.addEventListener('app:refresh-notif', () => tickNotif(true));
+
 // ---------- Timers: everything stops while the page is hidden ----------
 let snapTimer = null, ltfTimer = null;
 const lastHalfHour = () => Math.floor(Date.now() / HALF_HOUR) * HALF_HOUR;
@@ -173,6 +184,7 @@ function wake() {
   snapTimer = setInterval(loadSnapshot, SNAPSHOT_EVERY_MS);
   scheduleLtf();
   scheduleDerivs();
+  tickNotif();
 }
 
 function sleep() {
@@ -192,6 +204,7 @@ window.addEventListener('hashchange', () => {
   state.route = readRoute();
   render();
   scheduleDerivs();
+  tickNotif();
   window.scrollTo(0, 0);
   view.focus({ preventScroll: true });
 });

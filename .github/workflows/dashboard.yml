@@ -51,6 +51,9 @@ jobs:
           INVEST_PCT: ${{ vars.INVEST_PCT || '50' }}
           TRADE_PCT: ${{ vars.TRADE_PCT || '50' }}
           BEAR_GOLD: ${{ vars.BEAR_GOLD || 'false' }}
+          # Same settings as the Telegram alert, so the trigger history in the app follows the same rules.
+          LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS || '' }}
+          LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS || '6' }}
         run: |
           OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
           # If a data source is down, the last published snapshot keeps that panel on screen.
