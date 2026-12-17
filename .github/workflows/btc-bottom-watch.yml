@@ -1,0 +1,138 @@
+name: btc-bottom-watch
+
+# Sesi pantau POTENSI BOTTOM BTC (manual, berbatas waktu, maks ~6 jam per run).
+# - Dijalankan manual (Run workflow di GitHub / gh workflow run), TIDAK ada cron & TIDAK self-relay.
+# - Tiap N menit menjalankan btc_ltf_alert.mjs --json --dry-run (state bot 1H tidak disentuh).
+# - Kirim Telegram (bahasa awam) saat:
+#     1) harga jebol level penting ke bawah (input levels),
+#     2) tanda awal bottom muncul (bottoming_process.stage = STAGE_2_BUILDING),
+#     3) bottom TERKONFIRMASI (CONFIRMED_INSTITUTIONAL / CONFIRMED_PANIC_BOUNCE) -> kirim ringkasan lengkap bot.
+# - Pesan pembuka & penutup supaya jelas kapan pantauan aktif / selesai.
+# 100% terpisah dari btc-ltf-1h-alert.yml & btc-master-bot.yml (read-only, concurrency sendiri).
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 'Lama pantau (jam, maks 5.8)'
+        required: false
+        default: '5.8'
+        type: string
+      interval_min:
+        description: 'Jeda cek (menit)'
+        required: false
+        default: '10'
+        type: string
+      levels:
+        description: 'Level jebol bawah yang dinotif (USD, pisah koma)'
+        required: false
+        default: '43800,42500,41000,40000'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btc-bottom-watch
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Pantau potensi bottom
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+          HOURS: ${{ inputs.hours }}
+          INTERVAL_MIN: ${{ inputs.interval_min }}
+          LEVELS: ${{ inputs.levels }}
+        run: |
+          set -u
+          send() {
+            if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then echo "[no-telegram] $1"; return 0; fi
+            curl -fsS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${TG_CHAT}" \
+              --data-urlencode "parse_mode=HTML" \
+              --data-urlencode "disable_web_page_preview=true" \
+              --data-urlencode "text=$1" > /dev/null || echo "::warning::Telegram gagal"
+          }
+          k() { awk -v p="$1" 'BEGIN{ printf "$%.1fk", p/1000 }' | tr '.' ','; }
+          wib() { TZ=Asia/Jakarta date -d "@$1" +'%H:%M'; }
+
+          HOURS=$(awk -v h="${HOURS:-5.8}" 'BEGIN{ if (h>5.8) h=5.8; if (h<0.05) h=0.05; print h }')
+          INTERVAL=$(awk -v m="${INTERVAL_MIN:-10}" 'BEGIN{ if (m<3) m=3; print int(m*60) }')
+          START=$(date +%s)
+          END=$(awk -v s="$START" -v h="$HOURS" 'BEGIN{ print int(s + h*3600) }')
+          IFS=',' read -r -a LV <<< "${LEVELS:-43800,42500,41000,40000}"
+          declare -A HIT=()
+          LOW=""; LAST_PX=""; LAST_STAGE="?"; S2_LAST=0; CONF_SENT=""
+
+          send "🛎️ <b>Pantau Bottom BTC AKTIF</b>
+          Cek tiap $((INTERVAL/60)) menit sampai jam <b>$(wib "$END") WIB</b>.
+          Kamu akan dikabari kalau:
+          • harga jebol ke bawah: $(for l in "${LV[@]}"; do printf '%s ' "$(k "$l")"; done)
+          • tanda awal dasar mulai muncul
+          • dasar TERKONFIRMASI (sinyal pantul)"
+
+          while [ "$(date +%s)" -lt "$END" ]; do
+            OUT=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || true)
+            STAGE=$(jq -r '.bottoming_process.stage // "ERR"' <<< "$OUT" 2>/dev/null || echo ERR)
+            PX=$(jq -r '.live_spot_usd // empty' <<< "$OUT" 2>/dev/null || true)
+            NOW=$(date +%s)
+            echo "$(date -u +%FT%TZ) stage=$STAGE px=${PX:-?}"
+
+            if [ -n "$PX" ]; then
+              LAST_PX=$PX
+              if [ -z "$LOW" ] || awk -v a="$PX" -v b="$LOW" 'BEGIN{exit !(a<b)}'; then LOW=$PX; fi
+              for l in "${LV[@]}"; do
+                if [ -z "${HIT[$l]:-}" ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<b)}'; then
+                  HIT[$l]=1
+                  send "🔻 <b>BTC jebol ke bawah $(k "$l")</b>
+          Harga sekarang $(k "$PX") (jam $(wib "$NOW") WIB).
+          Status dasar: $( [ "$STAGE" = STAGE_2_BUILDING ] && echo 'tanda awal dasar mulai muncul, belum lengkap' || echo 'masih jatuh, belum ada tanda dasar') — jangan buru-buru tangkap."
+                fi
+              done
+            fi
+
+            if [ "$STAGE" = "STAGE_2_BUILDING" ] && [ "$LAST_STAGE" != "STAGE_2_BUILDING" ] && [ $((NOW - S2_LAST)) -ge 7200 ]; then
+              S2_LAST=$NOW
+              OK=$(jq -r '[ (if .bottoming_process.checks.perp_flush then "• Leverage futures sudah dibersihkan" else empty end),
+                            (if .bottoming_process.checks.cb_ok or .bottoming_process.checks.cb_improved then "• Jualan AS mulai mereda" else empty end),
+                            (if .bottoming_process.checks.had_panic_flush then "• Sudah ada buangan panik besar" else empty end),
+                            (if .bottoming_process.checks.absorb_turn then "• Ada serapan beli yang menahan" else empty end) ] | join("\n")' <<< "$OUT")
+              send "🟡 <b>Tanda awal DASAR mulai muncul</b>
+          Harga $(k "$PX") (jam $(wib "$NOW") WIB), terendah sesi ini $(k "$LOW").
+          ${OK}
+          Belum terkonfirmasi — tunggu sinyal konfirmasi sebelum ambil posisi besar."
+            fi
+
+            if [[ "$STAGE" == CONFIRMED_* ]] && [ "$CONF_SENT" != "$STAGE" ]; then
+              CONF_SENT=$STAGE
+              FULL=$(timeout 240 node btc_ltf_alert.mjs --force --json --dry-run 2>/dev/null | jq -r '.telegram_html // empty' || true)
+              send "✅ <b>DASAR BTC TERKONFIRMASI</b> di $(k "$PX") (jam $(wib "$NOW") WIB)
+          $( [ "$STAGE" = CONFIRMED_INSTITUTIONAL ] && echo 'Jalur: akumulasi institusi — leverage sudah dingin & jualan AS berhenti.' || echo 'Jalur: kapitulasi panik — habis buangan besar, jualan AS mereda & ada serapan beli.')
+          Terendah sesi ini: $(k "$LOW")."
+              [ -n "$FULL" ] && send "$FULL"
+            fi
+
+            [ "$STAGE" != "ERR" ] && LAST_STAGE=$STAGE
+            REM=$((END - $(date +%s)))
+            [ "$REM" -le 0 ] && break
+            sleep $(( REM < INTERVAL ? REM : INTERVAL ))
+          done
+
+          ST_TXT="masih jatuh / belum ada tanda dasar"
+          [ "$LAST_STAGE" = STAGE_2_BUILDING ] && ST_TXT="tanda awal dasar muncul, belum terkonfirmasi"
+          [[ "$LAST_STAGE" == CONFIRMED_* ]] && ST_TXT="dasar terkonfirmasi"
+          [ "$LAST_STAGE" = IDLE_NOT_AT_FLOOR ] && ST_TXT="harga tidak sedang di area dasar"
+          send "⏹️ <b>Pantau Bottom BTC selesai</b> (jam $(wib "$(date +%s)") WIB)
+          Harga terakhir $( [ -n "$LAST_PX" ] && k "$LAST_PX" || echo '-'), terendah sesi $( [ -n "$LOW" ] && k "$LOW" || echo '-').
+          Status: ${ST_TXT}.
+          Jalankan lagi workflow <b>btc-bottom-watch</b> kalau mau lanjut dipantau."
