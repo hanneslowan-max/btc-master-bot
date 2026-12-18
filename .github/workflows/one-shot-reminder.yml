@@ -1,0 +1,145 @@
+name: one-shot-reminder
+
+# One-shot Telegram reminder (manual dispatch only, no cron).
+# Waits until target_utc (max ~5.5h) then sends a live BTC snapshot + reminder to Telegram.
+on:
+  workflow_dispatch:
+    inputs:
+      target_utc:
+        description: 'Target UTC ISO timestamp (e.g. 2026-12-18T07:00:00Z)'
+        required: true
+        type: string
+      title:
+        description: 'Judul reminder'
+        required: false
+        default: 'Reminder Checkpoint BTC'
+        type: string
+      note:
+        description: 'Catatan singkat reminder'
+        required: false
+        default: 'Waktunya ping Antigravity untuk cek update HTF & LTF.'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Wait until target_utc
+        env:
+          TARGET_UTC: ${{ inputs.target_utc }}
+        run: |
+          NOW_S=$(date -u +%s)
+          TGT_S=$(date -u -d "$TARGET_UTC" +%s)
+          DIFF=$((TGT_S - NOW_S))
+          echo "Now UTC: $(date -u -Iseconds) | Target UTC: $TARGET_UTC | Wait: ${DIFF}s"
+          if [ "$DIFF" -gt 19800 ]; then
+            echo "Error: target_utc lebih dari 5.5 jam ke depan (${DIFF}s)."
+            exit 1
+          fi
+          if [ "$DIFF" -gt 0 ]; then
+            sleep "$DIFF"
+          fi
+          echo "Woke up at: $(date -u -Iseconds)"
+
+      - name: Fetch live BTC snapshot & send Telegram reminder
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+          TITLE: ${{ inputs.title }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+            echo "Error: TG_BOT_TOKEN / TG_CHAT_ID not set."
+            exit 1
+          fi
+
+          LTF_OUT=$(node btc_ltf_engine.mjs --dry-run 2>&1 || true)
+          export LTF_OUT
+
+          python3 - <<'PY' > /tmp/msg.html
+          import json, os, re, urllib.request
+          from datetime import datetime, timezone, timedelta
+
+          def get_json(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+              with urllib.request.urlopen(req, timeout=10) as r:
+                  return json.loads(r.read().decode())
+
+          bn = cb = okx = None
+          try:
+              bn = float(get_json("https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT")["price"])
+          except Exception:
+              pass
+          try:
+              cb = float(get_json("https://api.exchange.coinbase.com/products/BTC-USD/ticker")["price"])
+          except Exception:
+              pass
+          try:
+              okx = float(get_json("https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT-SWAP")["data"][0]["last"])
+          except Exception:
+              pass
+
+          prem_str = "N/A"
+          if cb and bn:
+              prem_str = f"{(cb / bn - 1) * 1e4:+.1f} bps"
+
+          ltf = os.environ.get("LTF_OUT", "")
+          mtf_m = re.search(r"MTF Align\s*:\s*([A-Z0-9_]+)", ltf)
+          st4_m = re.search(r"ST\(10,3\)\s+(UP|DOWN)\s+@\s+\$([0-9,\.]+)", ltf)
+          st1_m = re.search(r"1H\s+ST\s*:\s*(UP|DOWN)\s+@\s+\$([0-9,\.]+)", ltf)
+
+          mtf = mtf_m.group(1) if mtf_m else "N/A"
+          st4 = f"{st4_m.group(1)} ${st4_m.group(2)}" if st4_m else "N/A"
+          st1 = f"{st1_m.group(1)} ${st1_m.group(2)}" if st1_m else "N/A"
+
+          ref = bn or okx or cb or 0
+          if ref <= 40833:
+              sc = "🔴 Jebol $40,833 -> Skenario A masuk zona $38k-$40k"
+          elif ref <= 42507:
+              sc = "🟠 Tembus $42,507 -> Skenario A Tahap 1 aktif (cek LTF bounce vs jebol)"
+          elif ref >= 46800:
+              sc = "🟡 Di atas $46,800 -> Waspada Skenario C (cek close 4H & CB prem)"
+          else:
+              sc = "⚪ Di antara $42,507 - $46,800 -> Pantau arah pasca-Ueda"
+
+          wib = (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%d %b %Y %H:%M WIB")
+          title = os.environ.get("TITLE", "Reminder Checkpoint BTC")
+          note = os.environ.get("NOTE", "")
+
+          bn_s = f"${bn:,.1f}" if bn else "N/A"
+          okx_s = f"${okx:,.1f}" if okx else "N/A"
+          cb_s = f"${cb:,.1f}" if cb else "N/A"
+
+          msg = (
+              f"⏰ <b>{title}</b>\n"
+              f"<i>{wib}</i>\n\n"
+              f"<b>Harga Live:</b>\n"
+              f"• Binance: <code>{bn_s}</code> | OKX: <code>{okx_s}</code>\n"
+              f"• Coinbase: <code>{cb_s}</code> (Prem: <code>{prem_str}</code>)\n\n"
+              f"<b>LTF Snapshot:</b>\n"
+              f"• MTF: <code>{mtf}</code>\n"
+              f"• 4H ST: <code>{st4}</code> | 1H ST: <code>{st1}</code>\n\n"
+              f"<b>Posisi Skenario HTF:</b>\n"
+              f"{sc}\n\n"
+              f"👉 {note}"
+          )
+          print(msg)
+          PY
+
+          TEXT=$(cat /tmp/msg.html)
+          curl -fsS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+               --data-urlencode "chat_id=${TG_CHAT}" \
+               --data-urlencode "parse_mode=HTML" \
+               --data-urlencode "disable_web_page_preview=true" \
+               --data-urlencode "text=${TEXT}" > /dev/null
+          echo "Telegram reminder sent successfully."
