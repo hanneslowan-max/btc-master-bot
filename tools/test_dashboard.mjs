@@ -519,7 +519,7 @@ test('derivatif: permintaan ke enam exchange, satu gagal tidak menjatuhkan yang 
   assert.equal(part.okx.data.ls_ratio, null);
   assert.equal(part.deribit.ok && part.bitget.ok && part.hyperliquid.ok, true);
 
-  const opt = await withFakeExchanges(routeCurrent, () => fetchOptions());
+  const opt = await withFakeExchanges(routeCurrent, () => fetchOptions(AT));
   assert.equal(opt.expiries[0].code, '18DEC26');
 });
 

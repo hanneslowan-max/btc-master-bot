@@ -157,9 +157,9 @@ export async function fetchFundingHistory(id, days = 90) {
 }
 
 // Per-expiry max pain, put/call open interest and ATM IV from Deribit's option book.
-export async function fetchOptions() {
+export async function fetchOptions(now = Date.now()) {
   const book = await getJson(`${DERIBIT}/get_book_summary_by_currency?currency=BTC&kind=option`);
-  const sum = optionsSummary(book, Date.now());
+  const sum = optionsSummary(book, now);
   if (!sum) throw new Error('data opsi kosong');
   return sum;
 }
