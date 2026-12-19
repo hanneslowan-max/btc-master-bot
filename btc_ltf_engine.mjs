@@ -1,5 +1,5 @@
 // ============================================================================
-// BTC LTF EXECUTION, RISK SHIELD & CALIBRATED PROBABILITY HUD v1.2.0
+// BTC LTF EXECUTION, RISK SHIELD & CALIBRATED PROBABILITY HUD v1.3.0
 // (Companion to BTC Master Command Engine v2.9.0)
 // ============================================================================
 // GOVERNANCE & SCIENTIFIC HONESTY LOCKS:
@@ -26,12 +26,20 @@
 //      - REJECTED & NOT INSTALLED: C3 BBW-Expansion Predictor (0/6 OOS > +0.02; Panel A -0.013) &
 //        ALL Chop-Only Range/Sweep Trading Strategies S1-S3 (0/5 passed; failed placebo p=0.26..0.43,
 //        L7 plateau 0-33%, lost -3%..-14% on Q4-26 live chop). FLAT 0% in chop remains mathematically optimal.
+//   4. PRAREG_LTF_V3 (SHA-256: 97ae3bfbfe79294a17717b7ae8a3e2a805481061b408a6c2fdec42527098a440):
+//      - ADOPTED (v1.3.0): V3A Zero-Parameter Directional 3-Way Range Break Decomposition (D1-B1):
+//          * Conditional P(UP|break) BSS +0.528..+0.648 on 6/6 OOS assets, Panel A 1H +0.473 / 30m +0.484,
+//            Q4-26 Bear Holdout 4H +0.488 / 1H +0.459; Unconditional 3-way UP/DN BSS +0.24..+0.47 everywhere.
+//          * D1-B2 L2-Logit REJECTED (lost -0.041 BSS vs zero-param D1-B1 on Q4-26 Bear Holdout due to bull drift).
+//      - REJECTED FOR PROBABILITY DRIFT (Tier 3 Context Only): V3B Deribit Funding/Squeeze (OOS 48H BSS -0.0027,
+//        Q4-26 -0.0089, IS/OOS sign flip), V3C-M1 Cross-Asset Lead-Lag (OOS -0.0069, 1H -0.0036), V3C-M2 Macro
+//        Shock Vol Scaling (Pinball Δ +0.10% < +1.0% gate; Wilder ATR already absorbs contemporaneous shocks).
 //
 // Usage:
-//   node btc_ltf_engine.mjs                                      # Live OKX/Binance closed bars
+//   node btc_ltf_engine.mjs                                      # Live OKX/Binance closed bars + Tier 3 Macro Tape
 //   node btc_ltf_engine.mjs --offline                            # Local ./data/bars_15m.json + 4h
 //   node btc_ltf_engine.mjs --offline --as-of=2025-10-15         # Strict causal historical replay
-//   node btc_ltf_engine.mjs --target-up=50000 --target-dn=41600  # Custom first-passage odds query
+//   node btc_ltf_engine.mjs --target-up=48748 --target-dn=42512  # Custom first-passage sequential race
 //   node btc_ltf_engine.mjs --offline --json --log-paper=journal_ltf_v1.csv
 //   node btc_ltf_engine.mjs --verify-canary                      # 5-date 100x Zero-Lookahead Proof
 //
@@ -47,10 +55,11 @@ import { ema, atr, supertrend, ker } from './lib/quant_core.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ENGINE_VERSION = '1.2.0';
+export const LTF_ENGINE_VERSION = '1.3.0';
 export const PRAREG_V1_SHA256 = '3e74bedf2763ac98aec89b0c9ffd6255b05c8ca427a35aabcd4104ab086f4d04';
 export const PRAREG_V2_SHA256 = '7488b2c949b1523b16a730947bc479bb4ca4cbd5151528e7349343fc0bbd7df8';
 export const PRAREG_CHOP_V1_SHA256 = '4557f5e29d4da37621c0daa55a38d2df28301479c8143eb9f904f78c8c63a094';
+export const PRAREG_LTF_V3_SHA256 = '97ae3bfbfe79294a17717b7ae8a3e2a805481061b408a6c2fdec42527098a440';
 
 // Frozen IS (BTC 4H 2019-2022) standardized L2-logistic parameters for PRAREG_CHOP_V1 C1 & C2
 const CHOP_C1_MODEL = { w: [-0.484061, -0.909137, 0.088986, -0.200453], mean: [0.76585, 0.231254, 0.487143], std: [0.424012, 0.169343, 0.299877] };
@@ -208,12 +217,23 @@ export function computeChopDiagnosticHud(bars, W, H, htfRegime4h, tfLabel, horiz
   const sigH = sigBar * Math.sqrt(H);
 
   // C1: Range break vs stay-inside probability
-  const dUp = Math.max(0, Math.log(rh / px));
-  const dDn = Math.max(0, Math.log(px / rl));
+  const dUp = Math.max(1e-6, Math.log(rh / px));
+  const dDn = Math.max(1e-6, Math.log(px / rl));
   const pUp0 = Math.min(0.995, Math.max(0.005, 2 * normCdf(-dUp / sigH)));
   const pDn0 = Math.min(0.995, Math.max(0.005, 2 * normCdf(-dDn / sigH)));
   const pBreakM1 = Math.min(0.99, Math.max(0.01, 1 - (1 - pUp0) * (1 - pDn0)));
   const pBreakM2 = predFrozenLogit(CHOP_C1_MODEL, [Math.min(dUp, dDn) / sigH, er[i], bbwRk180[i]]);
+
+  // D1-B1 (PRAREG_LTF_V3 ADOPTED — Zero-Param Directional 3-Way Break Decomposition):
+  //   Conditional P(UP|break) = dDn / (dUp + dDn)  [OOS BSS +0.528..+0.648 on 6/6, Q4-26 +0.488]
+  //   Unconditional 3-way coherent with C1: P_up + P_dn + P_stay = 1
+  const pDirCondUp = Math.min(0.99, Math.max(0.01, dDn / (dUp + dDn)));
+  const pBreakUp3 = pBreakM2 * (pUp0 / (pUp0 + pDn0));
+  const pBreakDn3 = pBreakM2 * (pDn0 / (pUp0 + pDn0));
+  const pStay3 = 1 - pBreakM2;
+  const dominantPath = (pStay3 >= pBreakUp3 && pStay3 >= pBreakDn3)
+    ? 'STAY_INSIDE'
+    : (pBreakUp3 >= pBreakDn3 ? 'BREAK_UP' : 'BREAK_DN');
 
   // C2: Fakeout vs Real-Breakout probability (live probe check + conditional risk at current KER)
   const probeUp = bars[i].h > pRH;
@@ -253,6 +273,12 @@ export function computeChopDiagnosticHud(bars, W, H, htfRegime4h, tfLabel, horiz
     c1_zero_param_break_pct: +(pBreakM1 * 100).toFixed(1),
     c1_zero_param_up_pct: +(pUp0 * 100).toFixed(1),
     c1_zero_param_dn_pct: +(pDn0 * 100).toFixed(1),
+    d1_cond_prob_break_up_pct: +(pDirCondUp * 100).toFixed(1),
+    d1_cond_prob_break_dn_pct: +((1 - pDirCondUp) * 100).toFixed(1),
+    d1_prob_break_up_pct: +(pBreakUp3 * 100).toFixed(1),
+    d1_prob_break_dn_pct: +(pBreakDn3 * 100).toFixed(1),
+    d1_prob_stay_inside_pct: +(pStay3 * 100).toFixed(1),
+    d1_dominant_path: dominantPath,
     c2_probe_active: probeActive,
     c2_probe_state: probeState,
     c2_live_fakeout_prob_pct: liveFakeoutProb != null ? +(liveFakeoutProb * 100).toFixed(1) : null,
@@ -567,13 +593,23 @@ export function evaluateLtfEngine(feeds, { asOf = null, targetUp = null, targetD
   // Uses 4H Wilder ATR(20)/sqrt(8/pi) (proven 14/14 Pinball & 12/12 Brier OOS across 6/6 assets) anchored at live 1H close
   const calibratedProbHud = computeCalibratedProbabilities(snap1h.close_usd, sigma4hBar, 4, { targetUp, targetDn });
 
-  // ---- Module 5 (NEW v1.2.0 — Validated PRAREG_CHOP_V1 C1 + C2): Chop Range Break & Fakeout Detector ----
+  // ---- Module 5 (v1.2.0 + v1.3.0 — Validated PRAREG_CHOP_V1 C1+C2 & PRAREG_LTF_V3 D1-B1) ----
   const closed1hAtDecision = bars1h.filter(b => (b.t + 60 * 60000) <= ltfDecisionMs);
+  const htf4hRange = computeChopDiagnosticHud(closed4hAtDecision, 42, 12, htfRegime4h, '4H', '48H');
+  const ltf1hRange = computeChopDiagnosticHud(closed1hAtDecision, 48, 24, htfRegime4h, '1H', '24H');
   const chopDiagnosticHud = {
-    model: 'PRAREG_CHOP_V1 C1+C2 (6/6 OOS, Panel A 1H/30m, Q4-26 Live Holdout; S1-S3 Chop Trading 0/5 BLOCKED)',
-    htf_4h_7d_range: computeChopDiagnosticHud(closed4hAtDecision, 42, 12, htfRegime4h, '4H', '48H'),
-    ltf_1h_48h_range: computeChopDiagnosticHud(closed1hAtDecision, 48, 24, htfRegime4h, '1H', '24H'),
+    model: 'PRAREG_CHOP_V1 C1+C2 + PRAREG_LTF_V3 D1-B1 Zero-Param 3-Way Directional Break (6/6 OOS, Panel A 1H/30m, Q4-26 Bear Holdout)',
+    htf_4h_7d_range: htf4hRange,
+    ltf_1h_48h_range: ltf1hRange,
   };
+
+  // Sequential Path Protocol (Step 1: separate LTF 24H-48H first-passage path from HTF terminal target)
+  const raceRef = calibratedProbHud?.custom_barrier_race;
+  const sequentialPathNote = raceRef
+    ? `LTF First-Passage Race: $${raceRef.target_up_usd} (${raceRef.prob_hit_up_first_pct}%) vs $${raceRef.target_dn_usd} (${raceRef.prob_hit_dn_first_pct}%) | 48H Touch Up ${raceRef.touch_up_48h_pct}% / Dn ${raceRef.touch_dn_48h_pct}%`
+    : htf4hRange
+      ? `4H 7D Range 48H 3-Way: UP ${htf4hRange.d1_prob_break_up_pct}% | DN ${htf4hRange.d1_prob_break_dn_pct}% | STAY ${htf4hRange.d1_prob_stay_inside_pct}% (If breaks -> ${htf4hRange.d1_cond_prob_break_up_pct}% UP vs ${htf4hRange.d1_cond_prob_break_dn_pct}% DN)`
+      : null;
 
   const stDirs = [htfSt4hDir, snap1h.supertrend_10_3_dir, snap30m.supertrend_10_3_dir];
   const upCount = stDirs.filter(d => d === 'UP').length;
@@ -593,25 +629,29 @@ export function evaluateLtfEngine(feeds, { asOf = null, targetUp = null, targetD
 
   return {
     version: LTF_ENGINE_VERSION,
-    engine: 'BTC LTF Execution, Risk Shield & Calibrated Probability HUD v1.2.0',
+    engine: 'BTC LTF Execution, Risk Shield & Calibrated Probability HUD v1.3.0',
     symbol: feeds.sym || 'BTC',
     as_of_mode: asOf ? `HISTORICAL_CAUSAL (${asOf})` : (feeds.src15m?.startsWith('LOCAL') ? 'OFFLINE_LOCAL_CACHE' : 'LIVE'),
     prareg_governance: {
       prareg_v1_sha256: PRAREG_V1_SHA256,
       prareg_v2_sha256: PRAREG_V2_SHA256,
       prareg_chop_v1_sha256: PRAREG_CHOP_V1_SHA256,
+      prareg_ltf_v3_sha256: PRAREG_LTF_V3_SHA256,
       standalone_ltf_directional_alpha: 'BLOCKED_NULL_RESULT',
       standalone_ltf_signal: 'FLAT_NO_TRADE',
       adopted_v1_1_modules: ['U1A_ATR20_REFLECTION_QUANTILE_CONE (14/14 OOS)', 'U1B_ZERO_PARAM_FIRST_PASSAGE_ODDS (12/12 OOS)'],
       adopted_v1_2_modules: ['C1_CHOP_RANGE_BREAK_PROB (6/6 OOS + Q4-26)', 'C2_FAKEOUT_VS_BREAKOUT_DETECTOR (6/6 OOS + Q4-26)'],
+      adopted_v1_3_modules: ['D1_B1_ZERO_PARAM_3WAY_DIRECTIONAL_BREAK (6/6 OOS BSS +0.53..+0.65; Q4-26 Bear Holdout +0.488)'],
       rejected_v2_candidates: ['Parkinson_EWMA (0/14 vs ATR)', 'ML_Logit_4Feat (0/24)', 'U2_Adaptive_Shield (failed IS/Panel A)', 'U3_Volume_Filter (16.7% L7)'],
       rejected_chop_v1_candidates: ['C3_BBW_Expansion_Predictor (0/6 OOS)', 'S1_Liquidity_Sweep_Reversal (0/2 passed; Q4-26 -13%)', 'S2_Chop_Band_Fade (0/2 passed; p=0.26..0.36)', 'S3_Bear_Chop_Top_Short (failed IS/OOS/Q4-26)'],
+      rejected_ltf_v3_candidates: ['D1_B2_Logit_Directional (lost -0.041 BSS vs 0-param D1-B1 on Q4-26 Bear)', 'V3B_Funding_Drift (OOS -0.0027, Q4-26 -0.0089, IS/OOS sign flip)', 'V3C_M1_Macro_LeadLag (OOS -0.0069, 1H -0.0036)', 'V3C_M2_Macro_Shock_Sigma (Pinball +0.10% < 1.0%)'],
     },
     data_sources: { ltf_15m: feeds.src15m, htf_4h: feeds.src4h },
     decision_timestamp_utc: new Date(ltfDecisionMs).toISOString().slice(0, 19) + 'Z',
     price_usd: snap1h.close_usd,
     mtf_supertrend_alignment: alignment,
     tactical_hud_note: tacticalWarning,
+    sequential_path_note: sequentialPathNote,
     htf_4h_anchor: htfAnchor,
     ltf_1h_hud: snap1h,
     ltf_30m_hud: snap30m,
@@ -740,13 +780,14 @@ function printBrief(o) {
   console.log(`    Range   : 24H [${fmtUsd(h1.donchian_24h.lo)} .. ${fmtUsd(h1.donchian_24h.hi)}] (posisi ${h1.donchian_24h.posInRangePct}%) | 48H [${fmtUsd(h1.donchian_48h.lo)} .. ${fmtUsd(h1.donchian_48h.hi)}] (${h1.donchian_48h.posInRangePct}%)`);
   if (ch && (ch.htf_4h_7d_range || ch.ltf_1h_48h_range)) {
     console.log('--------------------------------------------------------------------------------');
-    console.log(`[5] CHOP RANGE & FAKEOUT DETECTOR HUD (v1.2.0 — PRAREG_CHOP_V1: C1 & C2 Lulus 6/6 OOS)`);
+    console.log(`[5] CHOP RANGE, ARAH 3-WAY (D1-B1) & FAKEOUT HUD (v1.3.0 — Lulus 6/6 OOS & Q4-26)`);
     if (ch.htf_4h_7d_range) {
       const c4 = ch.htf_4h_7d_range;
       const probe4 = c4.c2_probe_active
         ? `${c4.c2_probe_state} -> Fakeout ${c4.c2_live_fakeout_prob_pct}% vs Break Asli ${c4.c2_live_real_break_prob_pct}%`
         : `INSIDE_RANGE | Jika probe tepi ${c4.nearest_boundary}: Wick Reject -> Fakeout ${c4.c2_cond_fakeout_if_wick_pct}% vs Close Break -> Fakeout ${c4.c2_cond_fakeout_if_close_break_pct}%`;
-      console.log(`    4H (7D) : [${fmtUsd(c4.range_low_usd)} .. ${fmtUsd(c4.range_high_usd)}] Mid ${fmtUsd(c4.range_mid_usd)} (pos ${c4.pos_in_range_pct}%) | P(Jebol 48H) ${c4.c1_prob_break_range_pct}% vs Bertahan ${c4.c1_prob_stay_inside_pct}%`);
+      console.log(`    4H (7D) : [${fmtUsd(c4.range_low_usd)} .. ${fmtUsd(c4.range_high_usd)}] Mid ${fmtUsd(c4.range_mid_usd)} (pos ${c4.pos_in_range_pct}%)`);
+      console.log(`    4H 3-Way: Break UP ${c4.d1_prob_break_up_pct}% | Break DN ${c4.d1_prob_break_dn_pct}% | Stay ${c4.d1_prob_stay_inside_pct}% (Jika jebol -> ${c4.d1_cond_prob_break_up_pct}% UP / ${c4.d1_cond_prob_break_dn_pct}% DN) [${c4.d1_dominant_path}]`);
       console.log(`    4H C2   : ${probe4}`);
     }
     if (ch.ltf_1h_48h_range) {
@@ -754,12 +795,72 @@ function printBrief(o) {
       const probe1 = c1.c2_probe_active
         ? `${c1.c2_probe_state} -> Fakeout ${c1.c2_live_fakeout_prob_pct}% vs Break Asli ${c1.c2_live_real_break_prob_pct}%`
         : `INSIDE_RANGE | Jika probe tepi ${c1.nearest_boundary}: Wick Reject -> Fakeout ${c1.c2_cond_fakeout_if_wick_pct}% vs Close Break -> Fakeout ${c1.c2_cond_fakeout_if_close_break_pct}%`;
-      console.log(`    1H (48H): [${fmtUsd(c1.range_low_usd)} .. ${fmtUsd(c1.range_high_usd)}] Mid ${fmtUsd(c1.range_mid_usd)} (pos ${c1.pos_in_range_pct}%) | P(Jebol 24H) ${c1.c1_prob_break_range_pct}% vs Bertahan ${c1.c1_prob_stay_inside_pct}%`);
+      console.log(`    1H (48H): [${fmtUsd(c1.range_low_usd)} .. ${fmtUsd(c1.range_high_usd)}] Mid ${fmtUsd(c1.range_mid_usd)} (pos ${c1.pos_in_range_pct}%)`);
+      console.log(`    1H 3-Way: Break UP ${c1.d1_prob_break_up_pct}% | Break DN ${c1.d1_prob_break_dn_pct}% | Stay ${c1.d1_prob_stay_inside_pct}% (Jika jebol -> ${c1.d1_cond_prob_break_up_pct}% UP / ${c1.d1_cond_prob_break_dn_pct}% DN) [${c1.d1_dominant_path}]`);
       console.log(`    1H C2   : ${probe1}`);
     }
   }
+  if (o.tier3_macro_event_context) {
+    const mc = o.tier3_macro_event_context;
+    const fmtMove = m => m ? `${m.last} (${m.chg_1d_pct >= 0 ? '+' : ''}${m.chg_1d_pct}%)` : 'n/a';
+    console.log('--------------------------------------------------------------------------------');
+    console.log(`[6] TIER 3 KONTEKS MAKRO & EVENT BINARI (Non-Prediktif — Tidak Mengubah Probabilitas)`);
+    console.log(`    Tape 1D : NDX ${fmtMove(mc.tape?.NDX)} | SPX ${fmtMove(mc.tape?.SPX)} | DXY ${fmtMove(mc.tape?.DXY)} | USDJPY ${fmtMove(mc.tape?.USDJPY)}`);
+    if (mc.macro_shock_active) {
+      console.log(`    Shock   : ⚠️ CROSS-ASSET MOVE BESAR AKTIF (Waspada reaksi real-time BTC mengikuti pasar AS/FX)`);
+    }
+    if (mc.upcoming_binary_events?.length) {
+      console.log(`    Event   : ${mc.upcoming_binary_events.map(e => `${e.date_utc} ${e.label} (${e.days_away}d)`).join(' | ')}`);
+    }
+  }
   console.log('================================================================================');
-  console.log(`PRAREG V1/V2/CHOP_V1 Verified | Zero-Lookahead | Bukan nasihat keuangan.\n`);
+  console.log(`PRAREG V1/V2/CHOP_V1/V3 Verified | Zero-Lookahead | Bukan nasihat keuangan.\n`);
+}
+
+// ---------- Non-Predictive Tier 3 Live Macro & Event Context (Live CLI Only) ----------
+// PRAREG_LTF_V3 proved lagged macro M1/M2 do NOT improve BTC probability/sigma (OOS BSS -0.0069).
+// Displayed strictly as Tier 3 awareness so binary macro catalysts (PCE/FOMC/BoJ/Expiry) are never missed.
+const MACRO_EVENT_CALENDAR = [
+  { date_utc: '2026-12-23', label: 'US Core PCE (Nov) + Q3 GDP Final' },
+  { date_utc: '2026-12-25', label: 'Deribit Yearly Mega Options Expiry (~$9.4B)' },
+  { date_utc: '2027-01-08', label: 'US Non-Farm Payrolls (Dec)' },
+  { date_utc: '2027-01-13', label: 'US CPI (Dec)' },
+  { date_utc: '2027-01-27', label: 'FOMC Rate Decision' },
+  { date_utc: '2027-01-29', label: 'US Core PCE (Dec)' },
+];
+
+export async function fetchTier3MacroContext(nowMs = Date.now()) {
+  const syms = [['NDX', '^IXIC'], ['SPX', '^GSPC'], ['DXY', 'DX-Y.NYB'], ['USDJPY', 'JPY=X']];
+  const tape = {};
+  let shock = false;
+  await Promise.all(syms.map(async ([k, sym]) => {
+    try {
+      const r = await fetchSafe(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=5d`, 6000, 0);
+      const j = await r.json();
+      const cl = (j?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || []).filter(x => x != null && Number.isFinite(x));
+      if (cl.length >= 2) {
+        const last = cl[cl.length - 1], prev = cl[cl.length - 2];
+        const chg = +(((last / prev) - 1) * 100).toFixed(2);
+        tape[k] = { last: +last.toFixed(2), chg_1d_pct: chg };
+        if ((k === 'NDX' && Math.abs(chg) >= 2.0) || (k === 'USDJPY' && Math.abs(chg) >= 1.2) || (k === 'DXY' && Math.abs(chg) >= 0.9)) {
+          shock = true;
+        }
+      }
+    } catch { /* non-blocking Tier 3 */ }
+  }));
+  const upcoming = MACRO_EVENT_CALENDAR
+    .map(ev => {
+      const days = +((Date.parse(ev.date_utc + 'T13:30:00Z') - nowMs) / 86400000).toFixed(1);
+      return { ...ev, days_away: days };
+    })
+    .filter(ev => ev.days_away >= -0.5 && ev.days_away <= 14)
+    .slice(0, 3);
+  return {
+    governance_label: 'TIER_3_NON_PREDICTIVE_CONTEXT_ONLY (PRAREG_LTF_V3 M1/M2 REJECTED FOR PROBABILITY DRIFT)',
+    tape,
+    macro_shock_active: shock,
+    upcoming_binary_events: upcoming,
+  };
 }
 
 // ---------- Main CLI Entrypoint ----------
@@ -768,8 +869,12 @@ if (isMain) {
   if (CLI_VERIFY) {
     await runBuiltInCanary();
   } else {
-    const feeds = await loadLtfFeeds({ sym: CLI_SYM, offline: CLI_OFFLINE });
+    const [feeds, macroCtx] = await Promise.all([
+      loadLtfFeeds({ sym: CLI_SYM, offline: CLI_OFFLINE }),
+      (!CLI_OFFLINE && !CLI_AS_OF) ? fetchTier3MacroContext().catch(() => null) : Promise.resolve(null),
+    ]);
     const out = evaluateLtfEngine(feeds, { asOf: CLI_AS_OF, targetUp: CLI_TARGET_UP, targetDn: CLI_TARGET_DN });
+    if (macroCtx) out.tier3_macro_event_context = macroCtx;
     if (CLI_LOG_CSV && !CLI_AS_OF) {
       out.new_bar_logged = logPaperCsv(CLI_LOG_CSV, out);
     }

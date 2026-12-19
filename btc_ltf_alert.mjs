@@ -1897,6 +1897,19 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
     ? `📋 <b>CEK KONDISI BTC — ${fmtUsd(nar.livePx)}</b>`
     : `<b>${escHtml(nar.badge)} — ${fmtUsd(nar.livePx)}</b>`;
 
+  const c4 = eng.chop_diagnostic_hud?.htf_4h_7d_range;
+  const c1 = eng.chop_diagnostic_hud?.ltf_1h_48h_range;
+  const chopLines = [];
+  if (c4) {
+    const c4Probe = c4.c2_probe_active
+      ? `probe ${c4.c2_probe_state.replace(/_/g, ' ').toLowerCase()} (risiko fakeout <b>${c4.c2_live_fakeout_prob_pct}%</b>)`
+      : `risiko fakeout jika wick di tepi ${c4.nearest_boundary === 'HIGH' ? 'atas' : 'bawah'} <b>${c4.c2_cond_fakeout_if_wick_pct}%</b>`;
+    chopLines.push(`• Range 4H (7D): <b>${fmtUsd(c4.range_low_usd)}–${fmtUsd(c4.range_high_usd)}</b> (48H: Naik <b>${c4.d1_prob_break_up_pct}%</b> | Turun <b>${c4.d1_prob_break_dn_pct}%</b> | Bertahan <b>${c4.d1_prob_stay_inside_pct}%</b>; ${c4Probe}).`);
+  }
+  if (c1) {
+    chopLines.push(`• Range 1H (48H): <b>${fmtUsd(c1.range_low_usd)}–${fmtUsd(c1.range_high_usd)}</b> (24H: Naik <b>${c1.d1_prob_break_up_pct}%</b> | Turun <b>${c1.d1_prob_break_dn_pct}%</b> | Bertahan <b>${c1.d1_prob_stay_inside_pct}%</b>).`);
+  }
+
   const lines = [
     header,
     `🕒 <code>${escHtml(toWibShort(eng.decision_timestamp_utc))}</code>`,
@@ -1910,11 +1923,12 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
     '',
     `<b>🧠 Bacaan jeroan saat ini:</b>`,
     ...nar.reads.map(r => `• ${r}`),
+    ...chopLines,
     '',
     `<b>🎯 Sikap / Action:</b>`,
     nar.action,
     '',
-    `<i>Pemantauan otomatis v${LTF_ALERT_VERSION} • Edukasi, bukan nasihat keuangan.</i>`,
+    `<i>Pemantauan otomatis v${LTF_ALERT_VERSION} • LTF Engine v${eng.version} • Edukasi, bukan nasihat keuangan.</i>`,
   ];
 
   return lines.join('\n');
@@ -2018,6 +2032,7 @@ if (isMain) {
       donchian_48h: eng.ltf_1h_hud.donchian_48h,
       h48_p75_dn_pct: eng.calibrated_probability_hud?.horizons?.h48?.pullback_quantiles_pct?.p75 ?? null,
       h48_p75_up_pct: eng.calibrated_probability_hud?.horizons?.h48?.upside_quantiles_pct?.p75 ?? null,
+      chop_diagnostic_hud: eng.chop_diagnostic_hud ?? null,
     },
     microstructure: {
       cb_prem_usd: micro.cb_prem_usd,
