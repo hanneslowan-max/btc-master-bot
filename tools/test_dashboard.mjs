@@ -1094,7 +1094,10 @@ test('riwayat pemicu: aturan dan jeda sama dengan alert Telegram', () => {
   assert.deepEqual(first.state, {
     last_bar_utc: eng.decision_timestamp_utc, last_price_usd: micro.live_spot_usd,
     last_1h_st_dir: eng.ltf_1h_hud.supertrend_10_3_dir, last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
-    last_cb_prem_bps: -3, last_skew_pts: 12, last_top_pos_ls: 0.9, last_fired_ms: {},
+    last_e1b_status: eng.htf_4h_anchor.e1b_long_only_status ?? null,
+    last_cb_prem_bps: -3, last_skew_pts: 12, last_top_pos_ls: 0.9,
+    last_bottom_8h_bar_utc: null, last_top_12h_bar_utc: null,
+    last_fired_ms: {},
   });
   // A file in an unknown format is treated the same way.
   assert.deepEqual(advanceBriefs({ prev: { schema: 99, items: [{ id: 'x' }], state: {} }, eng, micro, facts: f, nowMs: NOW, evaluate: fire([alert]) }).items, []);
@@ -1104,11 +1107,11 @@ test('riwayat pemicu: aturan dan jeda sama dengan alert Telegram', () => {
   assert.equal(advanceBriefs({ prev: first, eng, micro, facts: f, nowMs: NOW + 60000, evaluate: fire([alert]) }).new_count, 0);
   assert.equal(calls.length, 0);
 
-  // A new bar: the rules run on the carried state; a trigger is stored with its brief.
-  const eng2 = hourLater(eng), levels = parseWatchLevels('43000:Put Wall:DN');
-  const second = advanceBriefs({ prev: first, eng: eng2, prev4hEng: eng, micro, facts: f, nowMs: NOW + H1, watchLevels: levels, cooldownHours: 4, evaluate: fire([alert]) });
+  // A new bar: the rules run on the carried state (with bars4h forwarded); a trigger is stored with its brief.
+  const eng2 = hourLater(eng), levels = parseWatchLevels('43000:Put Wall:DN'), dummy4h = [{ t: 1, o: 1, h: 2, l: 1, c: 2 }];
+  const second = advanceBriefs({ prev: first, eng: eng2, prev4hEng: eng, micro, facts: f, nowMs: NOW + H1, watchLevels: levels, cooldownHours: 4, bars4h: dummy4h, evaluate: fire([alert]) });
   assert.equal(calls.length, 1);
-  assert.deepEqual([calls[0].state, calls[0].eng, calls[0].prev4hEng, calls[0].micro, calls[0].watchLevels, calls[0].cooldownHours, calls[0].nowMs], [first.state, eng2, eng, micro, levels, 4, NOW + H1]);
+  assert.deepEqual([calls[0].state, calls[0].eng, calls[0].prev4hEng, calls[0].micro, calls[0].watchLevels, calls[0].cooldownHours, calls[0].nowMs, calls[0].bars4h], [first.state, eng2, eng, micro, levels, 4, NOW + H1, dummy4h]);
   assert.deepEqual([second.new_count, second.items.length], [1, 1]);
   const item = second.items[0];
   assert.deepEqual([item.id, item.at_ms, item.bar_utc], [eng2.decision_timestamp_utc, NOW + H1, eng2.decision_timestamp_utc]);

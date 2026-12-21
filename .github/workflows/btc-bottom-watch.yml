@@ -69,6 +69,7 @@ jobs:
           HOURS=$(awk -v h="${HOURS:-5.8}" 'BEGIN{ if (h>5.8) h=5.8; if (h<0.05) h=0.05; print h }')
           INTERVAL=$(awk -v m="${INTERVAL_MIN:-10}" 'BEGIN{ if (m<3) m=3; print int(m*60) }')
           START=$(date +%s)
+          START_UTC=$(date -u -d "@$START" +%FT%TZ)
           END=$(awk -v s="$START" -v h="$HOURS" 'BEGIN{ print int(s + h*3600) }')
           IFS=',' read -r -a LV <<< "${LEVELS:-43800,42500,41000,40000}"
           declare -A HIT=()
@@ -78,15 +79,26 @@ jobs:
           Cek tiap $((INTERVAL/60)) menit sampai jam <b>$(wib "$END") WIB</b>.
           Kamu akan dikabari kalau:
           • harga jebol ke bawah: $(for l in "${LV[@]}"; do printf '%s ' "$(k "$l")"; done)
-          • tanda awal dasar mulai muncul
-          • dasar TERKONFIRMASI (sinyal pantul)"
+          • tanda awal dasar mulai muncul (live intra-8H)
+          • dasar TERKONFIRMASI pada penutupan 8H baru"
 
           while [ "$(date +%s)" -lt "$END" ]; do
             OUT=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || true)
-            STAGE=$(jq -r '.bottoming_process.stage // "ERR"' <<< "$OUT" 2>/dev/null || echo ERR)
+            CONF_STAGE=$(jq -r '.bottoming_process.stage // "ERR"' <<< "$OUT" 2>/dev/null || echo ERR)
+            LIVE_STAGE=$(jq -r '.bottoming_process.live_preview_stage // .bottoming_process.stage // "ERR"' <<< "$OUT" 2>/dev/null || echo ERR)
+            BAR_UTC=$(jq -r '.bottoming_process.confirmed_bar_utc // empty' <<< "$OUT" 2>/dev/null || true)
             PX=$(jq -r '.live_spot_usd // empty' <<< "$OUT" 2>/dev/null || true)
             NOW=$(date +%s)
-            echo "$(date -u +%FT%TZ) stage=$STAGE px=${PX:-?}"
+            # Only treat CONFIRMED_* as fresh if its 8H bar closed at/after START_UTC; otherwise track LIVE_STAGE!
+            STAGE="$LIVE_STAGE"
+            FRESH_CONF=0
+            if [[ "$CONF_STAGE" == CONFIRMED_* ]]; then
+              if [ -z "$BAR_UTC" ] || [[ ! "$BAR_UTC" < "$START_UTC" ]]; then
+                STAGE="$CONF_STAGE"
+                FRESH_CONF=1
+              fi
+            fi
+            echo "$(date -u +%FT%TZ) conf=$CONF_STAGE(bar=${BAR_UTC:-none}) live=$LIVE_STAGE eff=$STAGE px=${PX:-?}"
 
             if [ -n "$PX" ]; then
               LAST_PX=$PX
@@ -103,21 +115,23 @@ jobs:
 
             if [ "$STAGE" = "STAGE_2_BUILDING" ] && [ "$LAST_STAGE" != "STAGE_2_BUILDING" ] && [ $((NOW - S2_LAST)) -ge 7200 ]; then
               S2_LAST=$NOW
-              OK=$(jq -r '[ (if .bottoming_process.checks.perp_flush then "• Leverage futures sudah dibersihkan" else empty end),
-                            (if .bottoming_process.checks.cb_ok or .bottoming_process.checks.cb_improved then "• Jualan AS mulai mereda" else empty end),
-                            (if .bottoming_process.checks.had_panic_flush then "• Sudah ada buangan panik besar" else empty end),
-                            (if .bottoming_process.checks.absorb_turn then "• Ada serapan beli yang menahan" else empty end) ] | join("\n")' <<< "$OUT")
-              send "🟡 <b>Tanda awal DASAR mulai muncul</b>
+              OK=$(jq -r '(.bottoming_process.live_preview_checks // .bottoming_process.checks) as $c |
+                          [ (if $c.perp_flush then "• Leverage futures sudah negatif bersih" else empty end),
+                            (if $c.cb_ok or $c.cb_improved then "• Jualan AS mulai mereda / balik masuk" else empty end),
+                            (if $c.had_panic_flush then "• Sudah ada buangan panik ekstrem (z30D <= -2,3)" else empty end),
+                            (if $c.absorb_turn then "• Ada serapan beli yang menahan" else empty end) ] | join("\n")' <<< "$OUT")
+              send "🟡 <b>Tanda awal DASAR mulai muncul (Live Intra-8H)</b>
           Harga $(k "$PX") (jam $(wib "$NOW") WIB), terendah sesi ini $(k "$LOW").
           ${OK}
-          Belum terkonfirmasi — tunggu sinyal konfirmasi sebelum ambil posisi besar."
+          Belum tutup candle 8H konfirmasi — tunggu sinyal konfirmasi sebelum ambil posisi besar."
             fi
 
-            if [[ "$STAGE" == CONFIRMED_* ]] && [ "$CONF_SENT" != "$STAGE" ]; then
-              CONF_SENT=$STAGE
+            CONF_ID="${CONF_STAGE}:${BAR_UTC}"
+            if [ "$FRESH_CONF" -eq 1 ] && [ "$CONF_SENT" != "$CONF_ID" ]; then
+              CONF_SENT="$CONF_ID"
               FULL=$(timeout 240 node btc_ltf_alert.mjs --force --json --dry-run 2>/dev/null | jq -r '.telegram_html // empty' || true)
-              send "✅ <b>DASAR BTC TERKONFIRMASI</b> di $(k "$PX") (jam $(wib "$NOW") WIB)
-          $( [ "$STAGE" = CONFIRMED_INSTITUTIONAL ] && echo 'Jalur: akumulasi institusi — leverage sudah dingin & jualan AS berhenti.' || echo 'Jalur: kapitulasi panik — habis buangan besar, jualan AS mereda & ada serapan beli.')
+              send "✅ <b>DASAR BTC TERKONFIRMASI (Close 8H)</b> di $(k "$PX") (jam $(wib "$NOW") WIB)
+          $( [ "$CONF_STAGE" = CONFIRMED_INSTITUTIONAL ] && echo 'Jalur: akumulasi institusi — funding negatif bersih & pembeli AS balik masuk.' || echo 'Jalur: kapitulasi panik — habis buangan ekstrem (z30D <= -2,3), jualan AS mereda & ada serapan 8H.')
           Terendah sesi ini: $(k "$LOW")."
               [ -n "$FULL" ] && send "$FULL"
             fi
@@ -130,7 +144,7 @@ jobs:
 
           ST_TXT="masih jatuh / belum ada tanda dasar"
           [ "$LAST_STAGE" = STAGE_2_BUILDING ] && ST_TXT="tanda awal dasar muncul, belum terkonfirmasi"
-          [[ "$LAST_STAGE" == CONFIRMED_* ]] && ST_TXT="dasar terkonfirmasi"
+          [[ "$LAST_STAGE" == CONFIRMED_* ]] && ST_TXT="dasar terkonfirmasi pada close 8H"
           [ "$LAST_STAGE" = IDLE_NOT_AT_FLOOR ] && ST_TXT="harga tidak sedang di area dasar"
           send "⏹️ <b>Pantau Bottom BTC selesai</b> (jam $(wib "$(date +%s)") WIB)
           Harga terakhir $( [ -n "$LAST_PX" ] && k "$LAST_PX" || echo '-'), terendah sesi $( [ -n "$LOW" ] && k "$LOW" || echo '-').

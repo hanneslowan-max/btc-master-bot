@@ -156,7 +156,19 @@ async function buildMicro(priceRef) {
 }
 
 // ---------- Notification history (data/briefs.json) ----------
-const EMPTY_ALERT_STATE = { last_bar_utc: null, last_price_usd: null, last_1h_st_dir: null, last_4h_st_dir: null, last_cb_prem_bps: null, last_skew_pts: null, last_top_pos_ls: null, last_fired_ms: {} };
+const EMPTY_ALERT_STATE = {
+  last_bar_utc: null,
+  last_price_usd: null,
+  last_1h_st_dir: null,
+  last_4h_st_dir: null,
+  last_e1b_status: null,
+  last_cb_prem_bps: null,
+  last_skew_pts: null,
+  last_top_pos_ls: null,
+  last_bottom_8h_bar_utc: null,
+  last_top_12h_bar_utc: null,
+  last_fired_ms: {},
+};
 
 // Same text format as the alert's LTF_WATCH_LEVELS setting: "price:label:side,price:label:side".
 // Without that setting no tactical levels are watched here (the alert's built-in list is private to it).
@@ -180,19 +192,20 @@ export function parseWatchLevels(raw) {
 
 // One pass of the alert rules over the newest closed 1H bar. Pure: returns the next file content.
 // The rules, cooldown and state fields are the Telegram alert's own (evaluateHourlyAlerts).
-export function advanceBriefs({ prev, eng, prev4hEng = null, micro, facts, nowMs, watchLevels = [], cooldownHours = 6, evaluate = evaluateHourlyAlerts }) {
+export function advanceBriefs({ prev, eng, prev4hEng = null, micro, facts, nowMs, watchLevels = [], cooldownHours = 6, bars4h = null, evaluate = evaluateHourlyAlerts }) {
   const base = prev && prev.schema === BRIEFS_SCHEMA ? prev : null;
   const state = { ...EMPTY_ALERT_STATE, ...(base?.state || {}) };
   // First run, with nothing published yet: only record the state, so that conditions which
   // have been true for days are not reported as news.
   const alerts = base && state.last_bar_utc !== eng.decision_timestamp_utc
-    ? evaluate({ eng, prev4hEng, micro, state, watchLevels, cooldownHours, nowMs })
+    ? evaluate({ eng, prev4hEng, micro, state, watchLevels, cooldownHours, nowMs, bars4h })
     : [];
   const items = base?.items ? [...base.items] : [];
   if (alerts.length) {
     const triggers = alerts.map(a => ({ key: a.key, severity: a.severity, title: cleanTitle(a.title), detail: idText(a.detail) }));
     items.unshift({ id: eng.decision_timestamp_utc, at_ms: nowMs, bar_utc: eng.decision_timestamp_utc, triggers, brief: ltfBrief(facts, { triggers }) });
   }
+  const firedKeys = new Set(alerts.map(a => a.key));
   const fired = { ...state.last_fired_ms };
   for (const a of alerts) fired[a.key] = nowMs;
   for (const [k, ts] of Object.entries(fired)) if (nowMs - ts > 7 * 24 * 3600000) delete fired[k];
@@ -205,9 +218,16 @@ export function advanceBriefs({ prev, eng, prev4hEng = null, micro, facts, nowMs
       last_price_usd: micro.live_spot_usd ?? eng.price_usd,
       last_1h_st_dir: eng.ltf_1h_hud.supertrend_10_3_dir,
       last_4h_st_dir: eng.htf_4h_anchor.supertrend_dir,
+      last_e1b_status: eng.htf_4h_anchor.e1b_long_only_status ?? null,
       last_cb_prem_bps: micro.cb_prem_bps ?? null,
       last_skew_pts: micro.deribit_otm_skew_pts ?? null,
       last_top_pos_ls: micro.okx_top_pos_ls_1h ?? null,
+      last_bottom_8h_bar_utc: (firedKeys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || firedKeys.has('BOTTOM_PANIC_EXHAUSTED'))
+        ? (micro.tf_bottom_8h?.close_utc ?? state.last_bottom_8h_bar_utc)
+        : (base ? state.last_bottom_8h_bar_utc : (micro.tf_bottom_8h?.close_utc ?? null)),
+      last_top_12h_bar_utc: firedKeys.has('TOP_PERP_US_DIV_CONFIRMED')
+        ? (micro.tf_top_12h?.close_utc ?? state.last_top_12h_bar_utc)
+        : (base ? state.last_top_12h_bar_utc : (micro.tf_top_12h?.close_utc ?? null)),
       last_fired_ms: fired,
     },
     items: items.slice(0, BRIEFS_KEEP),
@@ -306,7 +326,7 @@ export async function buildSnapshot({ prev = null, prevBriefs = null, skipHtf = 
       const eng = snap.ltf.data, nowMs = Date.now();
       let prev4hEng = null;
       try { if (feeds.bars4h?.length > 250) prev4hEng = evaluateLtfEngine({ ...feeds, bars4h: feeds.bars4h.slice(0, -1) }); } catch { prev4hEng = null; }
-      briefs = advanceBriefs({ prev: prevBriefs, eng, prev4hEng, micro: microRaw, facts: serverFacts(snap, microRaw, nowMs), nowMs, watchLevels, cooldownHours });
+      briefs = advanceBriefs({ prev: prevBriefs, eng, prev4hEng, micro: microRaw, facts: serverFacts(snap, microRaw, nowMs), nowMs, watchLevels, cooldownHours, bars4h: feeds.bars4h });
     } catch (e) { console.error(`[dashboard] briefs failed: ${errText(e)}`); }
   }
   briefs ??= { schema: BRIEFS_SCHEMA, updated_utc: iso(Date.now()), new_count: 0, state: null, items: [] };

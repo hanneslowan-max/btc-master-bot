@@ -64,6 +64,7 @@
 //
 // Zero dependencies. Zero API keys. Strict closed-bar causality. Not financial advice.
 
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -290,20 +291,181 @@ async function fetchStablecoins() {
   } catch { return new Map(); }
 }
 
-async function fetchFredCsv(id) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+function isoWeekFriday(yw) {
+  const m = /^(\d{4})-W(\d{2})$/.exec(yw);
+  if (!m) return null;
+  const yr = +m[1], wk = +m[2];
+  const jan4 = new Date(Date.UTC(yr, 0, 4));
+  const mon1 = jan4.getTime() - ((jan4.getUTCDay() + 6) % 7) * 86400000;
+  return new Date(mon1 + ((wk - 1) * 7 + 4) * 86400000).toISOString().slice(0, 10);
+}
+
+async function fetchDbnomicsSeries(path, { scale = 1, monthStart = false, isoWeek = false } = {}) {
+  const j = await (await fetchSafe(`https://api.db.nomics.world/v22/series/${path}?observations=1`, {}, 12000)).json();
+  const doc = j?.series?.docs?.[0];
+  const periods = doc?.period || [], values = doc?.value || [];
+  const mp = new Map();
+  for (let i = 0; i < periods.length; i++) {
+    const rawV = values[i];
+    if (rawV == null || rawV === 'NA' || isNaN(+rawV)) continue;
+    let dt = String(periods[i]);
+    if (isoWeek) dt = isoWeekFriday(dt);
+    else if (monthStart && /^\d{4}-\d{2}$/.test(dt)) dt = `${dt}-01`;
+    if (dt && /^\d{4}-\d{2}-\d{2}$/.test(dt)) mp.set(dt, +rawV * scale);
+  }
+  return mp;
+}
+
+async function fetchNyFedRrp() {
+  const j = await (await fetchSafe('https://markets.newyorkfed.org/api/rp/reverserepo/propositions/search.json?startDate=2013-01-01', {}, 12000)).json();
+  const mp = new Map();
+  for (const op of (j?.repo?.operations || [])) {
+    if (op?.operationDate && op?.totalAmtAccepted != null && !isNaN(+op.totalAmtAccepted)) {
+      mp.set(String(op.operationDate).slice(0, 10), +op.totalAmtAccepted / 1e9);
+    }
+  }
+  return mp;
+}
+
+async function fetchBojAssets100mYen() {
+  // 1) Historical 1957..2025 via IMF IFS Central Bank Assets (Millions JPY -> /100 = 100M JPY, exact FRED JPNASSETS unit)
+  const mp = await fetchDbnomicsSeries('IMF/IFS/M.JP.FAA_XDC', { scale: 0.01, monthStart: true }).catch(() => new Map());
+  // 2) Recent 2025..now via Official Bank of Japan Monthly Balance Sheet releases (thousand JPY -> /100000 = 100M JPY)
+  const curYr = new Date().getUTCFullYear();
+  const years = [];
+  for (let y = 2025; y <= curYr; y++) years.push(y);
+  await Promise.all(years.map(async yr => {
     try {
-      const txt = await (await fetchSafe(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`, {}, 15000)).text();
+      const idxHtml = await (await fetchSafe(`https://www.boj.or.jp/en/statistics/boj/other/acmai/release/${yr}/index.htm`, {}, 9000)).text();
+      const links = [...idxHtml.matchAll(/href="([^"]*\/ac(\d{2})(\d{2})(\d{2})\.htm)"/gi)];
+      const monthEndByYm = new Map();
+      for (const m of links) {
+        const href = m[1], yy = m[2], mm = m[3], dd = +m[4];
+        const ym = `20${yy}-${mm}`;
+        const prev = monthEndByYm.get(ym);
+        if (!prev || dd > prev.dd) monthEndByYm.set(ym, { dd, href });
+      }
+      // Only fetch month-end releases (skip ongoing partial month if day < 25)
+      const targets = [...monthEndByYm.entries()].filter(([, info]) => info.dd >= 25);
+      for (let i = 0; i < targets.length; i += 6) {
+        await Promise.all(targets.slice(i, i + 6).map(async ([ym, info]) => {
+          try {
+            const h = await (await fetchSafe(`https://www.boj.or.jp${info.href}`, {}, 8000)).text();
+            const plain = (h.split(/<main/i)[1] || h).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+            const totMatch = /Assets\s*\(thousand yen\)[\s\S]{0,1200}?\bTotal\s+([\d,]{12,18})\b/i.exec(plain);
+            if (totMatch) {
+              const thousandYen = Number(totMatch[1].replace(/,/g, ''));
+              if (isFinite(thousandYen) && thousandYen > 1e11) {
+                mp.set(`${ym}-01`, +(thousandYen / 100000).toFixed(1));
+              }
+            }
+          } catch { /* skip single month */ }
+        }));
+      }
+    } catch { /* skip year */ }
+  }));
+  return mp;
+}
+
+let fredActive = 0;
+const fredQueue = [];
+function withFredSlot(fn) {
+  return new Promise((res, rej) => {
+    const run = async () => {
+      fredActive++;
+      try { res(await fn()); } catch (e) { rej(e); }
+      finally {
+        fredActive--;
+        if (fredQueue.length) fredQueue.shift()();
+      }
+    };
+    if (fredActive < 1) run(); else fredQueue.push(run);
+  });
+}
+
+function curlTextAsync(url, timeoutSec = 5) {
+  return new Promise((res, rej) => {
+    execFile('curl', ['--http1.1', '-fsSL', '--max-time', String(timeoutSec), '-A', 'Mozilla/5.0', url], { maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      if (err || !stdout) rej(err || new Error('empty curl output'));
+      else res(stdout);
+    });
+  });
+}
+
+async function fetchDgs2Official() {
+  const mp = await fetchDbnomicsSeries('FED/H15/RIFLGFCY02_N.B').catch(() => new Map());
+  const curYr = new Date().getUTCFullYear();
+  await Promise.all([curYr - 1, curYr].map(async yr => {
+    try {
+      const csv = await (await fetchSafe(`https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${yr}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${yr}&page&_format=csv`, {}, 9000)).text();
+      const lines = csv.trim().split('\n');
+      if (lines.length < 2) return;
+      const cols = lines[0].split(',').map(s => s.replace(/"/g, '').trim());
+      const i2y = cols.indexOf('2 Yr');
+      if (i2y < 0) return;
+      for (const l of lines.slice(1)) {
+        const parts = l.split(',').map(s => s.replace(/"/g, '').trim());
+        const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(parts[0] || '');
+        const v = Number(parts[i2y]);
+        if (m && isFinite(v) && v > 0) mp.set(`${m[3]}-${m[1]}-${m[2]}`, v);
+      }
+    } catch { /* fallback to H.15 */ }
+  }));
+  return mp;
+}
+
+let blsCachePromise = null;
+async function fetchBlsCpiOfficial(seriesCode) {
+  const mp = await fetchDbnomicsSeries(`BLS/cu/${seriesCode}`, { monthStart: true }).catch(() => new Map());
+  try {
+    if (!blsCachePromise) {
+      const curYr = new Date().getUTCFullYear();
+      blsCachePromise = fetchSafe('https://api.bls.gov/publicAPI/v1/timeseries/data', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ seriesid: ['CUSR0000SA0', 'CUSR0000SA0L1E'], startyear: '2023', endyear: String(curYr) }),
+      }, 9000).then(r => r.json()).catch(() => null);
+    }
+    const j = await blsCachePromise;
+    const ser = (j?.Results?.series || []).find(s => s.seriesID === seriesCode);
+    for (const d of (ser?.data || [])) {
+      const mm = /^M(0[1-9]|1[0-2])$/.exec(d.period || '');
+      if (mm && d.year && !isNaN(+d.value)) mp.set(`${d.year}-${mm[1]}-01`, +d.value);
+    }
+  } catch { /* fallback to DBnomics */ }
+  return mp;
+}
+
+export async function fetchFredCsv(id) {
+  // Primary Akamai-proof Official Central-Bank, US Treasury, BLS & DBnomics Zero-Key Pipelines
+  try {
+    let primary = null;
+    if (id === 'WALCL') primary = await fetchDbnomicsSeries('FED/H41/RESPPA_N.WW');
+    else if (id === 'WTREGEN') primary = await fetchDbnomicsSeries('FED/H41/RESPPLLDT_XAW_N.WW');
+    else if (id === 'RRPONTSYD') primary = await fetchNyFedRrp();
+    else if (id === 'DGS2') primary = await fetchDgs2Official();
+    else if (id === 'ECBASSETSW') primary = await fetchDbnomicsSeries('ECB/ILM/W.U2.C.T000000.Z5.Z01', { isoWeek: true });
+    else if (id === 'JPNASSETS') primary = await fetchBojAssets100mYen();
+    else if (id === 'CPIAUCSL') primary = await fetchBlsCpiOfficial('CUSR0000SA0');
+    else if (id === 'CPILFESL') primary = await fetchBlsCpiOfficial('CUSR0000SA0L1E');
+    else if (id === 'DEXUSEU') primary = await fetchDbnomicsSeries('FED/H10/RXI%24US_N.B.EU');
+    else if (id === 'DEXJPUS') primary = await fetchDbnomicsSeries('FED/H10/RXI_N.B.JA');
+    if (primary && primary.size > 20) return primary;
+  } catch { /* fall through to FRED backup */ }
+
+  return withFredSlot(async () => {
+    const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`;
+    try {
+      const txt = await curlTextAsync(url, 5).catch(async () => (await fetchSafe(url, {}, 5000, 0)).text());
       const mp = new Map();
       for (const l of txt.split('\n').slice(1)) {
         const [d, v] = l.trim().split(',');
         if (d && v && v !== '.' && !isNaN(+v)) mp.set(d, +v);
       }
       if (mp.size > 0) return mp;
-    } catch { /* retry */ }
-    if (attempt < 2) await new Promise(res => setTimeout(res, 1200 * (attempt + 1)));
-  }
-  return new Map();
+    } catch { /* graceful empty fallback when FRED Akamai blocks datacenter IP */ }
+    return new Map();
+  });
 }
 
 async function fetchYahooDaily(sym) {
@@ -1863,7 +2025,7 @@ const usSpotEtfFlow = {
     : 'UNAVAILABLE',
 };
 
-// 3B-5. Lower-Low ($34k-$38k) 5-Pillar Risk Monitor (Strictly Passive Daily Watch)
+// 3B-5. Dynamic Cross-Cycle Lower-Low 5-Pillar Risk Monitor (Scale-Invariant, Strictly Passive Daily Watch)
 const tnxPts = [...tnxMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, v]) => ({ dt, v }));
 const mstrPts = [...mstrMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, v]) => ({ dt, v }));
 const cpiAllPts = [...cpiAllMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dt, v]) => ({ dt, v }));
@@ -1871,6 +2033,7 @@ const cpiCorePts = [...cpiCoreMap.entries()].sort((a, b) => a[0].localeCompare(b
 
 const tnxLast = tnxPts.length ? tnxPts[tnxPts.length - 1] : null;
 const mstrLast = mstrPts.length ? mstrPts[mstrPts.length - 1] : null;
+const mstrSma200 = mstrPts.length >= 200 ? mstrPts.slice(-200).reduce((s, x) => s + x.v, 0) / 200 : null;
 const mstr5dPct = mstrPts.length >= 6 ? +(((mstrLast.v / mstrPts[mstrPts.length - 6].v) - 1) * 100).toFixed(1) : null;
 const cpiMoM = pts => pts.length >= 2 ? +(((pts[pts.length - 1].v / pts[pts.length - 2].v) - 1) * 100).toFixed(2) : null;
 const cpiAllMoM = cpiMoM(cpiAllPts);
@@ -1884,9 +2047,12 @@ const p1Hot = (cpiCoreMoM != null && cpiCoreMoM >= 0.25) || (tnxLast != null && 
 const p1Warn = !p1Hot && ((tnxLast != null && tnxLast.v >= 4.75) || (dCur.dxy != null && dCur.dxy >= 103.5) || (cpiCoreMoM != null && cpiCoreMoM >= 0.20));
 const p1Status = p1Hot ? 'MERAH' : p1Warn ? 'KUNING' : 'HIJAU';
 
-// Pillar 2: Price Structure (Realized Price / $46k Support / $40.8k Bottom)
+// Pillar 2: Scale-Invariant Price Structure (Realized Price / Dynamic 60D Low Shelf)
 const livePxNow = btc4hSnap.price;
-const p2Hot = livePxNow < 46000 || dCur.px < 46000;
+const lo60d = dRows.slice(Math.max(0, di - 59), di + 1).reduce((mn, r) => Math.min(mn, r.l > 0 ? r.l : r.px), dCur.px);
+const structShelfUsd = Math.round(Math.min(dCur.realPx * 0.95, lo60d * 1.12));
+const cycleLow60dUsd = Math.round(lo60d);
+const p2Hot = livePxNow < structShelfUsd || dCur.px < structShelfUsd;
 const p2Warn = !p2Hot && (livePxNow < dCur.realPx || dCur.px < dCur.realPx);
 const p2Status = p2Hot ? 'MERAH' : p2Warn ? 'KUNING' : 'HIJAU';
 
@@ -1902,23 +2068,21 @@ const p3Hot = p3Flags >= 2;
 const p3Warn = p3Flags === 1;
 const p3Status = p3Hot ? 'MERAH' : p3Warn ? 'KUNING' : 'HIJAU';
 
-// Pillar 4: Credit Stress & Corporate Treasury (MSTR)
-const p4Hot = (oasLast != null && oasLast.v >= 4.0) || (vixLast != null && vixLast.v >= 25) || (ndxBelow200 === true && mstrLast != null && mstrLast.v < 70);
-const p4Warn = !p4Hot && (hiBelow50 === true || ndxBelow200 === true || (mstrLast != null && mstrLast.v < 75));
+// Pillar 4: Credit Stress & Corporate Treasury (Scale-Invariant MSTR vs 200D SMA)
+const mstrDeepBear = mstrLast != null && mstrSma200 != null && mstrLast.v < mstrSma200 * 0.70;
+const mstrBelowTrend = mstrLast != null && mstrSma200 != null && mstrLast.v < mstrSma200 * 0.85;
+const p4Hot = (oasLast != null && oasLast.v >= 4.0) || (vixLast != null && vixLast.v >= 25) || (ndxBelow200 === true && mstrDeepBear);
+const p4Warn = !p4Hot && (hiBelow50 === true || ndxBelow200 === true || mstrBelowTrend);
 const p4Status = p4Hot ? 'MERAH' : p4Warn ? 'KUNING' : 'HIJAU';
 
-// Pillar 5: Event Risk Countdown (CPI / FOMC Jan 27 / Post-Quantum Jan 31) & Bear Regime
+// Pillar 5: Event Risk & Bear Base Regime
 const curBarDate = btc4hSnap.bar_close_utc.slice(0, 10);
 const refDateMs = Date.parse(curBarDate + 'T00:00:00Z');
 const daysTo = targetDt => Math.ceil((Date.parse(targetDt + 'T00:00:00Z') - refDateMs) / 86400000);
 let nextEventLabel = 'Regime Bear / Base Watch';
-if (curBarDate < '2026-12-10' || (curBarDate === '2026-12-10' && btc4hSnap.bar_close_utc.slice(11, 13) < '16')) {
-  nextEventLabel = 'CPI Nov (10 Des 20:30 WIB)';
-} else if (curBarDate <= '2027-01-27') {
+if (curBarDate <= '2027-01-27' && curBarDate >= '2026-12-11') {
   const hFomc = daysTo('2027-01-27');
-  nextEventLabel = hFomc > 0 ? `FOMC 27 Jan (H-${hFomc}) & Quantum` : 'HARI FOMC 27 Jan & Quantum';
-} else if (curBarDate <= '2027-01-31') {
-  nextEventLabel = `Draft Quantum (H-${Math.max(0, daysTo('2027-01-31'))})`;
+  nextEventLabel = hFomc > 0 ? `FOMC 27 Jan (H-${hFomc})` : 'HARI FOMC 27 Jan';
 }
 const p5Hot = bearMarketRadar.light === 'MERAH' && prePumpIgnitionRadar.light === 'OFF';
 const p5Warn = !p5Hot && (bearMarketRadar.light !== 'HIJAU' && prePumpIgnitionRadar.light !== 'HIJAU');
@@ -1948,8 +2112,10 @@ const lowerLowRiskMonitor = {
       status: p2Status, active: p2Hot,
       price_usd: Math.round(livePxNow),
       realized_price_usd: Math.round(dCur.realPx),
+      support_shelf_usd: structShelfUsd,
+      cycle_low_60d_usd: cycleLow60dUsd,
       support_46k_broken: p2Hot,
-      bottom_dec5_usd: 40833,
+      bottom_dec5_usd: cycleLow60dUsd,
     },
     flows: {
       status: p3Status, active: p3Hot, bearish_flags_0_4: p3Flags,
@@ -1965,6 +2131,7 @@ const lowerLowRiskMonitor = {
       vix: vixLast ? +vixLast.v.toFixed(1) : null,
       ndx_below_sma200: ndxBelow200,
       mstr_usd: mstrLast ? +mstrLast.v.toFixed(1) : null,
+      mstr_sma200_usd: mstrSma200 ? +mstrSma200.toFixed(1) : null,
       mstr_5d_pct: mstr5dPct,
     },
     event_regime: {
@@ -2334,7 +2501,7 @@ export function formatTelegramHtml(o) {
   } else if (br.changed) {
     header = `📡 <b>BEAR RADAR FLIP (${esc(br.prev_light)} → ${esc(br.light)})</b>`;
   } else if (ll?.high_risk_flip) {
-    header = `🔻 <b>RISIKO $34K–$38K TINGGI (${ll.score_0_5}/5) — v${esc(o.version)}</b>`;
+    header = `🔻 <b>RISIKO LOWER-LOW TINGGI (${ll.score_0_5}/5) — v${esc(o.version)}</b>`;
   }
 
   // Human-readable Bahasa Indonesia labels
@@ -2463,7 +2630,7 @@ export function formatTelegramHtml(o) {
     ? `\n   <i>Kurang: ${esc(ppMissReadable.join(', '))}</i>`
     : (pp.light === 'HIJAU' ? ` <i>(${esc(pp.active_path)})</i>` : '');
 
-  // 5-Pillar Lower-Low ($34k-$38k) Watch lines (shown whenever in bear / sub-SMA200 context)
+  // 5-Pillar Dynamic Lower-Low Watch lines (shown whenever in bear / sub-SMA200 context)
   const llDot = st => st === 'MERAH' ? '🔴' : st === 'KUNING' ? '🟡' : '🟢';
   const llBlock = [];
   if (ll?.active_bear_context && ll.pillars) {
@@ -2472,17 +2639,19 @@ export function formatTelegramHtml(o) {
     const p3 = ll.pillars.flows;
     const p4 = ll.pillars.credit_mstr;
     const p5 = ll.pillars.event_regime;
+    const shelfLbl = usd(p2.support_shelf_usd ?? 46000);
+    const low60Lbl = usd(p2.cycle_low_60d_usd ?? p2.bottom_dec5_usd);
     const cpiTxt = p1.core_cpi_mom_pct != null ? `Core ${sgn(p1.core_cpi_mom_pct, '%', 2)} (${p1.cpi_month || '-'})` : 'CPI n/a';
     const p1Txt = `${cpiTxt} · 10Y ${p1.us_10y_pct != null ? `${p1.us_10y_pct}%` : 'n/a'} · DXY ${p1.dxy ?? 'n/a'}`;
     const p2Txt = p2.support_46k_broken
-      ? `JEBOL <$46k (${usd(p2.price_usd)} → uji $40.8k)`
-      : (p2.status === 'KUNING' ? `${usd(p2.price_usd)} (< RP ${usd(p2.realized_price_usd)}, jaga $46k)` : `Di atas RP ${usd(p2.realized_price_usd)}`);
+      ? `JEBOL <${shelfLbl} (${usd(p2.price_usd)} → uji 60D Low ${low60Lbl})`
+      : (p2.status === 'KUNING' ? `${usd(p2.price_usd)} (< RP ${usd(p2.realized_price_usd)}, jaga ${shelfLbl})` : `Di atas RP ${usd(p2.realized_price_usd)}`);
     const p3Txt = `ETF 5D ${mUsd(p3.etf_5d_m)} · CB ${sgn(p3.cb_bps, 'bps')} · Stab ${sgn(p3.stable_30d_pct, '%')}`;
     const p4Txt = `OAS ${p4.hy_oas_pct != null ? `${p4.hy_oas_pct}%` : 'n/a'} · VIX ${p4.vix ?? 'n/a'} · MSTR ${p4.mstr_usd != null ? `$${p4.mstr_usd}` : 'n/a'}`;
     const p5Txt = `${p5.next_event} · PP ${p5.prepump_light}`;
     llBlock.push(
       '',
-      `<b>━━━ 🔻 RISIKO $34K–$38K: ${ll.emoji} ${ll.score_0_5}/5 (${esc(ll.prob_band)}) ━━━</b>`,
+      `<b>━━━ 🔻 RISIKO LOWER-LOW (&lt;${low60Lbl}): ${ll.emoji} ${ll.score_0_5}/5 (${esc(ll.prob_band)}) ━━━</b>`,
       `1. ${llDot(p1.status)} <b>CPI/Yield:</b> <i>${esc(p1Txt)}</i>`,
       `2. ${llDot(p2.status)} <b>Struktur:</b> <i>${esc(p2Txt)}</i>`,
       `3. ${llDot(p3.status)} <b>Arus Modal:</b> <i>${esc(p3Txt)}</i>`,
