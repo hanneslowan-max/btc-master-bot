@@ -33,7 +33,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.11.0';
+export const LTF_ALERT_VERSION = '1.12.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -929,25 +929,38 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     );
   }
 
-  // 16. Validated Dual-Path Topping Process Detector — 12H Close Confirmation (3.6Y 2023-2026: 67.7% Win 48H, PF 2.55, +1.48% 48H / +2.72% 7D, p=0.0193; Bull +0.36%, Bear +4.19%)
+  // 16. Validated Dual-Path Topping Process Detector — 12H Close + 3-Layer HTF 60D Zone Synergy
+  // Layer 1 (HTF_TOP_ZONE: >=88% of 60D High): Early Top Warning 5-17d ahead of HTF Top Radar RED
+  // Separate Layer (LOCAL_BEAR_RALLY: <88% of 60D High): Local 2-14D bounce ceiling (NOT cycle top)
   const top = evaluateToppingProcess(micro, eng, bars4h);
   const topFresh = !top.confirmed_bar_utc || (
     state.last_top_12h_bar_utc !== top.confirmed_bar_utc &&
     (top.age_min == null || top.age_min <= 180)
   );
+  const isLocalRallyTop = top.htf_top_context === 'LOCAL_BEAR_RALLY';
+  const topSev = isLocalRallyTop ? 'HIGH' : 'CRITICAL';
+  const htfCtxTag = top.htf_60d_high_usd
+    ? (isLocalRallyTop
+        ? `Di bawah Zona Puncak HTF (${fmtSigned(top.htf_dist_60d_high_pct, '%', 1)} dr 60D High ${fmtUsd(top.htf_60d_high_usd)})`
+        : `Zona Puncak HTF (${fmtSigned(top.htf_dist_60d_high_pct, '%', 1)} dr 60D High ${fmtUsd(top.htf_60d_high_usd)})`)
+    : '';
   if (topFresh && top.stage === 'CONFIRMED_PERP_US_DIV') {
     pushAlert(
       'TOP_PERP_US_DIV_CONFIRMED',
-      'CRITICAL',
-      `🔴 CLUE TOP 12H DIVERGENSI FUTURES vs AS (Waspada Atap!)`,
-      `Close 12H ${top.confirmed_bar_utc ? toWibLabel(top.confirmed_bar_utc) : ''} | ${top.passed.join(' | ')} — Futures panas mengejar sementara AS (Coinbase) tidak ikut/buang barang di atap 7 hari!`
+      topSev,
+      isLocalRallyTop
+        ? `⚠️ WASPADA ATAP PANTULAN LOKAL 12H (Bukan Puncak Siklus)`
+        : `🟡 WASPADA PUNCAK DINI 12H — DIVERGENSI FUTURES vs AS (Zona Puncak HTF!)`,
+      `Close 12H ${top.confirmed_bar_utc ? toWibLabel(top.confirmed_bar_utc) : ''}${htfCtxTag ? ` | ${htfCtxTag}` : ''} | ${top.passed.join(' | ')}`
     );
   } else if (topFresh && top.stage === 'CONFIRMED_SPOT_DUMP') {
     pushAlert(
       'TOP_SPOT_DUMP_CONFIRMED',
-      'CRITICAL',
-      `🔴 CLUE TOP 12H DISTRIBUSI SPOT MASIF (Waspada Atap!)`,
-      `Close 12H ${top.confirmed_bar_utc ? toWibLabel(top.confirmed_bar_utc) : ''} | ${top.passed.join(' | ')} — Buangan spot besar muncul di atap 7 hari disertai pelemahan AS!`
+      topSev,
+      isLocalRallyTop
+        ? `⚠️ WASPADA ATAP PANTULAN LOKAL 12H — DISTRIBUSI SPOT`
+        : `🔴 WASPADA PUNCAK DINI 12H — DISTRIBUSI SPOT MASIF (Zona Puncak HTF!)`,
+      `Close 12H ${top.confirmed_bar_utc ? toWibLabel(top.confirmed_bar_utc) : ''}${htfCtxTag ? ` | ${htfCtxTag}` : ''} | ${top.passed.join(' | ')}`
     );
   }
 
@@ -1089,14 +1102,25 @@ export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
     ? bars4h.filter(b => (b.t + 4 * 3600000) <= tf12.close_ms)
     : bars4h;
 
-  // Compute exact 7D (42 x 4H) and 14D (84 x 4H) range causally from ref4h (or fallback to micro.range_7d / donchian_48h)
-  let hi7d = null, lo7d = null, lo14d = null;
+  // Compute exact 7D (42 x 4H), 14D (84 x 4H), and HTF 60D High Zone (>=88% of 60D daily close high, matching btc_master_engine.mjs)
+  let hi7d = null, lo7d = null, lo14d = null, hi60d = null;
   if (Array.isArray(ref4h) && ref4h.length >= 42) {
     const last42 = ref4h.slice(-42);
     hi7d = Math.max(...last42.map(b => b.h), livePx ?? -Infinity);
     lo7d = Math.min(...last42.map(b => b.l), livePx ?? Infinity);
     const last84 = ref4h.slice(-84);
     lo14d = Math.min(...last84.map(b => b.l), livePx ?? Infinity);
+    // Exact daily 00:00Z closes over past 60 days (parity with btc_master_engine.mjs top_distribution_radar)
+    const dailyCloses = ref4h
+      .filter(b => ((b.t + 4 * 3600000) % 86400000) === 0)
+      .slice(-60)
+      .map(b => b.c);
+    if (dailyCloses.length >= 20) {
+      hi60d = Math.max(...dailyCloses, livePx ?? -Infinity);
+    } else {
+      const last360 = ref4h.slice(-360);
+      hi60d = Math.max(...last360.map(b => b.c), livePx ?? -Infinity);
+    }
   } else if (src?.range_7d?.hi && src?.range_7d?.lo) {
     hi7d = src.range_7d.hi;
     lo7d = src.range_7d.lo;
@@ -1106,6 +1130,10 @@ export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
     lo7d = h1.donchian_48h.lo;
     lo14d = lo7d;
   }
+
+  const htfDist60dPct = (livePx && hi60d && hi60d > 0) ? +(((livePx / hi60d) - 1) * 100).toFixed(1) : null;
+  const htfInTopZone = Boolean(livePx && hi60d && hi60d > 0 && livePx >= hi60d * 0.88);
+  const htfTopContext = hi60d == null ? 'UNKNOWN' : (htfInTopZone ? 'HTF_TOP_ZONE' : 'LOCAL_BEAR_RALLY');
 
   const run7Pct = (livePx && lo7d) ? +(((livePx / lo7d) - 1) * 100).toFixed(2) : null;
   const run14Pct = (livePx && lo14d) ? +(((livePx / lo14d) - 1) * 100).toFixed(2) : null;
@@ -1169,6 +1197,10 @@ export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
     next_close_utc: tf12?.next_close_utc ?? null,
     age_min: tf12?.age_min ?? null,
     eval_price_usd: livePx,
+    htf_60d_high_usd: hi60d != null ? Math.round(hi60d) : null,
+    htf_dist_60d_high_pct: htfDist60dPct,
+    htf_in_top_zone: htfInTopZone,
+    htf_top_context: htfTopContext,
     stage,
     path_a_perp_us_div: pathA,
     path_b_spot_dump: pathB,
@@ -1180,6 +1212,7 @@ export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
     checks: {
       at_local_ceiling: atLocalCeiling,
       at_strong_ceiling: atStrongCeiling,
+      htf_in_top_zone: htfInTopZone,
       funding_hot: fundingHot,
       cb_not_chasing: cbNotChasing,
       spread_extreme: spreadExtreme,
@@ -1687,7 +1720,7 @@ function nearestSupportHint(px, h1StLine = null) {
   return 'benteng utama $40,0k (rawan jika jebol di bawahnya)';
 }
 
-function summarizeEventsPlain(alerts) {
+function summarizeEventsPlain(alerts, top = null) {
   if (!alerts.length) {
     return 'Belum ada perubahan besar atau pemicu baru pada penutupan jam ini.';
   }
@@ -1708,14 +1741,19 @@ function summarizeEventsPlain(alerts) {
 
   // 2a. Validated Dual-Path Bottoming & Topping Process Signals (Highest Reversal Priority)
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
-    sentences.push('Clue proses bottoming AKUMULASI INSTITUSI terkonfirmasi di lantai 7 hari — leverage sudah dingin dan jualan AS (Coinbase) berhenti atau balik masuk.');
+    sentences.push('Clue proses bottoming 8H AKUMULASI INSTITUSI terkonfirmasi di lantai 7 hari — leverage sudah dingin dan jualan AS (Coinbase) berhenti atau balik masuk.');
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    sentences.push('Clue proses bottoming KAPITULASI PANIK terkonfirmasi — baru terjadi buangan panik spot masif, jualan AS mulai mereda tajam, dan muncul serapan beli penahan.');
+    sentences.push('Clue proses bottoming 8H KAPITULASI PANIK terkonfirmasi — baru terjadi buangan panik spot masif, jualan AS mulai mereda tajam, dan muncul serapan beli penahan.');
   }
+  const isLocalTop = top?.htf_top_context === 'LOCAL_BEAR_RALLY';
   if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    sentences.push('Clue proses topping terkonfirmasi di atap 7 hari — trader futures sedang panas mengejar naik, sementara pembeli AS (Coinbase) justru tidak ikut / mulai buang barang.');
+    sentences.push(isLocalTop
+      ? 'Peringatan ATAP PANTULAN LOKAL 12H (bukan puncak siklus — masih di bawah zona puncak 60 hari HTF): futures mulai panas sementara pembeli AS (Coinbase) tidak ikut mengejar.'
+      : 'Peringatan DINI PUNCAK 12H di Zona Puncak 60 Hari HTF — trader futures panas mengejar naik, sementara pembeli AS (Coinbase) tidak ikut / mulai buang barang (lebih awal sebelum HTF Top Radar MERAH).');
   } else if (keys.has('TOP_SPOT_DUMP_CONFIRMED')) {
-    sentences.push('Clue proses topping DISTRIBUSI SPOT MASIF terkonfirmasi di atap 7 hari — muncul jualan spot besar disertai pelemahan pembeli AS (Coinbase).');
+    sentences.push(isLocalTop
+      ? 'Peringatan ATAP PANTULAN LOKAL 12H (bukan puncak siklus — masih di bawah zona puncak 60 hari HTF): muncul distribusi spot besar disertai pelemahan AS.'
+      : 'Peringatan DINI PUNCAK 12H (DISTRIBUSI SPOT MASIF) di Zona Puncak 60 Hari HTF — muncul jualan spot besar disertai pelemahan AS (lebih awal sebelum HTF Top Radar MERAH).');
   }
 
   // 2b. Sudden Multi-Exchange Pump Detection
@@ -1825,6 +1863,7 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   const sw = shortWash ?? evaluateShortWashout(micro, eng);
   const bt = bottom ?? evaluateBottomingProcess(micro, eng);
   const tp = top ?? evaluateToppingProcess(micro, eng);
+  const isLocalTop = tp?.htf_top_context === 'LOCAL_BEAR_RALLY';
 
   // 1. Headline tone (priority-ordered)
   let badge = '📋 CEK KONDISI BTC';
@@ -1839,9 +1878,9 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     badge = '🟢 CLUE BOTTOM 8H PANIK — SIAP PANTUL BTC';
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    badge = '🔴 CLUE TOP 12H — WASPADA ATAP BTC';
+    badge = isLocalTop ? '⚠️ ATAP PANTULAN LOKAL 12H BTC' : '🟡 WASPADA PUNCAK DINI 12H BTC';
   } else if (keys.has('TOP_SPOT_DUMP_CONFIRMED')) {
-    badge = '🔴 CLUE TOP 12H DISTRIBUSI SPOT BTC';
+    badge = isLocalTop ? '⚠️ ATAP PANTULAN LOKAL 12H (SPOT) BTC' : '🔴 WASPADA PUNCAK DINI 12H (SPOT) BTC';
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
     badge = '🚀 TANDA PUMP KUAT BTC';
   } else if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL')) {
@@ -1865,7 +1904,7 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   }
 
   // 2. What happened
-  const happened = summarizeEventsPlain(alerts);
+  const happened = summarizeEventsPlain(alerts, tp);
 
   // 3. Plain-language microstructure bullets (3 short points, zero jargon overload)
   const reads = [];
@@ -1878,14 +1917,21 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     && (micro.gate_top_pos_ls_1h == null || micro.gate_top_pos_ls_1h >= 1.0);
   const washRelevant = h4.regime_4h === 'BEAR' || keys.has('LONG_WASHOUT_COMPLETE') || keys.has('LONG_WASHOUT_EARLY');
 
+  const htfTopZoneDesc = tp?.htf_60d_high_usd
+    ? ` (${fmtSigned(tp.htf_dist_60d_high_pct, '%', 1)} dari puncak 60 hari ${fmtUsd(tp.htf_60d_high_usd)})`
+    : '';
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
     reads.push(`Proses bottoming <b>Jalur Akumulasi Institusi TERKONFIRMASI (close 8H)</b> — harga berada di lantai 7 hari, tekanan leverage futures sudah dingin, dan jualan AS sudah berhenti.`);
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     reads.push(`Proses bottoming <b>Jalur Kapitulasi Panik TERKONFIRMASI (close 8H)</b> — baru terjadi buangan panik spot besar di lantai bawah, tekanan jual AS mereda, dan serapan beli mulai menahan.`);
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    reads.push(`Proses topping <b>Jalur Divergensi Futures vs AS TERKONFIRMASI (close 12H)</b> — harga berada di atap 7 hari, futures memanas mengejar naik, tetapi pembeli AS (Coinbase) tidak ikut mengejar / mulai melepas barang.`);
+    reads.push(isLocalTop
+      ? `<b>Atap Pantulan Lokal 12H (bukan puncak siklus besar)</b>${htfTopZoneDesc} — futures mulai panas mengejar naik sementara pembeli AS (Coinbase) tidak ikut.`
+      : `<b>Lapis 1: Waspada Puncak Dini 12H di Zona Puncak HTF</b>${htfTopZoneDesc} — futures memanas mengejar naik sementara pembeli AS (Coinbase) tidak ikut / mulai melepas barang.`);
   } else if (keys.has('TOP_SPOT_DUMP_CONFIRMED')) {
-    reads.push(`Proses topping <b>Jalur Distribusi Spot Masif TERKONFIRMASI (close 12H)</b> — harga di atap 7 hari, terjadi jualan spot dalam jumlah sangat besar disertai melemahnya dukungan pembeli AS.`);
+    reads.push(isLocalTop
+      ? `<b>Atap Pantulan Lokal 12H — Distribusi Spot (bukan puncak siklus besar)</b>${htfTopZoneDesc} — muncul jualan spot besar disertai pelemahan AS.`
+      : `<b>Lapis 1: Waspada Puncak Dini 12H — Distribusi Spot Masif di Zona Puncak HTF</b>${htfTopZoneDesc} — muncul jualan spot besar disertai pelemahan pembeli AS.`);
   } else if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
     reads.push(`Cuci short sudah <b>SELESAI (${sw.score}/6 tanda)</b> — posisi short sudah banyak terlikuidasi, ritel balik FOMO long, sementara whale tetap menahan di posisi short.`);
   } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
@@ -1946,7 +1992,9 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     reads.push(`Peluang pantulan 48 jam–7 hari meningkat tajam; jaga lantai penahan terdekat di <b>${sr.s1_label}</b> dengan target uji awal ke <b>${sr.r1_label}</b>.`);
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED') || keys.has('TOP_SPOT_DUMP_CONFIRMED')) {
-    reads.push(`Peluang tertahan di atap atau berbalik turun dalam 48 jam–7 hari meningkat tajam; waspadai langit-langit terdekat di <b>${sr.r1_label}</b> dengan ruang koreksi menuju <b>${sr.s1_label}</b>.`);
+    reads.push(isLocalTop
+      ? `Ini <b>peringatan jangka pendek (2–14 hari)</b> di luar zona puncak 60 hari; waspadai tertahan di <b>${sr.r1_label}</b> menuju <b>${sr.s1_label}</b> (untuk puncak siklus besar tetap pantau HTF Top Radar MERAH).`
+      : `Ini <b>peringatan dini (5–17 hari lebih awal sebelum HTF Top Radar MERAH)</b> di zona puncak 60 hari; waspadai tertahan di <b>${sr.r1_label}</b> dengan ruang koreksi menuju <b>${sr.s1_label}</b>.`);
   } else if (keys.has('RISK_SHIELD_WARNING')) {
     reads.push(`Tren besar 4H masih hijau, tetapi pijakan jangka pendek mulai retak — area penahan terdekat ada di <b>${supHint}</b>.`);
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
@@ -1990,9 +2038,13 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     action = `<b>Clue kuat kapitulasi panik mulai habis — berpeluang memantul tajam dalam 48 jam!</b> Boleh pertimbangkan cicil bertahap untuk pantulan (ambil untung bertahap di sekitar <b>${sr.r1_label}</b> sampai <b>${sr.r2_label}</b>), tetap pasang batas risiko ketat bila jebol di bawah <b>${sr.s1_label}</b>.`;
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    action = `<b>Clue kuat area atap (top) mulai terbentuk — JANGAN FOMO kejar beli di sini!</b> Futures terlalu panas sementara pembeli AS justru tidak ikut / melepas barang. Jika sedang pegang posisi beli dari bawah, pertimbangkan amankan sebagian profit atau naikkan batas aman ketat; waspadai pembalikan dari sekitar <b>${sr.r1_label}</b>.`;
+    action = isLocalTop
+      ? `<b>Waspada atap pantulan lokal (bukan puncak siklus besar) — JANGAN FOMO kejar beli di ujung pantulan ini!</b> Jika pegang posisi swing pendek dari bawah, boleh amankan sebagian profit menuju <b>${sr.s1_label}</b>. Untuk puncak besar bulanan, tetap ikuti konfirmasi HTF Top Radar MERAH.`
+      : `<b>Lapis 1: Waspada Puncak Dini di Zona Puncak HTF — STOP FOMO beli baru di sini!</b> Futures terlalu panas sementara pembeli AS tidak ikut mengejar. Mulai rapikan batas aman (trailing stop) dan boleh cicil amankan profit ringan (20%–30%) di sekitar <b>${sr.r1_label}</b> sambil memantau konfirmasi penuh dari <b>HTF Top Radar MERAH</b>.`;
   } else if (keys.has('TOP_SPOT_DUMP_CONFIRMED')) {
-    action = `<b>Clue kuat distribusi spot masif di atap — JANGAN FOMO kejar beli di sini!</b> Terjadi jualan spot besar saat harga di puncak lokal disertai pelemahan AS. Jika sedang pegang long, pertimbangkan amankan sebagian profit atau rapikan batas aman karena harga rawan koreksi menuju <b>${sr.s1_label}</b>.`;
+    action = isLocalTop
+      ? `<b>Waspada distribusi spot di atap pantulan lokal (bukan puncak siklus besar) — JANGAN FOMO kejar beli!</b> Harga rawan koreksi jangka pendek menuju <b>${sr.s1_label}</b>; rapikan batas aman jika pegang posisi pendek, dan tetap pantau HTF Top Radar MERAH untuk puncak besar.`
+      : `<b>Lapis 1: Waspada Puncak Dini (Distribusi Spot Masif) di Zona Puncak HTF — STOP FOMO beli baru!</b> Terjadi jualan spot besar di dekat puncak 60 hari disertai pelemahan AS. Rapikan batas aman (trailing stop) dan pertimbangkan cicil kunci profit (20%–30%) sambil menunggu konfirmasi <b>HTF Top Radar MERAH</b>.`;
   } else if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
     action = `<b>Waspada atap sementara — JANGAN FOMO kejar beli di sini!</b> Bahan bakar cuci short sudah habis. Jika sedang pegang posisi long dari bawah, area ini rawan jadi tempat ambil untung atau naikkan batas aman karena harga rawan dibanting balik.`;
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
