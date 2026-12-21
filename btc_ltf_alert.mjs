@@ -33,7 +33,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.10.0';
+export const LTF_ALERT_VERSION = '1.11.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -121,7 +121,7 @@ async function safeJson(url, timeoutMs = 8000, fetchOpts = {}) {
 
 export async function fetchMicrostructure(spotRef) {
   const nowFetchMs = Date.now();
-  const cbStartIso = new Date(nowFetchMs - 28 * 3600000).toISOString();
+  const cbStartIso = new Date(nowFetchMs - 40 * 3600000).toISOString();
   const cbEndIso = new Date(nowFetchMs).toISOString();
 
   const [
@@ -139,7 +139,7 @@ export async function fetchMicrostructure(spotRef) {
     safeJson('https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=BTC&period=1H'),
     safeJson('https://api.exchange.coinbase.com/products/BTC-USD/ticker'),
     safeJson('https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT'),
-    safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=28'),
+    safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=40'),
     safeJson('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option'),
     safeJson('https://api.gateio.ws/api/v4/futures/usdt/contract_stats?contract=BTC_USDT&interval=1h&limit=12'),
     safeJson('https://api.hyperliquid.xyz/info', 8000, {
@@ -150,12 +150,12 @@ export async function fetchMicrostructure(spotRef) {
     safeJson('https://api.bitget.com/api/v2/mix/market/ticker?symbol=BTCUSDT&productType=USDT-FUTURES'),
     safeJson('https://api.exchange.coinbase.com/products/BTC-USD/book?level=2', 9000),
     safeJson('https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=5000', 9000),
-    safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=4h&limit=8'),
+    safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=4h&limit=12'),
     safeJson(`https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=3600&start=${encodeURIComponent(cbStartIso)}&end=${encodeURIComponent(cbEndIso)}`),
     safeJson('https://api.hyperliquid.xyz/info', 8000, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'fundingHistory', coin: 'BTC', startTime: nowFetchMs - 16 * 3600000 }),
+      body: JSON.stringify({ type: 'fundingHistory', coin: 'BTC', startTime: nowFetchMs - 30 * 3600000 }),
     }),
   ]);
 
@@ -278,29 +278,137 @@ export async function fetchMicrostructure(spotRef) {
     }
   }
 
-  // Binance 4H Spot Taker Delta history (32h) for Panic Flush Exhaustion bottoming detector
+  // Binance 4H Spot Taker Delta history (48h) for Panic Flush Exhaustion bottoming & 8H/12H aggregation
   let binSpotDelta4hLatest = null;
   let binSpotDelta4hLive = null;
   let binSpotDelta4hMin16h = null;
   let bin4hLatestBar = null;
+  let closed4hParsed = [];
   if (Array.isArray(bin4h) && bin4h.length >= 2) {
     const nowT = Date.now();
     const parse4h = (k) => ({
       t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4],
       delta: +(2 * +k[9] - +k[5]).toFixed(0),
     });
-    const closed4h = bin4h.filter(k => nowT > k[6]).map(parse4h);
+    closed4hParsed = bin4h.filter(k => nowT > k[6]).map(parse4h);
     const open4h = bin4h.find(k => nowT <= k[6]);
     const live4hObj = open4h ? parse4h(open4h) : null;
-    if (closed4h.length) {
-      bin4hLatestBar = closed4h[closed4h.length - 1];
+    if (closed4hParsed.length) {
+      bin4hLatestBar = closed4hParsed[closed4hParsed.length - 1];
       binSpotDelta4hLatest = bin4hLatestBar.delta;
-      const last4Deltas = closed4h.slice(-4).map(b => b.delta);
+      const last4Deltas = closed4hParsed.slice(-4).map(b => b.delta);
       if (live4hObj) last4Deltas.push(live4hObj.delta);
       binSpotDelta4hMin16h = Math.min(...last4Deltas);
     }
     if (live4hObj) binSpotDelta4hLive = live4hObj.delta;
   }
+
+  // Multi-year validated closed-candle snapshots (Option 2: 8H Close for Clue Bottom, 12H Close for Clue Top)
+  const buildClosedTfMicro = (tfHrs) => {
+    if (!Array.isArray(bin1h) || bin1h.length < tfHrs || !closed4hParsed.length) return null;
+    const nowT = Date.now();
+    const periodMs = tfHrs * 3600000;
+    const closedBin1h = bin1h
+      .filter(k => nowT > +k[6])
+      .map(k => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], delta: +(2 * +k[9] - +k[5]).toFixed(1) }));
+    const bin1hByT = new Map(closedBin1h.map(b => [b.t, b]));
+    let closeMs = Math.floor(nowT / periodMs) * periodMs;
+    if (!bin1hByT.has(closeMs - 3600000)) closeMs -= periodMs;
+    const closeBar1h = bin1hByT.get(closeMs - 3600000);
+    if (!closeBar1h) return null;
+    const startMs = closeMs - periodMs;
+
+    const cb1hByT = new Map(Array.isArray(cb1hHist) ? cb1hHist.map(r => [r[0] * 1000, +r[4]]) : []);
+    const hlByHr = new Map(Array.isArray(hlFundHist)
+      ? hlFundHist.map(r => [Math.floor(+r.time / 3600000) * 3600000, { f: +r.fundingRate, p: +r.premium * 10000 }])
+      : []);
+
+    const cbTfSamples = [];
+    const cbWin24 = [];
+    const winCbHrs = Math.max(24, tfHrs * 2);
+    for (let h = winCbHrs; h >= 1; h--) {
+      const hrT = closeMs - h * 3600000;
+      const b = bin1hByT.get(hrT);
+      const cbC = cb1hByT.get(hrT);
+      if (b && b.c > 0 && cbC && cbC > 0) {
+        const prem = ((cbC / b.c) - 1) * 10000;
+        cbWin24.push(prem);
+        if (hrT >= startMs) cbTfSamples.push(prem);
+      }
+    }
+    const cbTfPrem = cbTfSamples.length >= Math.min(2, tfHrs)
+      ? +(cbTfSamples.reduce((a, b) => a + b, 0) / cbTfSamples.length).toFixed(2)
+      : null;
+    const cbMin24 = cbWin24.length >= 4 ? +Math.min(...cbWin24).toFixed(1) : null;
+    const cbMax24 = cbWin24.length >= 4 ? +Math.max(...cbWin24).toFixed(1) : null;
+
+    const hlF = [], hlP = [], hlF12 = [];
+    for (let h = 1; h <= Math.max(12, tfHrs); h++) {
+      const hrT = closeMs - h * 3600000;
+      const r = hlByHr.get(hrT);
+      if (!r) continue;
+      if (h <= 12) hlF12.push(r.f);
+      if (h <= tfHrs) {
+        hlF.push(r.f);
+        if (isFinite(r.p)) hlP.push(r.p);
+      }
+    }
+    const hlFundTf8h = hlF.length >= 2 ? +((hlF.reduce((a, b) => a + b, 0) / hlF.length) * 8 * 100).toFixed(5) : null;
+    const hlFund12Avg = hlF12.length >= 3 ? +((hlF12.reduce((a, b) => a + b, 0) / hlF12.length) * 8 * 100).toFixed(5) : null;
+    const hlPremTf = hlP.length >= 2 ? +(hlP.reduce((a, b) => a + b, 0) / hlP.length).toFixed(2) : null;
+
+    // Aggregate closed 4H bars into closed tfHrs bar(s)
+    const aggWindow = (wStart, wEnd) => {
+      const slice = closed4hParsed.filter(b => b.t >= wStart && b.t < wEnd);
+      if (slice.length < tfHrs / 4) return null;
+      return {
+        t: wStart,
+        o: slice[0].o,
+        h: Math.max(...slice.map(b => b.h)),
+        l: Math.min(...slice.map(b => b.l)),
+        c: slice[slice.length - 1].c,
+        delta: +slice.reduce((s, b) => s + b.delta, 0).toFixed(0),
+      };
+    };
+    const tfBar = aggWindow(startMs, closeMs);
+    if (!tfBar) return null;
+    const prevTfBar = aggWindow(startMs - periodMs, startMs);
+    const deltaScale = Math.sqrt(tfHrs / 4);
+    const spotLatestScaled = +(tfBar.delta / deltaScale).toFixed(0);
+    const lookBars = Math.max(1, Math.round(16 / tfHrs));
+    const minDeltas = [tfBar.delta];
+    if (lookBars >= 2 && prevTfBar) minDeltas.push(prevTfBar.delta);
+    const spotMin16Scaled = +(Math.min(...minDeltas) / deltaScale).toFixed(0);
+
+    return {
+      timeframe: `${tfHrs}H`,
+      close_ms: closeMs,
+      close_utc: new Date(closeMs).toISOString(),
+      next_close_ms: closeMs + periodMs,
+      next_close_utc: new Date(closeMs + periodMs).toISOString(),
+      age_min: Math.max(0, Math.round((nowT - closeMs) / 60000)),
+      live_spot_usd: closeBar1h.c,
+      cb_prem_bps: cbTfPrem,
+      cb_prem_min24h_bps: cbMin24,
+      cb_prem_max24h_bps: cbMax24,
+      cb_prem_improve24h_bps: (cbTfPrem != null && cbMin24 != null) ? +(cbTfPrem - cbMin24).toFixed(1) : null,
+      cb_prem_drop24h_bps: (cbTfPrem != null && cbMax24 != null) ? +(cbTfPrem - cbMax24).toFixed(1) : null,
+      hl_cb_spread_bps: (hlPremTf != null && cbTfPrem != null) ? +(hlPremTf - cbTfPrem).toFixed(1) : null,
+      okx_funding_8h_pct: (nowT - closeMs) <= 2 * 3600000 ? fundingPct : null,
+      hl_funding_8h_pct: hlFundTf8h,
+      hl_funding_12h_avg_8h_pct: hlFund12Avg,
+      hl_prem_bps: hlPremTf,
+      binance_spot_delta_1h_btc: null,
+      bin_spot_delta_4h_latest_btc: spotLatestScaled,
+      bin_spot_delta_4h_live_btc: spotLatestScaled,
+      bin_spot_delta_4h_min16h_btc: spotMin16Scaled,
+      bin_4h_latest_bar: tfBar,
+      raw_tf_spot_delta_btc: tfBar.delta,
+    };
+  };
+
+  const tfBottom8h = buildClosedTfMicro(8);
+  const tfTop12h = buildClosedTfMicro(12);
 
   // Match btc_master_engine.mjs Deribit 14-45 DTE OTM Put-Call Skew & ATM IV exactly
   const opts = Array.isArray(derOpts?.result) ? derOpts.result : [];
@@ -392,6 +500,8 @@ export async function fetchMicrostructure(spotRef) {
     bin_spot_delta_4h_live_btc: binSpotDelta4hLive,
     bin_spot_delta_4h_min16h_btc: binSpotDelta4hMin16h,
     bin_4h_latest_bar: bin4hLatestBar,
+    tf_bottom_8h: tfBottom8h,
+    tf_top_12h: tfTop12h,
     deribit_atm_iv_pct: deribitAtmIv,
     deribit_otm_skew_pts: deribitSkewPts,
     bid_walls: bidWalls.slice(0, 12),
@@ -409,6 +519,8 @@ function loadState(statePath) {
     last_cb_prem_bps: null,
     last_skew_pts: null,
     last_top_pos_ls: null,
+    last_bottom_8h_bar_utc: null,
+    last_top_12h_bar_utc: null,
     last_fired_ms: {},
   };
   if (!statePath || !existsSync(statePath)) return empty;
@@ -423,6 +535,8 @@ function loadState(statePath) {
       last_cb_prem_bps: parsed.last_cb_prem_bps ?? null,
       last_skew_pts: parsed.last_skew_pts ?? null,
       last_top_pos_ls: parsed.last_top_pos_ls ?? null,
+      last_bottom_8h_bar_utc: parsed.last_bottom_8h_bar_utc ?? null,
+      last_top_12h_bar_utc: parsed.last_top_12h_bar_utc ?? null,
       last_fired_ms: parsed.last_fired_ms && typeof parsed.last_fired_ms === 'object' ? parsed.last_fired_ms : {},
     };
   } catch {
@@ -793,39 +907,47 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     );
   }
 
-  // 15. Validated Dual-Path Bottoming Process Detector (OOS Bear 81.8% 48H bounce, 93.3% 48H low-hold, p=0.000, 81/81 L7 plateau)
+  // 15. Validated Dual-Path Bottoming Process Detector — 8H Close Confirmation (3.6Y 2023-2026: PF 5.86, +2.22% 48H, p=0.0029; Bull +1.04%, Bear +5.76% 5/5)
   const bottom = evaluateBottomingProcess(micro, eng, bars4h);
-  if (bottom.stage === 'CONFIRMED_INSTITUTIONAL') {
+  const bottomFresh = !bottom.confirmed_bar_utc || (
+    state.last_bottom_8h_bar_utc !== bottom.confirmed_bar_utc &&
+    (bottom.age_min == null || bottom.age_min <= 180)
+  );
+  if (bottomFresh && bottom.stage === 'CONFIRMED_INSTITUTIONAL') {
     pushAlert(
       'BOTTOM_INSTITUTIONAL_CONFIRMED',
       'CRITICAL',
-      `🟢 CLUE BOTTOM AKUMULASI INSTITUSI (Siap Pantul!)`,
-      `${bottom.passed.join(' | ')} — Leverage dingin + jualan AS berhenti di lantai lokal 7 hari!`
+      `🟢 CLUE BOTTOM 8H AKUMULASI INSTITUSI (Siap Pantul!)`,
+      `Close 8H ${bottom.confirmed_bar_utc ? toWibLabel(bottom.confirmed_bar_utc) : ''} | ${bottom.passed.join(' | ')} — Leverage dingin + jualan AS berhenti di lantai lokal 7 hari!`
     );
-  } else if (bottom.stage === 'CONFIRMED_PANIC_BOUNCE') {
+  } else if (bottomFresh && bottom.stage === 'CONFIRMED_PANIC_BOUNCE') {
     pushAlert(
       'BOTTOM_PANIC_EXHAUSTED',
       'CRITICAL',
-      `🟢 CLUE BOTTOM KAPITULASI PANIK (Siap Pantul Tajam!)`,
-      `${bottom.passed.join(' | ')} — Buangan panik spot masif + jualan AS mereda + serapan beli muncul!`
+      `🟢 CLUE BOTTOM 8H KAPITULASI PANIK (Siap Pantul Tajam!)`,
+      `Close 8H ${bottom.confirmed_bar_utc ? toWibLabel(bottom.confirmed_bar_utc) : ''} | ${bottom.passed.join(' | ')} — Buangan panik spot masif + jualan AS mereda + serapan beli muncul!`
     );
   }
 
-  // 16. Validated Dual-Path Topping Process Detector (IS Bull +1.32% vs -1.47% base p=0.042; OOS Bear 80% 48H drop, 95% ceiling-hold, +3.53% net, 81/81 L7 plateau, 100/100 Canary)
+  // 16. Validated Dual-Path Topping Process Detector — 12H Close Confirmation (3.6Y 2023-2026: 67.7% Win 48H, PF 2.55, +1.48% 48H / +2.72% 7D, p=0.0193; Bull +0.36%, Bear +4.19%)
   const top = evaluateToppingProcess(micro, eng, bars4h);
-  if (top.stage === 'CONFIRMED_PERP_US_DIV') {
+  const topFresh = !top.confirmed_bar_utc || (
+    state.last_top_12h_bar_utc !== top.confirmed_bar_utc &&
+    (top.age_min == null || top.age_min <= 180)
+  );
+  if (topFresh && top.stage === 'CONFIRMED_PERP_US_DIV') {
     pushAlert(
       'TOP_PERP_US_DIV_CONFIRMED',
       'CRITICAL',
-      `🔴 CLUE TOP DIVERGENSI FUTURES vs AS (Waspada Atap!)`,
-      `${top.passed.join(' | ')} — Futures panas mengejar sementara AS (Coinbase) tidak ikut/buang barang di atap 7 hari!`
+      `🔴 CLUE TOP 12H DIVERGENSI FUTURES vs AS (Waspada Atap!)`,
+      `Close 12H ${top.confirmed_bar_utc ? toWibLabel(top.confirmed_bar_utc) : ''} | ${top.passed.join(' | ')} — Futures panas mengejar sementara AS (Coinbase) tidak ikut/buang barang di atap 7 hari!`
     );
-  } else if (top.stage === 'CONFIRMED_SPOT_DUMP') {
+  } else if (topFresh && top.stage === 'CONFIRMED_SPOT_DUMP') {
     pushAlert(
       'TOP_SPOT_DUMP_CONFIRMED',
       'CRITICAL',
-      `🔴 CLUE TOP DISTRIBUSI SPOT MASIF (Waspada Atap!)`,
-      `${top.passed.join(' | ')} — Buangan spot besar muncul di atap 7 hari disertai pelemahan AS!`
+      `🔴 CLUE TOP 12H DISTRIBUSI SPOT MASIF (Waspada Atap!)`,
+      `Close 12H ${top.confirmed_bar_utc ? toWibLabel(top.confirmed_bar_utc) : ''} | ${top.passed.join(' | ')} — Buangan spot besar muncul di atap 7 hari disertai pelemahan AS!`
     );
   }
 
@@ -833,21 +955,28 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
 }
 
 export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
+  const tf8 = micro?.tf_bottom_8h || null;
+  const src = tf8 || micro;
   const h1 = eng?.ltf_1h_hud || {};
-  const livePx = micro?.live_spot_usd ?? h1.close_usd ?? eng?.price_usd ?? null;
+  const livePx = src?.live_spot_usd ?? h1.close_usd ?? eng?.price_usd ?? null;
 
-  // Compute exact 7D (42 x 4H) and 14D (84 x 4H) range causally from bars4h (or fallback to micro.range_7d / donchian_48h)
+  // Causal 4H bars aligned up to closed 8H boundary when tf_bottom_8h is present
+  const ref4h = (Array.isArray(bars4h) && tf8?.close_ms != null)
+    ? bars4h.filter(b => (b.t + 4 * 3600000) <= tf8.close_ms)
+    : bars4h;
+
+  // Compute exact 7D (42 x 4H) and 14D (84 x 4H) range causally from ref4h (or fallback to micro.range_7d / donchian_48h)
   let hi7d = null, lo7d = null, hi14d = null;
-  if (Array.isArray(bars4h) && bars4h.length >= 42) {
-    const last42 = bars4h.slice(-42);
+  if (Array.isArray(ref4h) && ref4h.length >= 42) {
+    const last42 = ref4h.slice(-42);
     hi7d = Math.max(...last42.map(b => b.h), livePx ?? -Infinity);
     lo7d = Math.min(...last42.map(b => b.l), livePx ?? Infinity);
-    const last84 = bars4h.slice(-84);
+    const last84 = ref4h.slice(-84);
     hi14d = Math.max(...last84.map(b => b.h), livePx ?? -Infinity);
-  } else if (micro?.range_7d?.hi && micro?.range_7d?.lo) {
-    hi7d = micro.range_7d.hi;
-    lo7d = micro.range_7d.lo;
-    hi14d = micro.range_14d?.hi ?? hi7d;
+  } else if (src?.range_7d?.hi && src?.range_7d?.lo) {
+    hi7d = src.range_7d.hi;
+    lo7d = src.range_7d.lo;
+    hi14d = src.range_14d?.hi ?? hi7d;
   } else if (h1.donchian_48h?.hi && h1.donchian_48h?.lo) {
     hi7d = h1.donchian_48h.hi;
     lo7d = h1.donchian_48h.lo;
@@ -867,36 +996,36 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
 
   // Path A: Institutional Base Bottom (Perp Capitulation + Coinbase US Exhaustion/Buying)
   const perpFlush =
-    (micro?.hl_funding_8h_pct != null && micro.hl_funding_8h_pct <= 0.0) ||
-    (micro?.hl_funding_12h_avg_8h_pct != null && micro.hl_funding_12h_avg_8h_pct <= 0.001) ||
-    (micro?.hl_prem_bps != null && micro.hl_prem_bps <= -5.0) ||
-    (micro?.okx_funding_8h_pct != null && micro.okx_funding_8h_pct <= 0.0);
+    (src?.hl_funding_8h_pct != null && src.hl_funding_8h_pct <= 0.0) ||
+    (src?.hl_funding_12h_avg_8h_pct != null && src.hl_funding_12h_avg_8h_pct <= 0.001) ||
+    (src?.hl_prem_bps != null && src.hl_prem_bps <= -5.0) ||
+    (src?.okx_funding_8h_pct != null && src.okx_funding_8h_pct <= 0.0);
 
   const cbOk =
-    (micro?.cb_prem_bps != null && micro.cb_prem_bps >= 1.0) ||
-    (micro?.cb_prem_min24h_bps != null && micro?.cb_prem_bps != null && micro.cb_prem_min24h_bps <= -4.0 && micro.cb_prem_bps >= -1.0);
+    (src?.cb_prem_bps != null && src.cb_prem_bps >= 1.0) ||
+    (src?.cb_prem_min24h_bps != null && src?.cb_prem_bps != null && src.cb_prem_min24h_bps <= -4.0 && src.cb_prem_bps >= -1.0);
 
   const pathA = atLocalFloor && perpFlush && cbOk;
 
   // Path B: Panic Flush Exhaustion Bottom (Massive Spot Panic Dump + CB Relief >= +5 bps + Absorption Turn)
   const minSpot4h16h = Math.min(
-    micro?.bin_spot_delta_4h_min16h_btc ?? Infinity,
-    micro?.bin_spot_delta_4h_live_btc ?? Infinity
+    src?.bin_spot_delta_4h_min16h_btc ?? Infinity,
+    src?.bin_spot_delta_4h_live_btc ?? Infinity
   );
   const hadPanicFlush = isFinite(minSpot4h16h) && minSpot4h16h <= -1500;
 
   const cbImproved =
-    (micro?.cb_prem_bps != null && micro.cb_prem_bps >= 0.0) ||
-    (micro?.cb_prem_improve24h_bps != null && micro.cb_prem_improve24h_bps >= 5.0);
+    (src?.cb_prem_bps != null && src.cb_prem_bps >= 0.0) ||
+    (src?.cb_prem_improve24h_bps != null && src.cb_prem_improve24h_bps >= 5.0);
 
-  const b4 = micro?.bin_4h_latest_bar;
+  const b4 = src?.bin_4h_latest_bar;
   const bar4hGreenStrong = Boolean(
     b4 && b4.c > b4.o && (b4.h > b4.l) && ((b4.c - b4.l) / (b4.h - b4.l) >= 0.55)
   );
   const absorbTurn =
-    (micro?.bin_spot_delta_4h_latest_btc != null && micro.bin_spot_delta_4h_latest_btc >= 100) ||
-    (micro?.bin_spot_delta_4h_live_btc != null && micro.bin_spot_delta_4h_live_btc >= 100) ||
-    (micro?.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc >= 150) ||
+    (src?.bin_spot_delta_4h_latest_btc != null && src.bin_spot_delta_4h_latest_btc >= 100) ||
+    (src?.bin_spot_delta_4h_live_btc != null && src.bin_spot_delta_4h_live_btc >= 100) ||
+    (src?.binance_spot_delta_1h_btc != null && src.binance_spot_delta_1h_btc >= 150) ||
     bar4hGreenStrong;
 
   const pathB = atDeepFloor && hadPanicFlush && cbImproved && absorbTurn;
@@ -906,14 +1035,14 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
   if (atLocalFloor) passed.push(`Di lantai 7H (posisi ${pos7dPct}%, DD7 ${dd7Pct}%)`);
   else missing.push('Harga belum di lantai lokal 7H (<= 45%)');
 
-  if (perpFlush) passed.push(`Leverage perp dingin (HL ${fmtSigned(micro?.hl_funding_8h_pct, '%', 4)} / OKX ${fmtSigned(micro?.okx_funding_8h_pct, '%', 4)} / HL Prem ${fmtSigned(micro?.hl_prem_bps, ' bps', 1)})`);
+  if (perpFlush) passed.push(`Leverage perp dingin (HL ${fmtSigned(src?.hl_funding_8h_pct, '%', 4)} / OKX ${fmtSigned(src?.okx_funding_8h_pct, '%', 4)} / HL Prem ${fmtSigned(src?.hl_prem_bps, ' bps', 1)})`);
   else missing.push('Funding perp belum dingin (<= 0%) & HL Prem > -5 bps');
 
-  if (cbOk) passed.push(`Jualan AS selesai/hijau (CB ${fmtSigned(micro?.cb_prem_bps, ' bps', 1)})`);
-  else if (cbImproved) passed.push(`Jualan AS mereda (${fmtSigned(micro?.cb_prem_improve24h_bps, ' bps', 1)} dari titik terendah 24H)`);
-  else missing.push(`AS (Coinbase) masih jualan deras (${fmtSigned(micro?.cb_prem_bps, ' bps', 1)})`);
+  if (cbOk) passed.push(`Jualan AS selesai/hijau (CB ${fmtSigned(src?.cb_prem_bps, ' bps', 1)})`);
+  else if (cbImproved) passed.push(`Jualan AS mereda (${fmtSigned(src?.cb_prem_improve24h_bps, ' bps', 1)} dari titik terendah 24H)`);
+  else missing.push(`AS (Coinbase) masih jualan deras (${fmtSigned(src?.cb_prem_bps, ' bps', 1)})`);
 
-  if (hadPanicFlush) passed.push(`Ada kapitulasi panik spot (${Math.round(minSpot4h16h)} BTC / 4H)`);
+  if (hadPanicFlush) passed.push(`Ada kapitulasi panik spot (${Math.round(minSpot4h16h)} BTC eq)`);
   if (absorbTurn) passed.push('Ada serapan/stabilisasi spot');
 
   let stage = 'IDLE_NOT_AT_FLOOR';
@@ -923,6 +1052,11 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
   else if (atLocalFloor) stage = 'STAGE_1_FALLING_KNIFE';
 
   return {
+    timeframe: tf8 ? '8H' : '4H',
+    confirmed_bar_utc: tf8?.close_utc ?? null,
+    next_close_utc: tf8?.next_close_utc ?? null,
+    age_min: tf8?.age_min ?? null,
+    eval_price_usd: livePx,
     stage,
     path_a_institutional: pathA,
     path_b_panic_exhausted: pathB,
@@ -945,21 +1079,28 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
 }
 
 export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
+  const tf12 = micro?.tf_top_12h || null;
+  const src = tf12 || micro;
   const h1 = eng?.ltf_1h_hud || {};
-  const livePx = micro?.live_spot_usd ?? h1.close_usd ?? eng?.price_usd ?? null;
+  const livePx = src?.live_spot_usd ?? h1.close_usd ?? eng?.price_usd ?? null;
 
-  // Compute exact 7D (42 x 4H) and 14D (84 x 4H) range causally from bars4h (or fallback to micro.range_7d / donchian_48h)
+  // Causal 4H bars aligned up to closed 12H boundary when tf_top_12h is present
+  const ref4h = (Array.isArray(bars4h) && tf12?.close_ms != null)
+    ? bars4h.filter(b => (b.t + 4 * 3600000) <= tf12.close_ms)
+    : bars4h;
+
+  // Compute exact 7D (42 x 4H) and 14D (84 x 4H) range causally from ref4h (or fallback to micro.range_7d / donchian_48h)
   let hi7d = null, lo7d = null, lo14d = null;
-  if (Array.isArray(bars4h) && bars4h.length >= 42) {
-    const last42 = bars4h.slice(-42);
+  if (Array.isArray(ref4h) && ref4h.length >= 42) {
+    const last42 = ref4h.slice(-42);
     hi7d = Math.max(...last42.map(b => b.h), livePx ?? -Infinity);
     lo7d = Math.min(...last42.map(b => b.l), livePx ?? Infinity);
-    const last84 = bars4h.slice(-84);
+    const last84 = ref4h.slice(-84);
     lo14d = Math.min(...last84.map(b => b.l), livePx ?? Infinity);
-  } else if (micro?.range_7d?.hi && micro?.range_7d?.lo) {
-    hi7d = micro.range_7d.hi;
-    lo7d = micro.range_7d.lo;
-    lo14d = micro.range_14d?.lo ?? lo7d;
+  } else if (src?.range_7d?.hi && src?.range_7d?.lo) {
+    hi7d = src.range_7d.hi;
+    lo7d = src.range_7d.lo;
+    lo14d = src.range_14d?.lo ?? lo7d;
   } else if (h1.donchian_48h?.hi && h1.donchian_48h?.lo) {
     hi7d = h1.donchian_48h.hi;
     lo7d = h1.donchian_48h.lo;
@@ -980,26 +1121,26 @@ export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
 
   // Path A: Perp-vs-US Divergence Top (Hot Funding + Coinbase <= 0 + HL Prem - CB Prem >= +9.0 bps at Ceiling)
   const fundingHot =
-    (micro?.hl_funding_8h_pct != null && micro.hl_funding_8h_pct >= 0.009) ||
-    (micro?.okx_funding_8h_pct != null && micro.okx_funding_8h_pct >= 0.009);
-  const cbNotChasing = micro?.cb_prem_bps != null && micro.cb_prem_bps <= 0.0;
-  const spreadBps = micro?.hl_cb_spread_bps ?? (
-    (micro?.hl_prem_bps != null && micro?.cb_prem_bps != null)
-      ? +(micro.hl_prem_bps - micro.cb_prem_bps).toFixed(1)
+    (src?.hl_funding_8h_pct != null && src.hl_funding_8h_pct >= 0.009) ||
+    (src?.okx_funding_8h_pct != null && src.okx_funding_8h_pct >= 0.009);
+  const cbNotChasing = src?.cb_prem_bps != null && src.cb_prem_bps <= 0.0;
+  const spreadBps = src?.hl_cb_spread_bps ?? (
+    (src?.hl_prem_bps != null && src?.cb_prem_bps != null)
+      ? +(src.hl_prem_bps - src.cb_prem_bps).toFixed(1)
       : null
   );
   const spreadExtreme = spreadBps != null && spreadBps >= 9.0;
   const pathA = atLocalCeiling && fundingHot && cbNotChasing && spreadExtreme;
 
-  // Path B: Heavy Spot Distribution Dump at Ceiling (4H Binance Spot Delta <= -850 BTC + CB <= 0 or CB 24H drop <= -5 bps)
+  // Path B: Heavy Spot Distribution Dump at Ceiling (scaled 12H Spot Delta <= -850 BTC eq + CB <= 0 or CB 24H drop <= -5 bps)
   const minSpot4hNow = Math.min(
-    micro?.bin_spot_delta_4h_latest_btc ?? Infinity,
-    micro?.bin_spot_delta_4h_live_btc ?? Infinity
+    src?.bin_spot_delta_4h_latest_btc ?? Infinity,
+    src?.bin_spot_delta_4h_live_btc ?? Infinity
   );
   const spotDumpHeavy = isFinite(minSpot4hNow) && minSpot4hNow <= -850;
   const cbWeakOrRollover =
-    (micro?.cb_prem_bps != null && micro.cb_prem_bps <= 0.0) ||
-    (micro?.cb_prem_drop24h_bps != null && micro.cb_prem_drop24h_bps <= -5.0);
+    (src?.cb_prem_bps != null && src.cb_prem_bps <= 0.0) ||
+    (src?.cb_prem_drop24h_bps != null && src.cb_prem_drop24h_bps <= -5.0);
   const pathB = atStrongCeiling && spotDumpHeavy && cbWeakOrRollover;
 
   const passed = [];
@@ -1007,14 +1148,14 @@ export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
   if (atLocalCeiling) passed.push(`Di atap 7H (posisi ${pos7dPct}%, naik ${run7Pct}%)`);
   else missing.push('Harga belum di atap lokal 7H (>= 55%)');
 
-  if (fundingHot) passed.push(`Funding futures panas (HL ${fmtSigned(micro?.hl_funding_8h_pct, '%', 4)} / OKX ${fmtSigned(micro?.okx_funding_8h_pct, '%', 4)})`);
+  if (fundingHot) passed.push(`Funding futures panas (HL ${fmtSigned(src?.hl_funding_8h_pct, '%', 4)} / OKX ${fmtSigned(src?.okx_funding_8h_pct, '%', 4)})`);
   else missing.push('Funding futures belum panas (>= +0.009%)');
 
-  if (spreadExtreme && cbNotChasing) passed.push(`Divergensi futures vs AS melebar (+${spreadBps} bps, CB ${fmtSigned(micro?.cb_prem_bps, ' bps', 1)})`);
-  else if (cbWeakOrRollover) passed.push(`Dukungan AS melemah (CB ${fmtSigned(micro?.cb_prem_bps, ' bps', 1)}, drop 24H ${fmtSigned(micro?.cb_prem_drop24h_bps, ' bps', 1)})`);
+  if (spreadExtreme && cbNotChasing) passed.push(`Divergensi futures vs AS melebar (+${spreadBps} bps, CB ${fmtSigned(src?.cb_prem_bps, ' bps', 1)})`);
+  else if (cbWeakOrRollover) passed.push(`Dukungan AS melemah (CB ${fmtSigned(src?.cb_prem_bps, ' bps', 1)}, drop 24H ${fmtSigned(src?.cb_prem_drop24h_bps, ' bps', 1)})`);
   else missing.push(`Belum ada divergensi jualan AS (spread ${spreadBps != null ? fmtSigned(spreadBps, ' bps', 1) : 'n/a'})`);
 
-  if (spotDumpHeavy) passed.push(`Distribusi spot 4H masif (${Math.round(minSpot4hNow)} BTC)`);
+  if (spotDumpHeavy) passed.push(`Distribusi spot 12H masif (${Math.round(minSpot4hNow)} BTC eq)`);
 
   let stage = 'IDLE_NOT_AT_CEILING';
   if (pathA) stage = 'CONFIRMED_PERP_US_DIV';
@@ -1023,6 +1164,11 @@ export function evaluateToppingProcess(micro, eng = null, bars4h = null) {
   else if (atLocalCeiling) stage = 'STAGE_1_RALLY_HEALTHY';
 
   return {
+    timeframe: tf12 ? '12H' : '4H',
+    confirmed_bar_utc: tf12?.close_utc ?? null,
+    next_close_utc: tf12?.next_close_utc ?? null,
+    age_min: tf12?.age_min ?? null,
+    eval_price_usd: livePx,
     stage,
     path_a_perp_us_div: pathA,
     path_b_spot_dump: pathB,
@@ -1689,13 +1835,13 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   } else if (keys.has('RISK_SHIELD_WARNING')) {
     badge = '🛡️ PERINGATAN PROTEKSI BTC';
   } else if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
-    badge = '🟢 CLUE BOTTOM INSTITUSI BTC';
+    badge = '🟢 CLUE BOTTOM 8H INSTITUSI BTC';
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    badge = '🟢 CLUE BOTTOM PANIK — SIAP PANTUL BTC';
+    badge = '🟢 CLUE BOTTOM 8H PANIK — SIAP PANTUL BTC';
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    badge = '🔴 CLUE TOP — WASPADA ATAP BTC';
+    badge = '🔴 CLUE TOP 12H — WASPADA ATAP BTC';
   } else if (keys.has('TOP_SPOT_DUMP_CONFIRMED')) {
-    badge = '🔴 CLUE TOP DISTRIBUSI SPOT BTC';
+    badge = '🔴 CLUE TOP 12H DISTRIBUSI SPOT BTC';
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
     badge = '🚀 TANDA PUMP KUAT BTC';
   } else if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL')) {
@@ -1733,13 +1879,13 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   const washRelevant = h4.regime_4h === 'BEAR' || keys.has('LONG_WASHOUT_COMPLETE') || keys.has('LONG_WASHOUT_EARLY');
 
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
-    reads.push(`Proses bottoming <b>Jalur Akumulasi Institusi TERKONFIRMASI</b> — harga berada di lantai 7 hari, tekanan leverage futures sudah dingin, dan jualan AS sudah berhenti.`);
+    reads.push(`Proses bottoming <b>Jalur Akumulasi Institusi TERKONFIRMASI (close 8H)</b> — harga berada di lantai 7 hari, tekanan leverage futures sudah dingin, dan jualan AS sudah berhenti.`);
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    reads.push(`Proses bottoming <b>Jalur Kapitulasi Panik TERKONFIRMASI</b> — baru terjadi buangan panik spot besar di lantai bawah, tekanan jual AS mereda, dan serapan beli mulai menahan.`);
+    reads.push(`Proses bottoming <b>Jalur Kapitulasi Panik TERKONFIRMASI (close 8H)</b> — baru terjadi buangan panik spot besar di lantai bawah, tekanan jual AS mereda, dan serapan beli mulai menahan.`);
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    reads.push(`Proses topping <b>Jalur Divergensi Futures vs AS TERKONFIRMASI</b> — harga berada di atap 7 hari, futures memanas mengejar naik, tetapi pembeli AS (Coinbase) tidak ikut mengejar / mulai melepas barang.`);
+    reads.push(`Proses topping <b>Jalur Divergensi Futures vs AS TERKONFIRMASI (close 12H)</b> — harga berada di atap 7 hari, futures memanas mengejar naik, tetapi pembeli AS (Coinbase) tidak ikut mengejar / mulai melepas barang.`);
   } else if (keys.has('TOP_SPOT_DUMP_CONFIRMED')) {
-    reads.push(`Proses topping <b>Jalur Distribusi Spot Masif TERKONFIRMASI</b> — harga di atap 7 hari, terjadi jualan spot dalam jumlah sangat besar disertai melemahnya dukungan pembeli AS.`);
+    reads.push(`Proses topping <b>Jalur Distribusi Spot Masif TERKONFIRMASI (close 12H)</b> — harga di atap 7 hari, terjadi jualan spot dalam jumlah sangat besar disertai melemahnya dukungan pembeli AS.`);
   } else if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
     reads.push(`Cuci short sudah <b>SELESAI (${sw.score}/6 tanda)</b> — posisi short sudah banyak terlikuidasi, ritel balik FOMO long, sementara whale tetap menahan di posisi short.`);
   } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
@@ -1981,6 +2127,7 @@ if (isMain) {
   // Persist updated cooldown state (skip if --dry-run)
   let stateSaved = false;
   if (statePath && !dryRun) {
+    const firedKeys = new Set(alerts.map(a => a.key));
     const nextState = {
       last_bar_utc: eng.decision_timestamp_utc,
       last_price_usd: micro.live_spot_usd ?? eng.price_usd,
@@ -1990,6 +2137,12 @@ if (isMain) {
       last_cb_prem_bps: micro.cb_prem_bps,
       last_skew_pts: micro.deribit_otm_skew_pts,
       last_top_pos_ls: micro.okx_top_pos_ls_1h,
+      last_bottom_8h_bar_utc: (firedKeys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || firedKeys.has('BOTTOM_PANIC_EXHAUSTED'))
+        ? (bottomingProcess.confirmed_bar_utc ?? state.last_bottom_8h_bar_utc)
+        : state.last_bottom_8h_bar_utc,
+      last_top_12h_bar_utc: (firedKeys.has('TOP_PERP_US_DIV_CONFIRMED') || firedKeys.has('TOP_SPOT_DUMP_CONFIRMED'))
+        ? (toppingProcess.confirmed_bar_utc ?? state.last_top_12h_bar_utc)
+        : state.last_top_12h_bar_utc,
       last_fired_ms: { ...state.last_fired_ms },
     };
     for (const a of alerts) nextState.last_fired_ms[a.key] = nowMs;
