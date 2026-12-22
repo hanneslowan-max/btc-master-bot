@@ -23,6 +23,7 @@
 //   node btc_ltf_alert.mjs --target-up=50000 --target-dn=44000
 //   node btc_ltf_alert.mjs --backtest-swing
 //   node btc_ltf_alert.mjs --backtest-swing --years=2024,2025
+//   node btc_ltf_alert.mjs --backtest-swing --mode=bear
 //
 // Zero dependencies. Zero API keys. Strict closed-bar causality. Not financial advice.
 // ============================================================================
@@ -36,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.15.0';
+export const LTF_ALERT_VERSION = '1.16.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -1097,7 +1098,8 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     );
   }
 
-  // 15. Multi-Week Swing-Trade Bottom Detector — 8H Close (v1.15.0 SW_PLATINUM: 27/27 L7 Plateau; IS PF 2.87, OOS WR 83% PF 11.60, 2024-2025 WR 80% PF 7.73)
+  // 15. Adaptive Dual-Regime Bull/Bear Swing-Trade Bottom Detector — 8H Close
+  //     (v1.16.0: Bull 27/27 L7 Plateau [OOS Bull PF 7.73-11.60]; Bear 27/27 L7 Plateau [Bear 2022 WR 100%, Bear 2025-26 WR 100%]; Combined 2019-2026 WR 77.8% PF 7.03)
   const bottom = evaluateBottomingProcess(micro, eng, bars4h);
   const lastSwingFiredMs = Math.max(
     state.last_fired_ms?.BOTTOM_INSTITUTIONAL_CONFIRMED ?? 0,
@@ -1109,21 +1111,28 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     (bottom.age_min == null || bottom.age_min <= 180)
   ));
   const sp = bottom.swing_plan;
+  const isBearMode = bottom.swing_engine_mode === 'BEAR_SWING_MODE';
   const spTag = sp
-    ? ` | SWING PLAN (14-30D): Entry ${fmtUsd(sp.entry_usd)} • Stop ${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%) • Target Awal 21D ${fmtUsd(sp.initial_target_21d_high_usd)} • Trail 4H ST(10,3) stlh +7%`
+    ? (isBearMode
+        ? ` | BEAR SWING PLAN (7-14D): Entry ${fmtUsd(sp.entry_usd)} • Stop ${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%) • TP Bear +${sp.take_profit_pct}% (${fmtUsd(sp.take_profit_usd)}) atau 4H RSI>=65`
+        : ` | BULL SWING PLAN (14-30D): Entry ${fmtUsd(sp.entry_usd)} • Stop ${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%) • Target Awal 21D ${fmtUsd(sp.initial_target_21d_high_usd)} • Trail 4H ST(10,3) stlh +7%`)
     : '';
   if (bottomFresh && bottom.stage === 'CONFIRMED_INSTITUTIONAL') {
     pushAlert(
       'BOTTOM_INSTITUTIONAL_CONFIRMED',
       'CRITICAL',
-      `🟢 SWING BOTTOM 8H AKUMULASI INSTITUSI (Horizon 14–30 Hari!)`,
+      isBearMode
+        ? `🐻🟢 BEAR SWING BOTTOM 8H — WAVE-2 SPRING & INSTITUSI (Horizon 7–14 Hari!)`
+        : `🟢 BULL SWING BOTTOM 8H — AKUMULASI INSTITUSI (Horizon 14–30 Hari!)`,
       `Close 8H ${bottom.confirmed_bar_utc ? toWibLabel(bottom.confirmed_bar_utc) : ''} | ${bottom.passed.join(' | ')}${spTag}`
     );
   } else if (bottomFresh && bottom.stage === 'CONFIRMED_PANIC_BOUNCE') {
     pushAlert(
       'BOTTOM_PANIC_EXHAUSTED',
       'CRITICAL',
-      `🟢 SWING BOTTOM 8H WYCKOFF / KAPITULASI SELESAI (Horizon 14–30 Hari!)`,
+      isBearMode
+        ? `🐻🟢 BEAR SWING BOTTOM 8H — WAVE-2 WYCKOFF SPRING SELESAI (Horizon 7–14 Hari!)`
+        : `🟢 BULL SWING BOTTOM 8H — WYCKOFF / KAPITULASI SELESAI (Horizon 14–30 Hari!)`,
       `Close 8H ${bottom.confirmed_bar_utc ? toWibLabel(bottom.confirmed_bar_utc) : ''} | ${bottom.passed.join(' | ')}${spTag}`
     );
   }
@@ -1178,23 +1187,28 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
   const livePx = src?.live_spot_usd ?? (n > 0 ? sub[idx].c : null) ?? h1.close_usd ?? eng?.price_usd ?? null;
 
   let hi7d = null, lo7d = null, hi14d = null, hi21d = null, lo21d = null, hi30d = null;
-  let dailyGolden = true, deepBear = false, ratioE200d = null, ema50dUsd = null, ema200dUsd = null;
-  let lowDd21 = null, lowDd30 = null, pos21 = null, ageLo7 = null, bncPct = null, bncAtr = null;
-  let minRsi7d = null, rsiCur = null, volClimax = null, spring = false;
+  let dailyGolden = true, ratioE200d = null, ema20dUsd = null, ema50dUsd = null, ema200dUsd = null;
+  let distE50d = null, minDistE50_21d = null;
+  let lowDd21 = null, lowDd21Bear = null, lowDd30 = null, pos21 = null, ageLo7 = null, bncPct = null, bncAtr = null;
+  let minRsi7d = null, rsiCur = null, volClimax = null, volClimax21 = null, spring = false;
+  let bearWave2 = null;
   let higherLow4h = src?.higher_low_4h ?? null;
   let last4hGreenStrong = src?.last_4h_green_strong ?? null;
   let aboveE12 = null, st2Up = false;
   let z8Cur = src?.bin_spot_delta_8h_z_latest ?? null;
   let z8Min5d = src?.bin_spot_delta_8h_z_min5d ?? src?.bin_spot_delta_8h_z_min24h ?? src?.bin_spot_delta_8h_z_min16h ?? null;
+  let z8Min21d = src?.bin_spot_delta_8h_z_min21d ?? z8Min5d;
   let minZ4_5d = src?.bin_spot_delta_4h_z_min5d ?? null;
+  let minZ4_21d = src?.bin_spot_delta_4h_z_min21d ?? minZ4_5d;
   const zMin16 = src?.bin_spot_delta_8h_z_min16h ?? null;
   const zMin24 = src?.bin_spot_delta_8h_z_min24h ?? zMin16;
 
   if (n >= 180 && livePx != null) {
     const closes = sub.map(b => b.c);
     const e12 = ema(closes, 12);
-    const e300 = ema(closes, 300);
-    const e1200 = ema(closes, 1200);
+    const e120 = ema(closes, 120);   // 20D EMA (Bear Mean-Reversion Magnet)
+    const e300 = ema(closes, 300);   // 50D EMA
+    const e1200 = ema(closes, 1200); // 200D EMA
     const a20 = atr(sub, 20);
     const st2 = supertrend(sub, 10, 2.0);
 
@@ -1212,18 +1226,22 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
       }
     }
 
-    // Causal 30D rolling 4H & 8H Spot Taker Delta Z-scores + 5D capitulation memory
+    // Causal 30D rolling 4H & 8H Spot Taker Delta Z-scores (5D Bull memory + 21D Bear Wave-1/Wave-2 memory)
+    const z4Sub = new Map();
     if (sub[idx]?.delta != null) {
-      let mZ4 = 10;
-      for (let k = Math.max(179, idx - 29); k <= idx; k++) {
+      let mZ4_5 = 10, mZ4_21 = 10;
+      for (let k = Math.max(179, idx - 125); k <= idx; k++) {
         let s = 0; for (let j = k - 179; j <= k; j++) s += sub[j].delta;
         const m = s / 180;
         let q = 0; for (let j = k - 179; j <= k; j++) q += (sub[j].delta - m) ** 2;
         const sd = Math.sqrt(q / 180) || 1;
         const zk = (sub[k].delta - m) / sd;
-        if (zk < mZ4) mZ4 = zk;
+        z4Sub.set(k, zk);
+        if (zk < mZ4_21) mZ4_21 = zk;
+        if (k >= idx - 29 && zk < mZ4_5) mZ4_5 = zk;
       }
-      minZ4_5d = mZ4;
+      minZ4_5d = mZ4_5;
+      minZ4_21d = mZ4_21;
 
       const b8 = [];
       for (let k = Math.max(1, idx - 220); k <= idx; k++) {
@@ -1236,33 +1254,47 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
         const sd8 = Math.sqrt(w8.reduce((s, v) => s + (v - m8) ** 2, 0) / w8.length) || 1;
         z8Cur = (w8[w8.length - 1] - m8) / sd8;
         z8Min5d = Math.min(...w8.slice(-15).map(v => (v - m8) / sd8));
+        z8Min21d = Math.min(...w8.slice(-63).map(v => (v - m8) / sd8));
       }
     }
 
-    // Macro HTF 50D / 200D EMA Regime (EMA300 vs EMA1200 on 4H) + Deep Bear Value Zone (<= 0.70 x 200D EMA)
-    if (e300[idx] != null) ema50dUsd = Math.round(e300[idx]);
+    // Macro HTF 50D / 200D EMA Regime Switcher (EMA300 vs EMA1200 on 4H)
+    if (e120[idx] != null) ema20dUsd = Math.round(e120[idx]);
+    if (e300[idx] != null) {
+      ema50dUsd = Math.round(e300[idx]);
+      distE50d = ((livePx / e300[idx]) - 1) * 100;
+      let mD50 = 0;
+      for (let j = Math.max(0, idx - 125); j <= idx; j++) {
+        if (e300[j] != null && e300[j] > 0) {
+          mD50 = Math.min(mD50, ((sub[j].l / e300[j]) - 1) * 100);
+        }
+      }
+      minDistE50_21d = mD50;
+    }
     if (n >= 1200 && e1200[idx] != null) {
       ema200dUsd = Math.round(e1200[idx]);
       dailyGolden = (e300[idx] != null && e300[idx] > e1200[idx]) || livePx >= e1200[idx];
       ratioE200d = livePx / e1200[idx];
-      deepBear = !dailyGolden && ratioE200d <= 0.70;
     } else {
       dailyGolden = src?.daily_golden_cross ?? true;
-      deepBear = src?.deep_bear_value ?? false;
       ratioE200d = src?.ratio_ema200d ?? null;
     }
 
-    let lo7Idx = idx, maxV7 = 0;
+    let lo7Idx = idx, maxV7 = 0, maxV21 = 0;
     hi7d = -Infinity; lo7d = Infinity;
-    for (let j = idx - 41; j <= idx; j++) {
-      if (sub[j].h > hi7d) hi7d = sub[j].h;
-      if (sub[j].l <= lo7d) { lo7d = sub[j].l; lo7Idx = j; }
-      if ((sub[j].v || 0) > maxV7) maxV7 = sub[j].v || 0;
+    for (let j = idx - 125; j <= idx; j++) {
+      if ((sub[j].v || 0) > maxV21) maxV21 = sub[j].v || 0;
+      if (j >= idx - 41) {
+        if (sub[j].h > hi7d) hi7d = sub[j].h;
+        if (sub[j].l <= lo7d) { lo7d = sub[j].l; lo7Idx = j; }
+        if ((sub[j].v || 0) > maxV7) maxV7 = sub[j].v || 0;
+      }
     }
     let sumV30 = 0;
     for (let j = idx - 179; j <= idx; j++) sumV30 += (sub[j].v || 0);
     const avgV30 = sumV30 / 180;
     volClimax = avgV30 > 0 ? (maxV7 / avgV30) : (src?.vol_climax_ratio ?? 1.0);
+    volClimax21 = avgV30 > 0 ? (maxV21 / avgV30) : volClimax;
 
     hi14d = hi7d;
     for (let j = idx - 83; j < idx - 41; j++) if (sub[j].h > hi14d) hi14d = sub[j].h;
@@ -1276,6 +1308,7 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
     for (let j = idx - 179; j < idx - 125; j++) if (sub[j].h > hi30d) hi30d = sub[j].h;
 
     lowDd21 = ((lo7d / hi21d) - 1) * 100;
+    lowDd21Bear = ((lo21d / hi21d) - 1) * 100;
     lowDd30 = ((lo7d / hi30d) - 1) * 100;
     pos21 = hi21d > lo21d ? ((livePx - lo21d) / (hi21d - lo21d)) * 100 : 50;
     ageLo7 = idx - lo7Idx;
@@ -1286,6 +1319,7 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
     for (let j = idx - 41; j <= idx; j++) if (rsi4[j] < minRsi7d) minRsi7d = rsi4[j];
     rsiCur = rsi4[idx];
 
+    // Bull 6D Wyckoff Double-Bottom Spring
     let firstLo = Infinity, firstRsi = 100;
     for (let j = idx - 36; j <= idx - 4; j++) {
       if (sub[j].l < firstLo) firstLo = sub[j].l;
@@ -1297,6 +1331,53 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
       if (rsi4[j] < secRsi) secRsi = rsi4[j];
     }
     spring = firstRsi <= 33.5 && secLo >= firstLo * 0.985 && secLo <= firstLo * 1.04 && secRsi >= firstRsi + 3.5;
+
+    // Bear 21D Wave-1 Capitulation -> Intermediate Bounce (>= +4.5%) -> Wave-2 Stop-Hunt Undercut / Double-Bottom Spring
+    if (!dailyGolden && idx >= 140) {
+      let w1Idx = -1, w1Lo = Infinity, w1MinRsi = 100, w1MinZ4 = 10;
+      for (let j = Math.max(20, idx - 126); j <= idx - 14; j++) {
+        if (rsi4[j] < w1MinRsi) w1MinRsi = rsi4[j];
+        const zj = z4Sub.get(j) ?? 0;
+        if (zj < w1MinZ4) w1MinZ4 = zj;
+        if (sub[j].l < w1Lo) { w1Lo = sub[j].l; w1Idx = j; }
+      }
+      if (w1Idx >= 0 && w1MinRsi <= 26.5) {
+        let w1TroughRsi = 100;
+        for (let j = Math.max(0, w1Idx - 2); j <= Math.min(idx - 14, w1Idx + 2); j++) {
+          if (rsi4[j] < w1TroughRsi) w1TroughRsi = rsi4[j];
+        }
+        let midHi = -Infinity;
+        for (let j = w1Idx + 1; j <= idx - 1; j++) if (sub[j].h > midHi) midHi = sub[j].h;
+        const midBouncePct = ((midHi / w1Lo) - 1) * 100;
+        if (midBouncePct >= 4.5) {
+          let w2Lo = Infinity, w2MinRsi = 100, w2MinZ4 = 10;
+          for (let j = Math.max(w1Idx + 6, idx - 13); j <= idx; j++) {
+            if (sub[j].l < w2Lo) w2Lo = sub[j].l;
+            if (rsi4[j] < w2MinRsi) w2MinRsi = rsi4[j];
+            const zj = z4Sub.get(j) ?? 0;
+            if (zj < w2MinZ4) w2MinZ4 = zj;
+          }
+          const w2VsW1Pct = ((w2Lo / w1Lo) - 1) * 100;
+          const rsiDiv = w2MinRsi - w1TroughRsi;
+          const zDiv = w2MinZ4 - w1MinZ4;
+          const hasDiv = (rsiDiv >= 3.0) || (rsiDiv >= 1.5 && zDiv >= 1.5 && w1MinZ4 <= -3.0);
+          const reclaimedW1 = livePx >= w1Lo * 0.998 && ((livePx / w2Lo) - 1) * 100 >= 1.5;
+          if (w2VsW1Pct <= 4.5 && w2VsW1Pct >= -9.5 && hasDiv && reclaimedW1) {
+            bearWave2 = {
+              w1_low_usd: Math.round(w1Lo),
+              w2_low_usd: Math.round(w2Lo),
+              w1_raw_usd: w1Lo,
+              w2_raw_usd: w2Lo,
+              mid_bounce_pct: +midBouncePct.toFixed(1),
+              w2_vs_w1_pct: +w2VsW1Pct.toFixed(2),
+              w1_rsi: +w1TroughRsi.toFixed(1),
+              w2_rsi: +w2MinRsi.toFixed(1),
+              rsi_div_pts: +rsiDiv.toFixed(1),
+            };
+          }
+        }
+      }
+    }
 
     higherLow4h = sub[idx].l > Math.min(sub[idx - 1].l, sub[idx - 2].l, sub[idx - 3].l);
     last4hGreenStrong = Boolean(sub[idx].c > sub[idx].o && sub[idx].h > sub[idx].l && ((sub[idx].c - sub[idx].l) / (sub[idx].h - sub[idx].l) >= 0.55));
@@ -1322,9 +1403,11 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
       hi30d = src?.range_30d?.hi ?? hi21d;
     }
     dailyGolden = src?.daily_golden_cross ?? true;
-    deepBear = src?.deep_bear_value ?? false;
-    ratioE200d = src?.ratio_ema200d ?? (dailyGolden ? 1.05 : (deepBear ? 0.65 : 0.82));
+    ratioE200d = src?.ratio_ema200d ?? (dailyGolden ? 1.05 : (src?.deep_bear_value ? 0.68 : 0.84));
+    distE50d = src?.dist_ema50d_pct ?? (dailyGolden ? -4.0 : (ratioE200d <= 0.82 ? -15.0 : -6.0));
+    minDistE50_21d = src?.min_dist_ema50d_21d_pct ?? distE50d;
     lowDd21 = src?.low_dd21_pct ?? ((lo7d && hi21d) ? ((lo7d / hi21d) - 1) * 100 : null);
+    lowDd21Bear = src?.low_dd21_bear_pct ?? ((lo21d && hi21d) ? ((lo21d / hi21d) - 1) * 100 : lowDd21);
     lowDd30 = src?.low_dd30_pct ?? ((lo7d && hi30d) ? ((lo7d / hi30d) - 1) * 100 : lowDd21);
     pos21 = src?.pos21d_pct ?? ((livePx && hi21d && lo21d && hi21d > lo21d) ? ((livePx - lo21d) / (hi21d - lo21d)) * 100 : null);
     ageLo7 = src?.age_lo7_bars ?? 4;
@@ -1333,7 +1416,15 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
     minRsi7d = src?.min_rsi4h_7d ?? 24.0;
     rsiCur = src?.rsi4h_cur ?? 42.0;
     volClimax = src?.vol_climax_ratio ?? 3.2;
+    volClimax21 = src?.vol_climax_21d_ratio ?? volClimax;
     spring = src?.wyckoff_spring ?? true;
+    if (src?.bear_wave2_spring && typeof src.bear_wave2_spring === 'object') {
+      bearWave2 = {
+        ...src.bear_wave2_spring,
+        w1_raw_usd: src.bear_wave2_spring.w1_raw_usd ?? src.bear_wave2_spring.w1_low_usd,
+        w2_raw_usd: src.bear_wave2_spring.w2_raw_usd ?? src.bear_wave2_spring.w2_low_usd,
+      };
+    }
     if (higherLow4h == null) higherLow4h = true;
     const b4 = src?.bin_4h_latest_bar;
     if (last4hGreenStrong == null) {
@@ -1344,6 +1435,8 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
     aboveE12 = src?.above_ema12_4h ?? true;
     st2Up = src?.st4h_2_up ?? false;
     if (minZ4_5d == null) minZ4_5d = z8Min5d;
+    if (z8Min21d == null) z8Min21d = z8Min5d;
+    if (minZ4_21d == null) minZ4_21d = minZ4_5d;
   }
 
   const dd7Pct = (livePx && hi7d) ? +(((livePx / hi7d) - 1) * 100).toFixed(2) : null;
@@ -1355,32 +1448,6 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
   const lowDd21Pct = lowDd21 != null ? +lowDd21.toFixed(2) : null;
   const lowDd30Pct = lowDd30 != null ? +lowDd30.toFixed(2) : null;
 
-  // SW_PLATINUM Multi-Cycle Validated Swing Gates (2019-2026: 27/27 L7 Plateau; IS PF 2.87, OOS WR 83% PF 11.60)
-  const macroEligible = Boolean(dailyGolden || deepBear);
-  const macroSwingRegime = dailyGolden
-    ? 'BULL_GOLDEN_PULLBACK'
-    : deepBear
-      ? 'DEEP_BEAR_VALUE_ZONE'
-      : 'BEAR_NO_MANS_LAND_BLOCKED';
-
-  const rCap = dailyGolden ? 32.5 : 25.0;
-  const ddReq = dailyGolden ? -10.5 : -15.0;
-  const markdownDepthOk = (lowDd21 != null && lowDd21 <= ddReq) || (lowDd30 != null && lowDd30 <= ddReq - 2.0);
-  const markdownOk = Boolean(markdownDepthOk && minRsi7d != null && minRsi7d <= rCap);
-  const valueZoneOk = Boolean(
-    pos21 != null && pos21 <= 35.0 &&
-    ageLo7 != null && ageLo7 >= 2 &&
-    bncPct != null && bncPct >= 1.5 &&
-    bncAtr != null && bncAtr <= 3.8
-  );
-  const atLocalFloor = Boolean(markdownDepthOk && pos21 != null && pos21 <= 35.0);
-  const atDeepFloor = Boolean(markdownOk && valueZoneOk);
-
-  const spotPositiveTurn = z8Cur != null && z8Cur >= 0.05;
-  const rsiReboundOk = rsiCur != null && minRsi7d != null && rsiCur >= 38.0 && (rsiCur - minRsi7d >= 12.0);
-  const structReclaimOk = Boolean(aboveE12 || (spring && (volClimax ?? 0) >= 4.0 && (z8Cur ?? 0) >= 0.50));
-  const turnConfirmed = Boolean(higherLow4h && spotPositiveTurn && rsiReboundOk && structReclaimOk);
-
   const rawFundCandidates = [
     src?.fund_min32h_8h_pct,
     src?.hl_funding_8h_pct,
@@ -1391,45 +1458,216 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
   const cbPrem = (src?.cb_prem_bps != null && isFinite(src.cb_prem_bps)) ? src.cb_prem_bps : null;
   const cbImp72 = (src?.cb_prem_improve72h_bps ?? src?.cb_prem_improve24h_bps) ?? null;
 
-  const perpFlush = fundMin32 != null && fundMin32 <= -0.0025;
-  const cbOk = cbPrem != null && cbPrem >= 1.5;
-  const cbImproved = (cbPrem != null && cbPrem >= 0.0) || (cbImp72 != null && cbImp72 >= 6.0);
-  const hadPanicFlush = Boolean(
-    ((minZ4_5d != null && minZ4_5d <= -2.3) || (z8Min5d != null && z8Min5d <= -2.3)) &&
-    (volClimax != null && volClimax >= 2.2) &&
-    (spring || st2Up)
+  // ==================== ADAPTIVE DUAL-REGIME SWITCHER (BULL vs BEAR) ====================
+  const swingEngineMode = dailyGolden ? 'BULL_SWING_MODE' : 'BEAR_SWING_MODE';
+  const bearElasticDiscount = !dailyGolden && Boolean(
+    ((ratioE200d != null && ratioE200d <= 0.82) || (minDistE50_21d != null && minDistE50_21d <= -22.0)) &&
+    (minDistE50_21d != null && minDistE50_21d <= -14.5) &&
+    (distE50d != null && distE50d <= -7.0)
   );
-  const derivCoolOrBullSurge = Boolean(
-    (fundMin32 != null && fundMin32 <= -0.0015) ||
-    (dailyGolden && (z8Cur != null && z8Cur >= 0.80) && ((cbPrem != null && cbPrem >= 0.5) || (cbImp72 != null && cbImp72 >= 8.5)))
-  );
+  const deepBear = !dailyGolden && ratioE200d != null && ratioE200d <= 0.70;
+  const macroEligible = dailyGolden ? true : bearElasticDiscount;
+  const macroSwingRegime = dailyGolden
+    ? 'BULL_GOLDEN_PULLBACK'
+    : bearElasticDiscount
+      ? 'BEAR_ELASTIC_DISCOUNT_ACTIVE'
+      : 'BEAR_NO_MANS_LAND_BLOCKED';
 
-  // Path A (Institutional Swing Accumulation): Negative Perp Funding Flush (<= -0.0025%) + Direct US Coinbase Spot Buying (>= +1.5 bps) + Structural Turn
-  const pathA = Boolean(macroEligible && markdownOk && valueZoneOk && turnConfirmed && perpFlush && cbOk);
-
-  // Path B (Capitulation Climax / Wyckoff Double-Bottom Spring Swing): 5D Spot Capitulation (z <= -2.3) + Vol Climax >= 2.2x + Wyckoff Spring/ST2 + US Relief + Structural Turn
-  const pathB = Boolean(macroEligible && markdownOk && valueZoneOk && turnConfirmed && hadPanicFlush && cbImproved && derivCoolOrBullSurge);
-
-  // Actionable 14D-30D Swing Execution Plan (Stop = max(0.8% below 7D Swing Low, -7.5% hard cap); Trail = 4H Supertrend(10,3) armed at +7%)
+  let markdownDepthOk = false, markdownOk = false, valueZoneOk = false, atLocalFloor = false, atDeepFloor = false;
+  let spotPositiveTurn = false, rsiReboundOk = false, structReclaimOk = false, turnConfirmed = false;
+  let perpFlush = false, cbOk = false, cbImproved = false, hadPanicFlush = false, derivCoolOrBullSurge = false;
+  let pathA = false, pathB = false;
   let swingPlan = null;
-  if (livePx && lo7d && isFinite(livePx) && isFinite(lo7d) && lo7d > 0) {
-    const stopLossUsd = Math.round(Math.max(lo7d * 0.992, livePx * 0.925));
-    const riskPct = +Math.max(0.1, ((livePx - stopLossUsd) / livePx) * 100).toFixed(2);
-    const target21dUsd = (hi21d && isFinite(hi21d)) ? Math.round(hi21d) : null;
-    const targetUpsidePct = (target21dUsd && target21dUsd > livePx) ? +(((target21dUsd / livePx) - 1) * 100).toFixed(1) : null;
-    swingPlan = {
-      horizon: '14D-30D_SWING',
-      entry_usd: Math.round(livePx),
-      swing_low_7d_usd: Math.round(lo7d),
-      stop_loss_usd: stopLossUsd,
-      stop_rule: 'max(0.8% di bawah 7D Swing Low, -7.5% hard cap)',
-      risk_pct: riskPct,
-      initial_target_21d_high_usd: target21dUsd,
-      initial_target_upside_pct: targetUpsidePct,
-      initial_rr: (targetUpsidePct != null && riskPct > 0) ? +(targetUpsidePct / riskPct).toFixed(2) : null,
-      trail_arm_profit_pct: 7.0,
-      trail_exit_rule: 'Aktifkan trailing stop 4H Supertrend(10,3) setelah profit >= +7.0% (uncapped upside, max hold 30D)',
-    };
+  const passed = [];
+  const missing = [];
+
+  if (dailyGolden) {
+    // -------------------- SUB-ENGINE 1: BULL MARKET SWING (14D-30D Trend-Riding, 27/27 L7 Plateau) --------------------
+    markdownDepthOk = (lowDd21 != null && lowDd21 <= -10.5) || (lowDd30 != null && lowDd30 <= -12.5);
+    markdownOk = Boolean(markdownDepthOk && minRsi7d != null && minRsi7d <= 32.5);
+    valueZoneOk = Boolean(
+      pos21 != null && pos21 <= 35.0 &&
+      ageLo7 != null && ageLo7 >= 2 &&
+      bncPct != null && bncPct >= 1.5 &&
+      bncAtr != null && bncAtr <= 3.8
+    );
+    atLocalFloor = Boolean(markdownDepthOk && pos21 != null && pos21 <= 35.0);
+    atDeepFloor = Boolean(markdownOk && valueZoneOk);
+
+    spotPositiveTurn = z8Cur != null && z8Cur >= 0.05;
+    rsiReboundOk = rsiCur != null && minRsi7d != null && rsiCur >= 38.0 && (rsiCur - minRsi7d >= 12.0);
+    structReclaimOk = Boolean(aboveE12 || (spring && (volClimax ?? 0) >= 4.0 && (z8Cur ?? 0) >= 0.50));
+    turnConfirmed = Boolean(higherLow4h && spotPositiveTurn && rsiReboundOk && structReclaimOk);
+
+    perpFlush = fundMin32 != null && fundMin32 <= -0.0025;
+    cbOk = cbPrem != null && cbPrem >= 1.5;
+    cbImproved = (cbPrem != null && cbPrem >= 0.0) || (cbImp72 != null && cbImp72 >= 6.0);
+    hadPanicFlush = Boolean(
+      ((minZ4_5d != null && minZ4_5d <= -2.3) || (z8Min5d != null && z8Min5d <= -2.3)) &&
+      (volClimax != null && volClimax >= 2.2) &&
+      (spring || st2Up)
+    );
+    derivCoolOrBullSurge = Boolean(
+      (fundMin32 != null && fundMin32 <= -0.0015) ||
+      ((z8Cur != null && z8Cur >= 0.80) && ((cbPrem != null && cbPrem >= 0.5) || (cbImp72 != null && cbImp72 >= 8.5)))
+    );
+
+    pathA = Boolean(markdownOk && valueZoneOk && turnConfirmed && perpFlush && cbOk);
+    pathB = Boolean(markdownOk && valueZoneOk && turnConfirmed && hadPanicFlush && cbImproved && derivCoolOrBullSurge);
+
+    if (livePx && lo7d && isFinite(livePx) && isFinite(lo7d) && lo7d > 0) {
+      const stopLossUsd = Math.round(Math.max(lo7d * 0.992, livePx * 0.925));
+      const riskPct = +Math.max(0.1, ((livePx - stopLossUsd) / livePx) * 100).toFixed(2);
+      const target21dUsd = (hi21d && isFinite(hi21d)) ? Math.round(hi21d) : null;
+      const targetUpsidePct = (target21dUsd && target21dUsd > livePx) ? +(((target21dUsd / livePx) - 1) * 100).toFixed(1) : null;
+      swingPlan = {
+        mode: 'BULL_TREND_SWING',
+        horizon: '14D-30D_SWING',
+        entry_usd: Math.round(livePx),
+        swing_low_7d_usd: Math.round(lo7d),
+        stop_loss_usd: stopLossUsd,
+        stop_rule: 'max(0.8% di bawah 7D Swing Low, -7.5% hard cap)',
+        risk_pct: riskPct,
+        take_profit_pct: null,
+        take_profit_usd: null,
+        initial_target_21d_high_usd: target21dUsd,
+        initial_target_upside_pct: targetUpsidePct,
+        initial_rr: (targetUpsidePct != null && riskPct > 0) ? +(targetUpsidePct / riskPct).toFixed(2) : null,
+        trail_arm_profit_pct: 7.0,
+        trail_exit_rule: 'Mode Bull Trend-Riding: Aktifkan trailing stop 4H Supertrend(10,3) setelah profit >= +7.0% (uncapped upside, max hold 30D)',
+      };
+    }
+
+    passed.push('Mode BULL SWING Aktif (50D >= 200D EMA / Harga >= 200D EMA)');
+    if (markdownOk && valueZoneOk) {
+      passed.push(`Zona nilai Bull Pullback 21D (pos21 ${pos21dPct}%, DD21 low ${lowDd21Pct}%, minRSI4H ${minRsi7d != null ? minRsi7d.toFixed(1) : 'n/a'})`);
+    } else {
+      if (!markdownDepthOk) missing.push(`Koreksi Bull 21D belum cukup dalam (low DD21 ${lowDd21Pct ?? 'n/a'}% > -10.5%)`);
+      else if (minRsi7d == null || minRsi7d > 32.5) missing.push(`4H RSI 7D belum jenuh jual Bull (min ${minRsi7d != null ? minRsi7d.toFixed(1) : 'n/a'} > 32.5)`);
+      else missing.push(`Harga belum di zona nilai bawah 21D (pos21 ${pos21dPct ?? 'n/a'}%, pantulan dr low ${bncPct != null ? bncPct.toFixed(1) : 'n/a'}%)`);
+    }
+    if (perpFlush) passed.push(`Funding perp 32H negatif bersih (${fmtSigned(fundMin32, '%', 4)})`);
+    if (hadPanicFlush) {
+      const zBest = Math.min(minZ4_5d ?? Infinity, z8Min5d ?? Infinity);
+      passed.push(`Kapitulasi spot 5D & Wyckoff Spring/Climax (z ${isFinite(zBest) ? fmtSigned(zBest, 'σ', 2) : 'n/a'}, vol ${volClimax != null ? volClimax.toFixed(1) : 'n/a'}x)`);
+    }
+    if (!perpFlush && !hadPanicFlush) {
+      missing.push('Belum ada kapitulasi spot 5D (z <= -2.3σ + vol >= 2.2x) atau funding flush (<= -0.0025%)');
+    }
+    if (cbOk) passed.push(`Pembeli AS masuk bersih (CB ${fmtSigned(cbPrem, ' bps', 1)})`);
+    else if (cbImproved) passed.push(`Tekanan jual AS mereda (CB ${fmtSigned(cbPrem, ' bps', 1)}, pulih ${fmtSigned(cbImp72, ' bps', 1)} dr low 72H)`);
+    else missing.push(`AS (Coinbase) masih jualan deras (CB ${fmtSigned(cbPrem, ' bps', 1)})`);
+
+    if (turnConfirmed) {
+      passed.push(`Pembalikan Bull Swing terkunci (Higher-Low 4H + RSI ${rsiCur != null ? rsiCur.toFixed(1) : 'n/a'} + spot z8H ${z8Cur != null ? fmtSigned(z8Cur, 'σ', 2) : 'n/a'}${aboveE12 ? ' + Reclaim EMA12' : ' + Wyckoff Spring'})`);
+    } else if (atLocalFloor) {
+      if (!higherLow4h) missing.push('Belum cetak Higher-Low 4H (masih rawan sapuan ekor bawah)');
+      if (!spotPositiveTurn) missing.push(`Arus spot 8H belum balik positif (z ${z8Cur != null ? fmtSigned(z8Cur, 'σ', 2) : 'n/a'} < +0.05σ)`);
+      if (!rsiReboundOk) missing.push(`Pemulihan 4H RSI belum cukup kuat (${rsiCur != null ? rsiCur.toFixed(1) : 'n/a'}, butuh >= 38 & +12 pt dr low)`);
+      if (!structReclaimOk) missing.push('Belum reclaim 4H EMA12 atau konfirmasi Wyckoff Double-Bottom vol climax');
+    }
+  } else {
+    // -------------------- SUB-ENGINE 2: DEDICATED BEAR MARKET SWING (7D-14D Wave-2 Spring + Mean-Reversion, 27/27 L7 Plateau, 100% WR in Bear 2022 & 2026) --------------------
+    markdownDepthOk = Boolean(lowDd21Bear != null && lowDd21Bear <= -14.0);
+    markdownOk = Boolean(bearElasticDiscount && markdownDepthOk);
+    valueZoneOk = Boolean(pos21 != null && pos21 <= 38.0 && bncAtr != null && bncAtr <= 3.6);
+    atLocalFloor = Boolean(markdownDepthOk && pos21 != null && pos21 <= 38.0);
+    atDeepFloor = Boolean(markdownOk && valueZoneOk);
+
+    perpFlush = fundMin32 != null && fundMin32 <= -0.0040;
+    const bearClimaxOk = Boolean(
+      ((minZ4_21d != null && minZ4_21d <= -2.3) || (z8Min21d != null && z8Min21d <= -2.3) || perpFlush) &&
+      (volClimax21 != null && volClimax21 >= 2.2)
+    );
+    hadPanicFlush = Boolean(bearClimaxOk && bearWave2 != null);
+
+    // US Insolvency Waterfall Guard: blocks active 3AC (-15bps) / early-FTX (-61bps) / Feb-2-2026 (-9bps) waterfalls
+    const cbNormalOk = cbPrem != null && cbPrem >= -7.5 && (cbPrem >= -1.5 || (cbImp72 != null && cbImp72 >= 5.0));
+    const cbDislocOk = Boolean(
+      cbPrem != null && cbPrem >= -12.5 && (cbImp72 != null && cbImp72 >= 8.5) &&
+      bearWave2 != null && bearWave2.w2_vs_w1_pct <= -0.3 &&
+      (bncAtr != null && bncAtr <= 2.8) && (rsiCur != null && rsiCur >= 45.0)
+    );
+    cbOk = cbPrem != null && cbPrem >= 0.0;
+    cbImproved = Boolean(cbNormalOk || cbDislocOk);
+
+    spotPositiveTurn = z8Cur != null && z8Cur >= 0.0;
+    rsiReboundOk = rsiCur != null && rsiCur >= 32.0;
+    structReclaimOk = Boolean(aboveE12 && bearWave2 != null);
+    turnConfirmed = Boolean(higherLow4h && spotPositiveTurn && rsiReboundOk && structReclaimOk);
+    derivCoolOrBullSurge = cbImproved;
+
+    const bearConfirmed = Boolean(markdownOk && valueZoneOk && bearClimaxOk && bearWave2 != null && cbImproved && turnConfirmed);
+    const bearInstTag = (fundMin32 != null && fundMin32 <= -0.0025) && cbOk;
+    pathA = Boolean(bearConfirmed && bearInstTag);
+    pathB = Boolean(bearConfirmed && !bearInstTag);
+
+    if (livePx && lo7d && isFinite(livePx) && isFinite(lo7d) && lo7d > 0) {
+      const refBearLo = Math.min(lo7d, bearWave2?.w2_raw_usd ?? lo7d);
+      const stopLossUsd = Math.round(Math.max(refBearLo * 0.990, livePx * 0.935));
+      const riskPct = +Math.max(0.1, ((livePx - stopLossUsd) / livePx) * 100).toFixed(2);
+      const tpPct = 8.5;
+      const tpUsd = Math.round(livePx * (1 + tpPct / 100));
+      swingPlan = {
+        mode: 'BEAR_MEAN_REVERSION_SWING',
+        horizon: '7D-14D_BEAR_SWING',
+        entry_usd: Math.round(livePx),
+        swing_low_7d_usd: Math.round(lo7d),
+        wave2_spring_low_usd: bearWave2 ? bearWave2.w2_low_usd : Math.round(lo7d),
+        stop_loss_usd: stopLossUsd,
+        stop_rule: 'max(1.0% di bawah min(7D Low, Wave-2 Low), -6.5% hard cap)',
+        risk_pct: riskPct,
+        take_profit_pct: tpPct,
+        take_profit_usd: tpUsd,
+        ema20d_magnet_usd: ema20dUsd,
+        initial_target_21d_high_usd: tpUsd,
+        initial_target_upside_pct: tpPct,
+        initial_rr: riskPct > 0 ? +(tpPct / riskPct).toFixed(2) : null,
+        rsi4h_exhaust_exit_level: 65.0,
+        trail_arm_profit_pct: 3.5,
+        trail_exit_rule: 'Mode Bear Mean-Reversion: Ambil profit penuh di TP +8.5% ATAU saat close 4H RSI(14) >= 65 (profit >= +3.5%), max hold 14D',
+      };
+    }
+
+    if (bearElasticDiscount) {
+      passed.push(`Mode BEAR SWING Aktif — Diskon Elastis Terpenuhi (${ratioE200d != null ? (ratioE200d * 100).toFixed(0) + '% dr 200D EMA' : '<=82% 200D EMA'}, low 21D ${minDistE50_21d != null ? minDistE50_21d.toFixed(1) + '% dr 50D EMA' : '<=-14.5% 50D EMA'})`);
+    } else {
+      missing.push(`Mode BEAR: Harga masih di Bear No-Man's-Land (${ratioE200d != null ? (ratioE200d * 100).toFixed(0) + '% dr 200D EMA' : '>82%'}, low 21D ${minDistE50_21d != null ? minDistE50_21d.toFixed(1) + '% dr 50D EMA' : '>-14.5%'}) — tunggu diskon Bear <= -14.5% di bawah 50D EMA`);
+    }
+
+    if (markdownDepthOk && valueZoneOk) {
+      passed.push(`Zona lantai Bear 21D (pos21 ${pos21dPct}%, DD21 ${lowDd21Bear != null ? lowDd21Bear.toFixed(1) : 'n/a'}%)`);
+    } else {
+      missing.push(`Harga belum di lantai bawah Bear 21D (pos21 ${pos21dPct ?? 'n/a'}% <= 38%, DD21 ${lowDd21Bear != null ? lowDd21Bear.toFixed(1) : 'n/a'}% <= -14%)`);
+    }
+
+    if (bearWave2) {
+      passed.push(`Wave-2 Bear Spring Terkonfirmasi (W1 ${fmtUsd(bearWave2.w1_low_usd)} [RSI ${bearWave2.w1_rsi}] -> W2 ${fmtUsd(bearWave2.w2_low_usd)} [RSI ${bearWave2.w2_rsi}, div +${bearWave2.rsi_div_pts}])`);
+    } else {
+      missing.push('Belum terbentuk struktur Wave-2 Bear Spring / Double-Bottom (hindari tangkap pantulan Wave-1 di Bear Market!)');
+    }
+
+    if (bearClimaxOk) {
+      const zB = Math.min(minZ4_21d ?? Infinity, z8Min21d ?? Infinity);
+      passed.push(`Klimaks kapitulasi Bear 21D terekam (z ${isFinite(zB) ? fmtSigned(zB, 'σ', 2) : 'n/a'}, vol ${volClimax21 != null ? volClimax21.toFixed(1) : 'n/a'}x)`);
+    } else {
+      missing.push('Belum ada klimaks volume/kapitulasi Bear 21D (z <= -2.3σ & vol >= 2.2x)');
+    }
+
+    if (cbImproved) {
+      passed.push(`Jualan institusi AS mereda (CB ${fmtSigned(cbPrem, ' bps', 1)}, pulih ${fmtSigned(cbImp72, ' bps', 1)} dr low 72H)`);
+    } else {
+      missing.push(`Institusi AS (Coinbase) masih buang barang deras (${fmtSigned(cbPrem, ' bps', 1)} < -7.5 bps — waspada air terjun likuidasi aktif!)`);
+    }
+
+    if (turnConfirmed) {
+      passed.push(`Reclaim Bear terkunci (Higher-Low 4H + Reclaim 4H EMA12 + RSI ${rsiCur != null ? rsiCur.toFixed(1) : 'n/a'} + spot z8H ${z8Cur != null ? fmtSigned(z8Cur, 'σ', 2) : 'n/a'})`);
+    } else if (atLocalFloor) {
+      if (!higherLow4h) missing.push('Belum cetak Higher-Low 4H');
+      if (!aboveE12) missing.push('Harga belum reclaim ke atas 4H EMA12');
+      if (!spotPositiveTurn) missing.push(`Arus spot 8H masih negatif (z ${z8Cur != null ? fmtSigned(z8Cur, 'σ', 2) : 'n/a'} < 0)`);
+      if (!rsiReboundOk) missing.push(`4H RSI belum pulih >= 32 (saat ini ${rsiCur != null ? rsiCur.toFixed(1) : 'n/a'})`);
+    }
   }
 
   // Live intra-8H preview (non-confirming: lets manual 10-min bottom-watch see STAGE_2_BUILDING live between 8H closes)
@@ -1438,27 +1676,29 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
   let livePreviewChecks = null;
   if (n >= 126 && liveNowPx) {
     const lPos21 = (hi21d && lo21d && hi21d > lo21d) ? ((liveNowPx - lo21d) / (hi21d - lo21d)) * 100 : 50;
-    const lAtFloor = Boolean(markdownDepthOk && lPos21 <= 35.0);
+    const posLim = dailyGolden ? 35.0 : 38.0;
+    const lAtFloor = Boolean(markdownDepthOk && lPos21 <= posLim);
     const lPerpFlush =
       (micro?.hl_funding_8h_pct != null && micro.hl_funding_8h_pct <= -0.0025) ||
       (micro?.okx_funding_8h_pct != null && micro.okx_funding_8h_pct <= -0.0025) ||
       perpFlush;
-    const lCbImp =
-      (micro?.cb_prem_bps != null && micro.cb_prem_bps >= 0.0) ||
-      (micro?.cb_prem_improve72h_bps != null && micro.cb_prem_improve72h_bps >= 6.0) ||
-      cbImproved;
+    const lCbImp = dailyGolden
+      ? ((micro?.cb_prem_bps != null && micro.cb_prem_bps >= 0.0) || (micro?.cb_prem_improve72h_bps != null && micro.cb_prem_improve72h_bps >= 6.0) || cbImproved)
+      : ((micro?.cb_prem_bps != null && micro.cb_prem_bps >= -7.5 && (micro.cb_prem_bps >= -1.5 || (micro?.cb_prem_improve72h_bps ?? 0) >= 5.0)) || cbImproved);
     const lPanic =
       (micro?.bin_spot_delta_8h_z_live_est != null && micro.bin_spot_delta_8h_z_live_est <= -2.3) ||
-      hadPanicFlush;
+      hadPanicFlush ||
+      (!dailyGolden && bearWave2 != null);
     const lAbsorb =
       (micro?.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc > 0) &&
-      (micro?.bin_spot_delta_8h_z_live_est == null || micro.bin_spot_delta_8h_z_live_est >= 0.05);
+      (micro?.bin_spot_delta_8h_z_live_est == null || micro.bin_spot_delta_8h_z_live_est >= (dailyGolden ? 0.05 : 0.0));
     livePreviewChecks = {
+      swing_engine_mode: swingEngineMode,
       macro_eligible: macroEligible,
       at_swing_value_zone: lAtFloor,
       perp_flush: lPerpFlush,
       cb_improved: lCbImp,
-      had_panic_flush: lPanic,
+      had_panic_or_wave2: lPanic,
       absorb_turn: lAbsorb,
     };
     livePreviewStage = !lAtFloor
@@ -1470,46 +1710,6 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
           : 'STAGE_1_FALLING_KNIFE';
   }
 
-  const passed = [];
-  const missing = [];
-  if (macroEligible) {
-    passed.push(dailyGolden
-      ? 'Rezim Makro Bull Pullback (50D >= 200D EMA / Harga >= 200D EMA)'
-      : `Zona Deep Bear Value (${ratioE200d != null ? (ratioE200d * 100).toFixed(0) + '% dr 200D EMA' : '<= 70% 200D EMA'})`);
-  } else {
-    missing.push(`Rezim Daily Death Cross di Bear No-Man's-Land (${ratioE200d != null ? (ratioE200d * 100).toFixed(0) + '%' : '> 70%'} dr 200D EMA — rawan pisau jatuh sebelum <= 70% 200D EMA)`);
-  }
-
-  if (markdownOk && valueZoneOk) {
-    passed.push(`Zona nilai swing 21D (pos21 ${pos21dPct}%, DD21 low ${lowDd21Pct}%, minRSI4H ${minRsi7d != null ? minRsi7d.toFixed(1) : 'n/a'})`);
-  } else {
-    if (!markdownDepthOk) missing.push(`Koreksi swing 21D belum cukup dalam (low DD21 ${lowDd21Pct ?? 'n/a'}% > ${ddReq}%)`);
-    else if (minRsi7d == null || minRsi7d > rCap) missing.push(`4H RSI 7D belum jenuh jual swing (min ${minRsi7d != null ? minRsi7d.toFixed(1) : 'n/a'} > ${rCap})`);
-    else missing.push(`Harga belum di zona nilai bawah 21D (pos21 ${pos21dPct ?? 'n/a'}%, pantulan dr low ${bncPct != null ? bncPct.toFixed(1) : 'n/a'}%)`);
-  }
-
-  if (perpFlush) passed.push(`Funding perp 32H negatif bersih (${fmtSigned(fundMin32, '%', 4)})`);
-  if (hadPanicFlush) {
-    const zBest = Math.min(minZ4_5d ?? Infinity, z8Min5d ?? Infinity);
-    passed.push(`Kapitulasi spot 5D & Wyckoff Spring/Climax (z ${isFinite(zBest) ? fmtSigned(zBest, 'σ', 2) : 'n/a'}, vol ${volClimax != null ? volClimax.toFixed(1) : 'n/a'}x)`);
-  }
-  if (!perpFlush && !hadPanicFlush) {
-    missing.push('Belum ada kapitulasi spot 5D (z <= -2.3σ + vol >= 2.2x) atau funding flush (<= -0.0025%)');
-  }
-
-  if (cbOk) passed.push(`Pembeli AS masuk bersih (CB ${fmtSigned(cbPrem, ' bps', 1)})`);
-  else if (cbImproved) passed.push(`Tekanan jual AS mereda (CB ${fmtSigned(cbPrem, ' bps', 1)}, pulih ${fmtSigned(cbImp72, ' bps', 1)} dr low 72H)`);
-  else missing.push(`AS (Coinbase) masih jualan deras (CB ${fmtSigned(cbPrem, ' bps', 1)})`);
-
-  if (turnConfirmed) {
-    passed.push(`Pembalikan swing terkunci (Higher-Low 4H + RSI ${rsiCur != null ? rsiCur.toFixed(1) : 'n/a'} + spot z8H ${z8Cur != null ? fmtSigned(z8Cur, 'σ', 2) : 'n/a'}${aboveE12 ? ' + Reclaim EMA12' : ' + Wyckoff Spring'})`);
-  } else if (atLocalFloor) {
-    if (!higherLow4h) missing.push('Belum cetak Higher-Low 4H (masih rawan sapuan ekor bawah)');
-    if (!spotPositiveTurn) missing.push(`Arus spot 8H belum balik positif (z ${z8Cur != null ? fmtSigned(z8Cur, 'σ', 2) : 'n/a'} < +0.05σ)`);
-    if (!rsiReboundOk) missing.push(`Pemulihan 4H RSI belum cukup kuat (${rsiCur != null ? rsiCur.toFixed(1) : 'n/a'}, butuh >= 38 & +12 pt dr low)`);
-    if (!structReclaimOk) missing.push('Belum reclaim 4H EMA12 atau konfirmasi Wyckoff Double-Bottom vol climax');
-  }
-
   let stage = 'IDLE_NOT_AT_FLOOR';
   if (pathA) stage = 'CONFIRMED_INSTITUTIONAL';
   else if (pathB) stage = 'CONFIRMED_PANIC_BOUNCE';
@@ -1519,7 +1719,8 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
 
   return {
     timeframe: tf8 ? '8H' : '4H',
-    horizon: '14D-30D_SWING',
+    swing_engine_mode: swingEngineMode,
+    horizon: dailyGolden ? '14D-30D_SWING' : '7D-14D_BEAR_SWING',
     confirmed_bar_utc: tf8?.close_utc ?? null,
     next_close_utc: tf8?.next_close_utc ?? null,
     age_min: tf8?.age_min ?? null,
@@ -1528,9 +1729,21 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
     macro_swing_regime: macroSwingRegime,
     daily_golden_cross: dailyGolden,
     deep_bear_value: deepBear,
+    ema20d_usd: ema20dUsd,
     ema50d_usd: ema50dUsd,
     ema200d_usd: ema200dUsd,
     price_to_ema200d_ratio: ratioE200d != null ? +ratioE200d.toFixed(3) : null,
+    dist_ema50d_pct: distE50d != null ? +distE50d.toFixed(2) : null,
+    min_dist_ema50d_21d_pct: minDistE50_21d != null ? +minDistE50_21d.toFixed(2) : null,
+    bear_wave2_spring: bearWave2 ? {
+      w1_low_usd: bearWave2.w1_low_usd,
+      w2_low_usd: bearWave2.w2_low_usd,
+      mid_bounce_pct: bearWave2.mid_bounce_pct,
+      w2_vs_w1_pct: bearWave2.w2_vs_w1_pct,
+      w1_rsi: bearWave2.w1_rsi,
+      w2_rsi: bearWave2.w2_rsi,
+      rsi_div_pts: bearWave2.rsi_div_pts,
+    } : null,
     swing_plan: swingPlan,
     live_preview_stage: livePreviewStage ?? stage,
     live_preview_checks: livePreviewChecks,
@@ -1545,7 +1758,7 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
     rsi4h_cur: rsiCur != null ? +rsiCur.toFixed(1) : null,
     min_rsi4h_7d: minRsi7d != null ? +minRsi7d.toFixed(1) : null,
     vol_climax_7d_ratio: volClimax != null ? +volClimax.toFixed(2) : null,
-    wyckoff_spring: spring,
+    wyckoff_spring: dailyGolden ? spring : Boolean(bearWave2),
     above_ema12_4h: aboveE12,
     higher_low_4h: higherLow4h,
     last_4h_green_strong: last4hGreenStrong,
@@ -1559,6 +1772,7 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
     pos7d_pct: pos7dPct,
     pos21d_pct: pos21dPct,
     checks: {
+      swing_engine_mode: swingEngineMode,
       macro_eligible: macroEligible,
       markdown_ok: markdownOk,
       value_zone_ok: valueZoneOk,
@@ -1568,6 +1782,7 @@ export function evaluateBottomingProcess(micro, eng = null, bars4h = null) {
       cb_ok: cbOk,
       cb_improved: cbImproved,
       had_panic_flush: hadPanicFlush,
+      bear_wave2_spring_ok: Boolean(bearWave2),
       deriv_cool_or_bull_surge: derivCoolOrBullSurge,
       higher_low_4h: higherLow4h,
       spot_positive_turn: spotPositiveTurn,
@@ -2256,11 +2471,19 @@ function summarizeEventsPlain(alerts, top = null) {
     sentences.push('Peringatan dini pelindung risiko menyala — tren besar 4H masih hijau, tetapi gerak jangka pendek mulai patah lebih dulu.');
   }
 
-  // 2a. Validated Multi-Week Swing-Trade Bottom (8H) & Early Top (12H) Signals
+  // 2a. Validated Adaptive Dual-Regime Bull/Bear Swing-Trade Bottom (8H) & Early Top (12H) Signals
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
-    sentences.push('SWING BOTTOM 8H AKUMULASI INSTITUSI terkonfirmasi (horizon 14–30 hari) — koreksi swing di zona nilai bawah 21D sudah menahan Higher-Low 4H, funding negatif bersih, arus spot positif, dan pembeli AS (Coinbase) masuk.');
+    const a = alerts.find(x => x.key === 'BOTTOM_INSTITUTIONAL_CONFIRMED');
+    const bearTitle = a?.title?.includes('BEAR SWING');
+    sentences.push(bearTitle
+      ? 'BEAR SWING BOTTOM 8H (Wave-2 Spring & Institusi) terkonfirmasi untuk pantulan taktis 7–14 hari — sapuan stop-hunt Wave-2 sudah menahan Higher-Low 4H, reclaim 4H EMA12, funding negatif bersih, dan pembeli AS masuk.'
+      : 'BULL SWING BOTTOM 8H AKUMULASI INSTITUSI terkonfirmasi (horizon 14–30 hari) — koreksi swing di zona nilai bawah 21D sudah menahan Higher-Low 4H, funding negatif bersih, arus spot positif, dan pembeli AS (Coinbase) masuk.');
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    sentences.push('SWING BOTTOM 8H WYCKOFF / KAPITULASI SELESAI terkonfirmasi (horizon 14–30 hari) — klimaks kapitulasi spot 5 hari sudah terserap, Higher-Low 4H & pemulihan RSI terkunci, tekanan jual AS mereda, dan arus spot berbalik positif.');
+    const a = alerts.find(x => x.key === 'BOTTOM_PANIC_EXHAUSTED');
+    const bearTitle = a?.title?.includes('BEAR SWING');
+    sentences.push(bearTitle
+      ? 'BEAR SWING BOTTOM 8H (Wave-2 Wyckoff Spring) terkonfirmasi untuk pantulan taktis 7–14 hari — klimaks kapitulasi Bear & sapuan Wave-2 sudah terserap, jualan AS mereda, dan harga reclaim 4H EMA12.'
+      : 'BULL SWING BOTTOM 8H WYCKOFF / KAPITULASI SELESAI terkonfirmasi (horizon 14–30 hari) — klimaks kapitulasi spot 5 hari sudah terserap, Higher-Low 4H & pemulihan RSI terkunci, tekanan jual AS mereda, dan arus spot berbalik positif.');
   }
   const isHtfTop = top?.htf_top_context === 'HTF_TOP_ZONE';
   if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
@@ -2386,6 +2609,7 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   const tp = top ?? evaluateToppingProcess(micro, eng);
   const isHtfTop = tp?.htf_top_context === 'HTF_TOP_ZONE';
   const sp = bt?.swing_plan || null;
+  const isBearSwing = bt?.swing_engine_mode === 'BEAR_SWING_MODE';
 
   // 1. Headline tone (priority-ordered)
   let badge = '📋 CEK KONDISI BTC';
@@ -2396,9 +2620,9 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   } else if (keys.has('RISK_SHIELD_WARNING')) {
     badge = '🛡️ PERINGATAN PROTEKSI BTC';
   } else if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
-    badge = '🟢 SWING BOTTOM 8H INSTITUSI BTC';
+    badge = isBearSwing ? '🐻🟢 BEAR SWING BOTTOM 8H INSTITUSI BTC' : '🟢 BULL SWING BOTTOM 8H INSTITUSI BTC';
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    badge = '🟢 SWING BOTTOM 8H KAPITULASI — SIAP SWING BTC';
+    badge = isBearSwing ? '🐻🟢 BEAR SWING BOTTOM 8H — WAVE-2 SPRING BTC' : '🟢 BULL SWING BOTTOM 8H KAPITULASI — SIAP SWING BTC';
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
     badge = isHtfTop ? '🟡 WASPADA PUNCAK DINI 12H BTC' : '⚠️ ATAP PANTULAN LOKAL 12H BTC';
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
@@ -2441,9 +2665,13 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     ? ` (${fmtSigned(tp.htf_dist_60d_high_pct, '%', 1)} dari puncak 60 hari ${fmtUsd(tp.htf_60d_high_usd)})`
     : '';
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
-    reads.push(`Swing Bottom <b>Jalur Akumulasi Institusi TERKONFIRMASI (close 8H)</b> — koreksi di zona nilai bawah 21D menahan Higher-Low 4H, funding perp 32H negatif bersih, arus spot 8H positif, dan pembeli AS masuk.`);
+    reads.push(isBearSwing
+      ? `<b>Mode BEAR SWING Aktif (Wave-2 Spring + Institusi, close 8H)</b> — sapuan stop-hunt Wave-2 di zona diskon Bear menahan Higher-Low 4H, harga reclaim 4H EMA12, funding negatif bersih, dan pembeli AS masuk.`
+      : `<b>Mode BULL SWING Aktif (Akumulasi Institusi, close 8H)</b> — koreksi di zona nilai bawah 21D menahan Higher-Low 4H, funding perp 32H negatif bersih, arus spot 8H positif, dan pembeli AS masuk.`);
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    reads.push(`Swing Bottom <b>Jalur Wyckoff / Kapitulasi Klimaks TERKONFIRMASI (close 8H)</b> — buangan panik spot 5 hari (z30D &lt;= -2,3 + lonjakan volume) sudah terserap, Higher-Low 4H &amp; rebound RSI terkunci, serta arus spot 8H positif.`);
+    reads.push(isBearSwing
+      ? `<b>Mode BEAR SWING Aktif (Wave-2 Wyckoff Spring, close 8H)</b> — klimaks kapitulasi Bear 21D &amp; sapuan Wave-2 sudah terserap dengan divergensi RSI positif, jualan institusi AS mereda, serta harga reclaim 4H EMA12.`
+      : `<b>Mode BULL SWING Aktif (Wyckoff / Kapitulasi Klimaks, close 8H)</b> — buangan panik spot 5 hari (z30D &lt;= -2,3 + lonjakan volume) sudah terserap, Higher-Low 4H &amp; rebound RSI terkunci, serta arus spot 8H positif.`);
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
     reads.push(isHtfTop
       ? `<b>Lapis 1: Waspada Puncak Dini 12H di Zona Puncak HTF [1-Siklus 2023+]</b>${htfTopZoneDesc} — perp offshore bertahan di premium sementara pembeli AS (Coinbase) tidak ikut / mulai melepas barang.`
@@ -2508,7 +2736,9 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   const supHint = sr.support_hint || nearestSupportHint(livePx, h1.supertrend_line_usd);
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     reads.push(sp
-      ? `<b>Rencana Swing (14–30 Hari):</b> Swing Low 7D di <b>${fmtUsd(sp.swing_low_7d_usd)}</b>, Stop-Loss struktural <b>${fmtUsd(sp.stop_loss_usd)}</b> (risiko <b>-${sp.risk_pct}%</b>), target uji awal 21D High <b>${fmtUsd(sp.initial_target_21d_high_usd)}</b>, lalu kawal uncapped profit dengan trailing <b>4H Supertrend(10,3)</b> setelah profit &gt;= +7%.`
+      ? (isBearSwing
+          ? `<b>Rencana Bear Mean-Reversion (7–14 Hari):</b> Wave-2/7D Low di <b>${fmtUsd(sp.wave2_spring_low_usd ?? sp.swing_low_7d_usd)}</b>, Stop-Loss ketat <b>${fmtUsd(sp.stop_loss_usd)}</b> (risiko <b>-${sp.risk_pct}%</b>), <b>Ambil Profit Penuh di TP +${sp.take_profit_pct}% (${fmtUsd(sp.take_profit_usd)})</b> ATAU saat close <b>4H RSI(14) &gt;= 65</b> (profit &gt;= +3,5%).`
+          : `<b>Rencana Bull Trend-Swing (14–30 Hari):</b> Swing Low 7D di <b>${fmtUsd(sp.swing_low_7d_usd)}</b>, Stop-Loss struktural <b>${fmtUsd(sp.stop_loss_usd)}</b> (risiko <b>-${sp.risk_pct}%</b>), target uji awal 21D High <b>${fmtUsd(sp.initial_target_21d_high_usd)}</b>, lalu kawal uncapped profit dengan trailing <b>4H Supertrend(10,3)</b> setelah profit &gt;= +7%.`)
       : `Higher-Low 4H &amp; arus spot positif sudah terkunci; jaga lantai penahan terdekat di <b>${sr.s1_label}</b> dengan target uji awal ke <b>${sr.r1_label}</b>.`);
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
     reads.push(isHtfTop
@@ -2528,10 +2758,11 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     reads.push(`Harga sudah naik terlalu cepat dalam 2 hari terakhir dan mulai menjauh dari pijakan — rawan tarik napas dulu ke area support terdekat.`);
   } else if (allDown) {
     const btmEffStage = bt.live_preview_stage ?? bt.stage;
+    const modeLbl = isBearSwing ? 'Bear Swing (Wave-2)' : 'Bull Swing';
     const btmNote = btmEffStage === 'STAGE_2_BUILDING'
-      ? ' (setup Swing Bottom mulai terbentuk tahap awal, menunggu Higher-Low 4H & reclaim momentum)'
+      ? ` (setup ${modeLbl} mulai terbentuk tahap awal, menunggu Higher-Low 4H & reclaim 4H EMA12)`
       : btmEffStage === 'STAGE_1_FALLING_KNIFE'
-        ? ' (belum ada konfirmasi Swing Bottom — masih rawan pisau jatuh)'
+        ? ` (belum ada konfirmasi ${modeLbl} — masih rawan pisau jatuh)`
         : '';
     reads.push(`Seluruh arah (30m, 1H, 4H) kompak turun${btmNote}; jaring penahan terdekat ada di <b>${supHint}</b>.`);
   } else if (h4.regime_4h === 'BEAR' && h1.supertrend_10_3_dir === 'UP') {
@@ -2555,8 +2786,10 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     action = `<b>Waspada lebih awal jika sedang pegang posisi beli!</b> Tren besar memang belum keluar, tetapi gerak jangka pendek mulai patah duluan. Mulai rapikan batas aman (stop-loss) atau pertimbangkan amankan sebagian profit sebelum tren besar ikut rusak.`;
   } else if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     action = sp
-      ? `<b>SINYAL SWING TRADE (14–30 Hari) TERKONFIRMASI!</b> Eksekusi entry swing di sekitar <b>${fmtUsd(sp.entry_usd)}</b> dengan Stop-Loss struktural ketat di <b>${fmtUsd(sp.stop_loss_usd)}</b> (0,8% di bawah Swing Low 7D ${fmtUsd(sp.swing_low_7d_usd)}, risiko <b>-${sp.risk_pct}%</b>). Jangan buru-buru tutup penuh di pantulan kecil — setelah posisi naik <b>&gt;= +7%</b>, aktifkan trailing stop <b>4H Supertrend(10,3)</b> untuk mengawal potensi swing penuh menuju <b>${fmtUsd(sp.initial_target_21d_high_usd)}+</b>.`
-      : `<b>Sinyal Swing Bottom 8H terkonfirmasi (Higher-Low 4H &amp; arus spot positif terkunci)!</b> Boleh masuk posisi swing bertahap untuk horizon 14–30 hari dengan stop-loss ketat di bawah <b>${sr.s1_label}</b> dan kawal profit memakai trailing 4H Supertrend(10,3).`;
+      ? (isBearSwing
+          ? `<b>SINYAL BEAR MARKET SWING (7–14 Hari) TERKONFIRMASI!</b> Eksekusi entry taktis di sekitar <b>${fmtUsd(sp.entry_usd)}</b> dengan Stop-Loss ketat di <b>${fmtUsd(sp.stop_loss_usd)}</b> (1,0% di bawah lantai Wave-2/7D, risiko <b>-${sp.risk_pct}%</b>). Karena rezim makro adalah <b>Bear Market</b>, JANGAN ditahan pakai trailing lambat — <b>wajib bungkus profit penuh di TP +${sp.take_profit_pct}% (${fmtUsd(sp.take_profit_usd)}) ATAU begitu close 4H RSI(14) menyentuh &gt;= 65</b> (maksimal hold 14 hari)!`
+          : `<b>SINYAL BULL MARKET SWING (14–30 Hari) TERKONFIRMASI!</b> Eksekusi entry swing di sekitar <b>${fmtUsd(sp.entry_usd)}</b> dengan Stop-Loss struktural ketat di <b>${fmtUsd(sp.stop_loss_usd)}</b> (0,8% di bawah Swing Low 7D ${fmtUsd(sp.swing_low_7d_usd)}, risiko <b>-${sp.risk_pct}%</b>). Jangan buru-buru tutup penuh di pantulan kecil — setelah posisi naik <b>&gt;= +7%</b>, aktifkan trailing stop <b>4H Supertrend(10,3)</b> untuk mengawal potensi tren penuh menuju <b>${fmtUsd(sp.initial_target_21d_high_usd)}+</b>.`)
+      : `<b>Sinyal Swing Bottom 8H terkonfirmasi (Higher-Low 4H &amp; arus spot positif terkunci)!</b> Boleh masuk posisi swing bertahap dengan stop-loss ketat di bawah <b>${sr.s1_label}</b>.`;
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
     action = isHtfTop
       ? `<b>Lapis 1: Waspada Puncak Dini di Zona Puncak HTF — STOP FOMO beli baru di sini!</b> Perp offshore bertahan di premium sementara pembeli AS tidak ikut mengejar. Mulai rapikan batas aman (trailing stop) dan boleh cicil amankan profit ringan (20%–30%) di sekitar <b>${sr.r1_label}</b> sambil memantau konfirmasi penuh dari <b>HTF Top Radar MERAH</b>.`
@@ -2650,8 +2883,16 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   return lines.join('\n');
 }
 
-// ---------- Built-in Zero-Drift Swing-Trade Backtest Harness ----------
-export async function runSwingBottomBacktest({ years = null, cachePath = '/tmp/btc_audit_cache_2019_2026.json', asJson = false } = {}) {
+// ---------- Built-in Zero-Drift Adaptive Bull + Bear Swing-Trade Backtest Harness ----------
+export async function runSwingBottomBacktest({
+  years = null,
+  mode = 'all',
+  cachePath = '/tmp/btc_audit_cache_2019_2026.json',
+  asJson = false,
+} = {}) {
+  const modeNorm = ['bull', 'bear'].includes(String(mode || 'all').toLowerCase())
+    ? String(mode).toLowerCase()
+    : 'all';
   const yearSet = Array.isArray(years) && years.length ? new Set(years.map(Number).filter(y => isFinite(y))) : null;
   const minYr = yearSet ? Math.min(...yearSet) : 2019;
   const maxYr = yearSet ? Math.max(...yearSet) : new Date().getUTCFullYear();
@@ -2747,7 +2988,27 @@ export async function runSwingBottomBacktest({ years = null, cachePath = '/tmp/b
   };
 
   const st4All = supertrend(bars4h, 10, 3.0);
+  const rsi4All = Array(bars4h.length).fill(50);
+  {
+    let ag = 0, al = 0;
+    for (let i = 1; i < bars4h.length; i++) {
+      const ch = bars4h[i].c - bars4h[i - 1].c;
+      const g = ch > 0 ? ch : 0;
+      const l = ch < 0 ? -ch : 0;
+      if (i <= 14) {
+        ag += g / 14;
+        al += l / 14;
+        if (i === 14) rsi4All[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+      } else {
+        ag = (ag * 13 + g) / 14;
+        al = (al * 13 + l) / 14;
+        rsi4All[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+      }
+    }
+  }
+
   const trades = [];
+  let lastConfirmedMs = -Infinity;
 
   for (let i = 200; i < bars4h.length; i++) {
     const x = bars4h[i - 1], y = bars4h[i];
@@ -2758,7 +3019,7 @@ export async function runSwingBottomBacktest({ years = null, cachePath = '/tmp/b
     if (yearSet && !yearSet.has(yr)) continue;
 
     // 5D episode deduplication (matches evaluateHourlyAlerts 5D swingEpisodeReady cooldown)
-    if (trades.length && (closeMs - trades[trades.length - 1].close_ms) < 5 * 86400000) continue;
+    if ((closeMs - lastConfirmedMs) < 5 * 86400000) continue;
 
     const cb8 = [], cb72 = [];
     for (let h = 72; h >= 1; h--) {
@@ -2798,43 +3059,91 @@ export async function runSwingBottomBacktest({ years = null, cachePath = '/tmp/b
     const res = evaluateBottomingProcess(mockMicro, null, null);
     if (res.stage !== 'CONFIRMED_INSTITUTIONAL' && res.stage !== 'CONFIRMED_PANIC_BOUNCE') continue;
 
+    lastConfirmedMs = closeMs;
+    const isBear = res.swing_engine_mode === 'BEAR_SWING_MODE';
+    if ((modeNorm === 'bull' && isBear) || (modeNorm === 'bear' && !isBear)) continue;
+
     const px = y.c;
     const lo7 = res.swing_plan?.swing_low_7d_usd ?? px * 0.95;
-    const stopPx = Math.max(lo7 * 0.992, px * 0.925);
-    const maxFwd = Math.min(bars4h.length - 1, i + 180);
+    const ret7d = (i + 42 < bars4h.length) ? +(((bars4h[i + 42].c / px) - 1) * 100).toFixed(2) : null;
     const ret14d = (i + 84 < bars4h.length) ? +(((bars4h[i + 84].c / px) - 1) * 100).toFixed(2) : null;
     const ret21d = (i + 126 < bars4h.length) ? +(((bars4h[i + 126].c / px) - 1) * 100).toFixed(2) : null;
     const ret30d = (i + 180 < bars4h.length) ? +(((bars4h[i + 180].c / px) - 1) * 100).toFixed(2) : null;
 
+    let stopPx, swingRet, exitReason;
     let mae7d = 0, mfe30d = 0, brokeLo7 = false;
-    for (let j = i + 1; j <= maxFwd; j++) {
-      const dd = ((bars4h[j].l / px) - 1) * 100;
-      const up = ((bars4h[j].h / px) - 1) * 100;
-      if (j <= i + 42) mae7d = Math.min(mae7d, dd);
-      if (j <= i + 84 && bars4h[j].c < lo7 * 0.992) brokeLo7 = true;
-      mfe30d = Math.max(mfe30d, up);
-    }
+    const maxFwd30 = Math.min(bars4h.length - 1, i + 180);
 
-    let swingRet = ((bars4h[maxFwd].c / px) - 1) * 100;
-    let exitReason = maxFwd === i + 180 ? 'TIME_30D' : 'OPEN';
-    let armed = st4All.dir[i] > 0;
-    for (let j = i + 1; j <= maxFwd; j++) {
-      if (bars4h[j].l <= stopPx && !armed) {
-        swingRet = ((stopPx / px) - 1) * 100;
-        exitReason = 'STOP_LOSS';
-        break;
+    if (isBear) {
+      // SUB-ENGINE 2: BEAR MEAN-REVERSION EXIT (7D-14D Horizon, TP +8.5% OR Closed 4H RSI >= 65 at >= +3.5% profit)
+      const refBearLo = Math.min(lo7, res.swing_plan?.wave2_spring_low_usd ?? lo7);
+      stopPx = res.swing_plan?.stop_loss_usd ?? Math.max(refBearLo * 0.990, px * 0.935);
+      const tpPct = res.swing_plan?.take_profit_pct ?? 8.5;
+      const tpPx = px * (1 + tpPct / 100);
+      const maxFwdBear = Math.min(bars4h.length - 1, i + 84);
+
+      for (let j = i + 1; j <= maxFwd30; j++) {
+        const dd = ((bars4h[j].l / px) - 1) * 100;
+        const up = ((bars4h[j].h / px) - 1) * 100;
+        if (j <= i + 42) {
+          mae7d = Math.min(mae7d, dd);
+          if (bars4h[j].c < refBearLo * 0.990) brokeLo7 = true;
+        }
+        if (j <= maxFwdBear) mfe30d = Math.max(mfe30d, up);
       }
-      if (st4All.dir[j] > 0 && ((bars4h[j].h / px) - 1) * 100 >= 7.0) armed = true;
-      if (armed) {
+
+      swingRet = ((bars4h[maxFwdBear].c / px) - 1) * 100;
+      exitReason = maxFwdBear === i + 84 ? 'TIME_14D' : 'OPEN';
+      for (let j = i + 1; j <= maxFwdBear; j++) {
         if (bars4h[j].l <= stopPx) {
           swingRet = ((stopPx / px) - 1) * 100;
           exitReason = 'STOP_LOSS';
           break;
         }
-        if (st4All.dir[j] < 0) {
-          swingRet = ((bars4h[j].c / px) - 1) * 100;
-          exitReason = 'TRAIL_4H_ST';
+        if (bars4h[j].h >= tpPx) {
+          swingRet = tpPct;
+          exitReason = 'BEAR_TP_8.5%';
           break;
+        }
+        const cRet = ((bars4h[j].c / px) - 1) * 100;
+        if (rsi4All[j] >= 65.0 && cRet >= 3.5) {
+          swingRet = cRet;
+          exitReason = 'BEAR_RSI65';
+          break;
+        }
+      }
+    } else {
+      // SUB-ENGINE 1: BULL TREND-RIDING EXIT (14D-30D Horizon, Uncapped 4H Supertrend(10,3) armed at >= +7.0%)
+      stopPx = Math.max(lo7 * 0.992, px * 0.925);
+      for (let j = i + 1; j <= maxFwd30; j++) {
+        const dd = ((bars4h[j].l / px) - 1) * 100;
+        const up = ((bars4h[j].h / px) - 1) * 100;
+        if (j <= i + 42) mae7d = Math.min(mae7d, dd);
+        if (j <= i + 84 && bars4h[j].c < lo7 * 0.992) brokeLo7 = true;
+        mfe30d = Math.max(mfe30d, up);
+      }
+
+      swingRet = ((bars4h[maxFwd30].c / px) - 1) * 100;
+      exitReason = maxFwd30 === i + 180 ? 'TIME_30D' : 'OPEN';
+      let armed = st4All.dir[i] > 0;
+      for (let j = i + 1; j <= maxFwd30; j++) {
+        if (bars4h[j].l <= stopPx && !armed) {
+          swingRet = ((stopPx / px) - 1) * 100;
+          exitReason = 'STOP_LOSS';
+          break;
+        }
+        if (st4All.dir[j] > 0 && ((bars4h[j].h / px) - 1) * 100 >= 7.0) armed = true;
+        if (armed) {
+          if (bars4h[j].l <= stopPx) {
+            swingRet = ((stopPx / px) - 1) * 100;
+            exitReason = 'STOP_LOSS';
+            break;
+          }
+          if (st4All.dir[j] < 0) {
+            swingRet = ((bars4h[j].c / px) - 1) * 100;
+            exitReason = 'TRAIL_4H_ST';
+            break;
+          }
         }
       }
     }
@@ -2843,12 +3152,17 @@ export async function runSwingBottomBacktest({ years = null, cachePath = '/tmp/b
       close_ms: closeMs,
       close_utc: new Date(closeMs).toISOString().slice(0, 16) + 'Z',
       year: yr,
-      path: res.path_a_institutional ? 'PATH_A_INST' : 'PATH_B_CAP_SPRING',
+      mode: isBear ? 'BEAR' : 'BULL',
+      path: isBear
+        ? 'BEAR_W2_SPRING'
+        : (res.path_a_institutional ? 'PATH_A_INST' : 'PATH_B_CAP_SPRING'),
       macro_regime: res.macro_swing_regime,
       entry_usd: Math.round(px),
       swing_low_7d_usd: Math.round(lo7),
+      wave2_low_usd: res.bear_wave2_spring?.w2_low_usd ?? null,
       stop_loss_usd: Math.round(stopPx),
       risk_pct: res.swing_plan?.risk_pct ?? +(((px - stopPx) / px) * 100).toFixed(2),
+      ret_7d_pct: ret7d,
       ret_14d_pct: ret14d,
       ret_21d_pct: ret21d,
       ret_30d_pct: ret30d,
@@ -2883,27 +3197,43 @@ export async function runSwingBottomBacktest({ years = null, cachePath = '/tmp/b
     };
   };
 
-  const summary = yearSet
-    ? { [`years_${[...yearSet].join('_')}`]: summarize(trades) }
-    : {
-        is_2019_2022: summarize(trades.filter(t => t.year <= 2022)),
-        bear_2022: summarize(trades.filter(t => t.year === 2022)),
-        oos_2023_2026: summarize(trades.filter(t => t.year >= 2023)),
-        swing_2024_2025: summarize(trades.filter(t => t.year === 2024 || t.year === 2025)),
-        full_2019_2026: summarize(trades),
-      };
+  let summary;
+  if (yearSet) {
+    summary = { [`years_${[...yearSet].join('_')}_${modeNorm}`]: summarize(trades) };
+  } else if (modeNorm !== 'all') {
+    summary = {
+      [`is_2019_2022_${modeNorm}`]: summarize(trades.filter(t => t.year <= 2022)),
+      ...(modeNorm === 'bear' ? { bear_2022: summarize(trades.filter(t => t.year === 2022)) } : {}),
+      [`oos_2023_2026_${modeNorm}`]: summarize(trades.filter(t => t.year >= 2023)),
+      ...(modeNorm === 'bear'
+        ? { bear_2025_2026: summarize(trades.filter(t => t.year >= 2025)) }
+        : { bull_2024_2025: summarize(trades.filter(t => t.year === 2024 || t.year === 2025)) }),
+      [`all_${modeNorm}_2019_2026`]: summarize(trades),
+    };
+  } else {
+    summary = {
+      is_2019_2022: summarize(trades.filter(t => t.year <= 2022)),
+      bear_2022: summarize(trades.filter(t => t.year === 2022)),
+      oos_2023_2026: summarize(trades.filter(t => t.year >= 2023)),
+      bull_2024_2025: summarize(trades.filter(t => t.mode === 'BULL' && (t.year === 2024 || t.year === 2025))),
+      bear_2025_2026: summarize(trades.filter(t => t.mode === 'BEAR' && t.year >= 2025)),
+      all_bull_mode: summarize(trades.filter(t => t.mode === 'BULL')),
+      all_bear_mode: summarize(trades.filter(t => t.mode === 'BEAR')),
+      full_2019_2026: summarize(trades),
+    };
+  }
 
-  const out = { version: LTF_ALERT_VERSION, engine: 'SW_PLATINUM_8H_SWING', summary, trades };
+  const out = { version: LTF_ALERT_VERSION, engine: 'ADAPTIVE_DUAL_REGIME_8H_SWING', mode: modeNorm, summary, trades };
   if (asJson) {
     console.log(JSON.stringify(out, null, 2));
   } else {
-    console.log(`=== BTC LTF SWING-TRADE BOTTOM BACKTEST v${LTF_ALERT_VERSION} (Zero-Drift Production evaluateBottomingProcess) ===`);
+    console.log(`=== BTC LTF ADAPTIVE BULL+BEAR SWING BACKTEST v${LTF_ALERT_VERSION} [mode=${modeNorm.toUpperCase()}] (Zero-Drift evaluateBottomingProcess) ===`);
     for (const [k, s] of Object.entries(summary)) {
-      console.log(`${k.padEnd(18)} | N=${String(s.trades).padStart(2)} | WR=${String(s.win_rate_pct).padStart(4)}% | SwgAvg=${fmtSigned(s.avg_swing_pnl_pct, '%')} | PF=${String(s.profit_factor).padStart(5)} | 14D=${fmtSigned(s.avg_14d_pct, '%')} | 21D=${fmtSigned(s.avg_21d_pct, '%')} | 30D=${fmtSigned(s.avg_30d_pct, '%')} | MFE30=${fmtSigned(s.avg_mfe_30d_pct, '%')} | MAE7=${fmtSigned(s.avg_mae_7d_pct, '%')} | HoldLow=${s.hold_swing_low_pct}%`);
+      console.log(`${k.padEnd(20)} | N=${String(s.trades).padStart(2)} | WR=${String(s.win_rate_pct).padStart(5)}% | SwgAvg=${fmtSigned(s.avg_swing_pnl_pct, '%')} | PF=${String(s.profit_factor).padStart(6)} | 14D=${fmtSigned(s.avg_14d_pct, '%')} | 21D=${fmtSigned(s.avg_21d_pct, '%')} | 30D=${fmtSigned(s.avg_30d_pct, '%')} | MFE=${fmtSigned(s.avg_mfe_30d_pct, '%')} | MAE7=${fmtSigned(s.avg_mae_7d_pct, '%')} | HoldLow=${s.hold_swing_low_pct}%`);
     }
-    console.log('\n--- SWING TRADE LEDGER (Stop = max(0.8% di bawah 7D Low, -7.5%) | Trail = 4H Supertrend(10,3) stlh +7%) ---');
+    console.log('\n--- SWING TRADE LEDGER (BULL = 14-30D ST(10,3) Trail | BEAR = 7-14D Wave-2 Spring -> TP +8.5% / 4H RSI>=65) ---');
     for (const t of trades) {
-      console.log(`  ${t.close_utc} | ${t.path.padEnd(17)} | Entry ${fmtUsd(t.entry_usd).padStart(8)} (Low7D ${fmtUsd(t.swing_low_7d_usd)}, Stop ${fmtUsd(t.stop_loss_usd)}, Risk -${t.risk_pct}%) | 14D ${fmtSigned(t.ret_14d_pct, '%', 1).padStart(6)} | 21D ${fmtSigned(t.ret_21d_pct, '%', 1).padStart(6)} | 30D ${fmtSigned(t.ret_30d_pct, '%', 1).padStart(6)} | MFE30 ${fmtSigned(t.mfe_30d_pct, '%', 1).padStart(6)} | MAE7 ${fmtSigned(t.mae_7d_pct, '%', 1).padStart(6)} | SwgPnL ${fmtSigned(t.swing_pnl_pct, '%', 1).padStart(6)} (${t.exit_reason})`);
+      console.log(`  ${t.close_utc} | [${t.mode}] ${t.path.padEnd(17)} | Entry ${fmtUsd(t.entry_usd).padStart(8)} (Low7D ${fmtUsd(t.swing_low_7d_usd)}, Stop ${fmtUsd(t.stop_loss_usd)}, Risk -${t.risk_pct}%) | 14D ${fmtSigned(t.ret_14d_pct, '%', 1).padStart(6)} | 21D ${fmtSigned(t.ret_21d_pct, '%', 1).padStart(6)} | MFE ${fmtSigned(t.mfe_30d_pct, '%', 1).padStart(6)} | MAE7 ${fmtSigned(t.mae_7d_pct, '%', 1).padStart(6)} | SwgPnL ${fmtSigned(t.swing_pnl_pct, '%', 1).padStart(6)} (${t.exit_reason})`);
     }
   }
   return out;
@@ -2918,8 +3248,9 @@ if (isMain) {
     const years = cli.years
       ? String(cli.years).split(',').map(s => Number(s.trim())).filter(y => isFinite(y))
       : null;
+    const mode = cli.mode || 'all';
     const cachePath = cli['cache-file'] || '/tmp/btc_audit_cache_2019_2026.json';
-    await runSwingBottomBacktest({ years, cachePath, asJson });
+    await runSwingBottomBacktest({ years, mode, cachePath, asJson });
     process.exit(0);
   }
   const force = cli.force === 'true' || process.env.FORCE_NOTIFY === 'true';

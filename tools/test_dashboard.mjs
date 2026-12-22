@@ -1209,8 +1209,8 @@ test('layar Notifikasi: lima tab, dan build memakai pengaturan alert yang sama',
   assert.ok(workflow.includes('LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS') && workflow.includes('LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS'), 'build memakai pengaturan alert yang sama');
 });
 
-test('swing LTF bottom v1.15.0: konfirmasi rencana swing 14-30D & blokir pisau jatuh / Bear No-Mans-Land', () => {
-  // Modelled on April 9, 2025 $74.5k -> $77.2k Wyckoff Double-Bottom Swing setup
+test('adaptive LTF swing bottom v1.16.0: otomatis switch BULL_SWING_MODE (14-30D) vs BEAR_SWING_MODE (7-14D Wave-2 Spring)', () => {
+  // Modelled on April 9, 2025 $74.5k -> $77.2k Bull Wyckoff Double-Bottom Swing setup
   const baseSwing8h = {
     close_ms: NOW,
     close_utc: new Date(NOW).toISOString(),
@@ -1232,47 +1232,35 @@ test('swing LTF bottom v1.15.0: konfirmasi rencana swing 14-30D & blokir pisau j
     bin_4h_latest_bar: { o: 75800, h: 77500, l: 75600, c: 77258 },
   };
 
-  // 1) Green 8H reflex bar while 8H spot delta z-score is still negative (-1.48) -> MUST NOT confirm!
+  // 1) Bull Mode: Green 8H reflex bar while 8H spot delta z-score is still negative (-1.48) -> MUST NOT confirm!
   const negSpot = evaluateBottomingProcess({
     tf_bottom_8h: { ...baseSwing8h, bin_spot_delta_8h_z_latest: -1.48, higher_low_4h: true },
   });
+  assert.equal(negSpot.swing_engine_mode, 'BULL_SWING_MODE');
   assert.equal(negSpot.stage, 'STAGE_2_BUILDING');
   assert.equal(negSpot.path_b_panic_exhausted, false);
 
-  // 2) Spot turned positive (+0.76), but constituent 4H swept a new lower-low (higher_low_4h = false) -> MUST NOT confirm!
+  // 2) Bull Mode: Spot turned positive (+0.76), but constituent 4H swept a new lower-low (higher_low_4h = false) -> MUST NOT confirm!
   const noHl = evaluateBottomingProcess({
     tf_bottom_8h: { ...baseSwing8h, bin_spot_delta_8h_z_latest: 0.76, higher_low_4h: false },
   });
   assert.equal(noHl.stage, 'STAGE_2_BUILDING');
   assert.equal(noHl.path_b_panic_exhausted, false);
 
-  // 3) Macro Bear Death Cross in No-Man's-Land (> 0.70x 200D EMA) -> MUST block waterfall trap!
-  const bearTrap = evaluateBottomingProcess({
-    tf_bottom_8h: {
-      ...baseSwing8h,
-      daily_golden_cross: false,
-      deep_bear_value: false,
-      ratio_ema200d: 0.84,
-      bin_spot_delta_8h_z_latest: 0.76,
-      higher_low_4h: true,
-    },
-  });
-  assert.equal(bearTrap.macro_swing_regime, 'BEAR_NO_MANS_LAND_BLOCKED');
-  assert.equal(bearTrap.stage, 'STAGE_1_FALLING_KNIFE');
-  assert.equal(bearTrap.path_b_panic_exhausted, false);
-
-  // 4) Bull Golden Pullback + Higher-Low 4H + Positive Spot (+0.76σ) + Wyckoff Spring -> CONFIRMED_PANIC_BOUNCE + swing_plan!
+  // 3) Bull Mode: Golden Pullback + Higher-Low 4H + Positive Spot (+0.76σ) + Wyckoff Spring -> CONFIRMED_PANIC_BOUNCE + 14D-30D BULL_TREND_SWING!
   const okSwing = evaluateBottomingProcess({
     tf_bottom_8h: { ...baseSwing8h, bin_spot_delta_8h_z_latest: 0.76, higher_low_4h: true },
   });
+  assert.equal(okSwing.swing_engine_mode, 'BULL_SWING_MODE');
   assert.equal(okSwing.stage, 'CONFIRMED_PANIC_BOUNCE');
   assert.equal(okSwing.path_b_panic_exhausted, true);
   assert.equal(okSwing.horizon, '14D-30D_SWING');
+  assert.equal(okSwing.swing_plan.mode, 'BULL_TREND_SWING');
   assert.equal(okSwing.swing_plan.swing_low_7d_usd, 74508);
   assert.equal(okSwing.swing_plan.stop_loss_usd, Math.round(74508 * 0.992));
   assert.equal(okSwing.swing_plan.initial_target_21d_high_usd, 88500);
 
-  // 5) Path A Institutional Swing (Negative Perp Funding <= -0.0025% + US Coinbase >= +1.5 bps) -> CONFIRMED_INSTITUTIONAL!
+  // 4) Bull Mode: Path A Institutional Swing (Negative Perp Funding <= -0.0025% + US Coinbase >= +1.5 bps) -> CONFIRMED_INSTITUTIONAL!
   const okInst = evaluateBottomingProcess({
     tf_bottom_8h: {
       ...baseSwing8h,
@@ -1286,7 +1274,81 @@ test('swing LTF bottom v1.15.0: konfirmasi rencana swing 14-30D & blokir pisau j
   assert.equal(okInst.stage, 'CONFIRMED_INSTITUTIONAL');
   assert.equal(okInst.path_a_institutional, true);
 
-  // 6) 1H Long Washout: 5/6 derivatives clean on a red waterfall 1H bar -> capped at EARLY (waiting_price_turn: true)
+  // 5) Bear Mode: Death Cross in Bear No-Man's-Land (> 0.82x 200D EMA / shallow 50D stretch) -> MUST block waterfall trap!
+  const bearTrap = evaluateBottomingProcess({
+    tf_bottom_8h: {
+      ...baseSwing8h,
+      daily_golden_cross: false,
+      ratio_ema200d: 0.84,
+      dist_ema50d_pct: -6.0,
+      min_dist_ema50d_21d_pct: -8.5,
+      bin_spot_delta_8h_z_latest: 0.76,
+      higher_low_4h: true,
+    },
+  });
+  assert.equal(bearTrap.swing_engine_mode, 'BEAR_SWING_MODE');
+  assert.equal(bearTrap.macro_swing_regime, 'BEAR_NO_MANS_LAND_BLOCKED');
+  assert.equal(bearTrap.stage, 'STAGE_1_FALLING_KNIFE');
+  assert.equal(bearTrap.path_b_panic_exhausted, false);
+
+  // Modelled on Feb 25, 2026 $60k (W1) -> $62.5k (W2) -> $65,028 Bear Wave-2 Spring setup
+  const baseBear8h = {
+    close_ms: NOW,
+    close_utc: new Date(NOW).toISOString(),
+    live_spot_usd: 65028,
+    daily_golden_cross: false,
+    ratio_ema200d: 0.71,
+    dist_ema50d_pct: -15.4,
+    min_dist_ema50d_21d_pct: -31.5,
+    range_7d: { hi: 69000, lo: 62510 },
+    range_21d: { hi: 78500, lo: 60000 },
+    rsi4h_cur: 44.5,
+    vol_climax_21d_ratio: 3.8,
+    above_ema12_4h: true,
+    higher_low_4h: true,
+    bin_spot_delta_8h_z_min21d: -3.1,
+    bin_spot_delta_8h_z_latest: 0.42,
+    cb_prem_bps: -0.4,
+    cb_prem_improve72h_bps: 5.3,
+    bear_wave2_spring: {
+      w1_low_usd: 60000,
+      w2_low_usd: 62510,
+      mid_bounce_pct: 18.0,
+      w2_vs_w1_pct: 4.18,
+      w1_rsi: 11.7,
+      w2_rsi: 29.0,
+      rsi_div_pts: 17.3,
+    },
+  };
+
+  // 6) Bear Mode: Wave-1 oversold bounce WITHOUT Wave-2 Bear Spring -> MUST block (prevents Wave-2 stop-hunt)!
+  const bearWave1Trap = evaluateBottomingProcess({
+    tf_bottom_8h: { ...baseBear8h, bear_wave2_spring: null },
+  });
+  assert.equal(bearWave1Trap.swing_engine_mode, 'BEAR_SWING_MODE');
+  assert.equal(bearWave1Trap.macro_swing_regime, 'BEAR_ELASTIC_DISCOUNT_ACTIVE');
+  assert.equal(bearWave1Trap.stage, 'STAGE_2_BUILDING');
+  assert.equal(bearWave1Trap.path_b_panic_exhausted, false);
+
+  // 7) Bear Mode: Active US Insolvency Waterfall (Coinbase -14.5 bps, e.g. 3AC / early FTX) -> MUST block!
+  const bearInsolvency = evaluateBottomingProcess({
+    tf_bottom_8h: { ...baseBear8h, cb_prem_bps: -14.5, cb_prem_improve72h_bps: 2.0 },
+  });
+  assert.equal(bearInsolvency.stage, 'STAGE_2_BUILDING');
+  assert.equal(bearInsolvency.path_b_panic_exhausted, false);
+
+  // 8) Bear Mode: Validated Wave-2 Bear Spring + Elastic Discount + US Selling Subsided -> CONFIRMED + 7D-14D Mean-Reversion Plan (TP +8.5%)!
+  const okBearSwing = evaluateBottomingProcess({ tf_bottom_8h: baseBear8h });
+  assert.equal(okBearSwing.swing_engine_mode, 'BEAR_SWING_MODE');
+  assert.equal(okBearSwing.macro_swing_regime, 'BEAR_ELASTIC_DISCOUNT_ACTIVE');
+  assert.equal(okBearSwing.stage, 'CONFIRMED_PANIC_BOUNCE');
+  assert.equal(okBearSwing.horizon, '7D-14D_BEAR_SWING');
+  assert.equal(okBearSwing.swing_plan.mode, 'BEAR_MEAN_REVERSION_SWING');
+  assert.equal(okBearSwing.swing_plan.take_profit_pct, 8.5);
+  assert.equal(okBearSwing.swing_plan.rsi4h_exhaust_exit_level, 65.0);
+  assert.equal(okBearSwing.swing_plan.stop_loss_usd, Math.round(62510 * 0.990));
+
+  // 9) 1H Long Washout: 5/6 derivatives clean on a red waterfall 1H bar -> capped at EARLY (waiting_price_turn: true)
   const washBase = {
     okx_ls_1h: 1.55,
     okx_funding_8h_pct: -0.005,
@@ -1308,7 +1370,7 @@ test('swing LTF bottom v1.15.0: konfirmasi rencana swing 14-30D & blokir pisau j
   assert.equal(waterfallWash.status, 'EARLY');
   assert.equal(waterfallWash.waiting_price_turn, true);
 
-  // 7) Once closed 1H prints Higher-Low + strong green close (>=55% range) + non-negative spot -> COMPLETE!
+  // 10) Once closed 1H prints Higher-Low + strong green close (>=55% range) + non-negative spot -> COMPLETE!
   const stabilizedWash = evaluateLongWashout({
     ...washBase,
     bin_recent_closed_1h: [
