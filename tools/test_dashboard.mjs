@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine } from '../btc_ltf_engine.mjs';
+import { evaluateBottomingProcess, evaluateLongWashout } from '../btc_ltf_alert.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
 import { hourlyCloses, raceFirst, sigma4hBar, sigmaFromHud, stats24h, touchPct } from '../app/js/ltf_core.js';
@@ -1206,4 +1207,72 @@ test('layar Notifikasi: lima tab, dan build memakai pengaturan alert yang sama',
   assert.deepEqual([...html.matchAll(/data-route="([a-z]+)"/g)].map(m => m[1]), ['ringkasan', 'derivatif', 'htf', 'ltf', 'notifikasi']);
   const workflow = readFileSync(join(ROOT, '.github/workflows/dashboard.yml'), 'utf8');
   assert.ok(workflow.includes('LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS') && workflow.includes('LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS'), 'build memakai pengaturan alert yang sama');
+});
+
+test('anti-dip LTF bottom v1.14.0: menahan sinyal saat arus spot masih negatif atau belum Higher-Low', () => {
+  const baseFloor8h = {
+    close_ms: NOW,
+    close_utc: new Date(NOW).toISOString(),
+    live_spot_usd: 44000,
+    range_7d: { hi: 50000, lo: 43200 },
+    range_14d: { hi: 52000, lo: 43200 },
+    bin_spot_delta_8h_z_min24h: -2.65,
+    cb_prem_bps: 0.4,
+    cb_prem_improve24h_bps: 6.2,
+    bin_4h_latest_bar: { o: 43500, h: 44100, l: 43450, c: 44000 },
+  };
+  // 1) Green 8H reflex bar while 8H spot delta z-score is still negative (-1.48) -> MUST NOT confirm!
+  const negSpot = evaluateBottomingProcess({
+    tf_bottom_8h: { ...baseFloor8h, bin_spot_delta_8h_z_latest: -1.48, higher_low_4h: true, last_4h_green_strong: true },
+  });
+  assert.equal(negSpot.stage, 'STAGE_2_BUILDING');
+  assert.equal(negSpot.path_b_panic_exhausted, false);
+
+  // 2) Spot turned positive (+0.22), but constituent 4H swept a new lower-low (higher_low_4h = false) -> MUST NOT confirm!
+  const noHl = evaluateBottomingProcess({
+    tf_bottom_8h: { ...baseFloor8h, bin_spot_delta_8h_z_latest: 0.22, higher_low_4h: false, last_4h_green_strong: true },
+  });
+  assert.equal(noHl.stage, 'STAGE_2_BUILDING');
+  assert.equal(noHl.path_b_panic_exhausted, false);
+
+  // 3) Both Higher-Low 4H AND non-negative spot turn (+0.22) + strong green 4H close -> CONFIRMED_PANIC_BOUNCE!
+  const okBottom = evaluateBottomingProcess({
+    tf_bottom_8h: { ...baseFloor8h, bin_spot_delta_8h_z_latest: 0.22, higher_low_4h: true, last_4h_green_strong: true },
+  });
+  assert.equal(okBottom.stage, 'CONFIRMED_PANIC_BOUNCE');
+  assert.equal(okBottom.path_b_panic_exhausted, true);
+
+  // 4) 1H Long Washout: 5/6 derivatives clean on a red waterfall 1H bar -> capped at EARLY (waiting_price_turn: true)
+  const washBase = {
+    okx_ls_1h: 1.55,
+    okx_funding_8h_pct: -0.005,
+    hl_funding_8h_pct: -0.004,
+    okx_oi_24h_chg_pct: -6.8,
+    okx_top_pos_ls_1h: 1.02,
+    cb_prem_bps: -0.4,
+    binance_spot_delta_1h_btc: 180,
+  };
+  const waterfallWash = evaluateLongWashout({
+    ...washBase,
+    binance_spot_delta_1h_btc: -90,
+    bin_recent_closed_1h: [
+      { o: 45200, h: 45300, l: 44700, c: 44800 },
+      { o: 44800, h: 44900, l: 44300, c: 44400 },
+      { o: 44400, h: 44450, l: 43800, c: 43900 }, // red lower-low waterfall bar
+    ],
+  });
+  assert.equal(waterfallWash.status, 'EARLY');
+  assert.equal(waterfallWash.waiting_price_turn, true);
+
+  // 5) Once closed 1H prints Higher-Low + strong green close (>=55% range) + non-negative spot -> COMPLETE!
+  const stabilizedWash = evaluateLongWashout({
+    ...washBase,
+    bin_recent_closed_1h: [
+      { o: 44800, h: 44900, l: 44300, c: 44400 },
+      { o: 44400, h: 44450, l: 43800, c: 43900 },
+      { o: 43900, h: 44350, l: 43880, c: 44300 }, // Higher-Low (43880 > 43800) + green close at 89% of range
+    ],
+  });
+  assert.equal(stabilizedWash.status, 'COMPLETE');
+  assert.equal(stabilizedWash.waiting_price_turn, false);
 });
