@@ -54,7 +54,7 @@ jobs:
           restore-keys: |
             ltf-alert-state-
 
-      - name: Run BTC 1H LTF Alert Engine v1.0.0
+      - name: Run BTC 1H LTF Alert Engine v1.16.1 (Adaptive Bull+Bear Swing)
         id: ltf_alert
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -76,9 +76,10 @@ jobs:
 
           # Write readable summary to GitHub Actions Step Summary
           {
-            echo "## BTC 1H LTF Hourly Check"
+            echo "## BTC 1H LTF Hourly Check (v$(jq -r '.version' ltf_alert_out.json))"
             echo "- **Bar:** $(jq -r '.decision_timestamp_wib' ltf_alert_out.json)"
             echo "- **Closed 1H / Live:** \$$(jq -r '.closed_1h_usd' ltf_alert_out.json) / \$$(jq -r '.live_spot_usd' ltf_alert_out.json)"
+            echo "- **Auto Swing Mode:** $(jq -r '.bottoming_process.swing_engine_mode' ltf_alert_out.json) (\`$(jq -r '.bottoming_process.stage' ltf_alert_out.json)\`)"
             echo "- **Alerts Fired:** ${ALERT_COUNT} (should_alert=${SHOULD_ALERT})"
             echo ""
             echo '```text'

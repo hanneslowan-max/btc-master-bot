@@ -64,10 +64,11 @@ jobs:
           fi
 
           LTF_OUT=$(node btc_ltf_engine.mjs --dry-run 2>&1 || true)
-          export LTF_OUT
+          ALERT_JSON=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || echo "{}")
+          export LTF_OUT ALERT_JSON
 
           python3 - <<'PY' > /tmp/msg.html
-          import json, os, re, urllib.request
+          import html, json, os, re, urllib.request
           from datetime import datetime, timezone, timedelta
 
           def get_json(url):
@@ -102,19 +103,27 @@ jobs:
           st4 = f"{st4_m.group(1)} ${st4_m.group(2)}" if st4_m else "N/A"
           st1 = f"{st1_m.group(1)} ${st1_m.group(2)}" if st1_m else "N/A"
 
-          ref = bn or okx or cb or 0
-          if ref <= 40833:
-              sc = "🔴 Jebol $40,833 -> Skenario A masuk zona $38k-$40k"
-          elif ref <= 42507:
-              sc = "🟠 Tembus $42,507 -> Skenario A Tahap 1 aktif (cek LTF bounce vs jebol)"
-          elif ref >= 46800:
-              sc = "🟡 Di atas $46,800 -> Waspada Skenario C (cek close 4H & CB prem)"
+          try:
+              aj = json.loads(os.environ.get("ALERT_JSON", "{}") or "{}")
+          except Exception:
+              aj = {}
+          bt = aj.get("bottoming_process") or {}
+          mode = bt.get("swing_engine_mode", "BEAR_SWING_MODE")
+          stage = bt.get("stage", "N/A")
+          mode_lbl = "🐻 BEAR SWING (7–14D Mean-Reversion)" if mode == "BEAR_SWING_MODE" else "🐂 BULL SWING (14–30D Trend-Riding)"
+          miss = "; ".join((bt.get("missing") or [])[:2])
+          sp = bt.get("swing_plan") or {}
+          if stage.startswith("CONFIRMED_"):
+              if mode == "BEAR_SWING_MODE":
+                  sw_txt = f"🟢 TERKONFIRMASI — Entry ~${sp.get('entry_usd', 0):,}, Stop ${sp.get('stop_loss_usd', 0):,}, TP +{sp.get('take_profit_pct', 8.5)}% / 4H RSI>=65"
+              else:
+                  sw_txt = f"🟢 TERKONFIRMASI — Entry ~${sp.get('entry_usd', 0):,}, Stop ${sp.get('stop_loss_usd', 0):,}, Trail 4H ST(10,3) stlh +7%"
           else:
-              sc = "⚪ Di antara $42,507 - $46,800 -> Pantau arah pasca-Ueda"
+              sw_txt = f"<code>{html.escape(stage)}</code>" + (f" (menunggu: {html.escape(miss)})" if miss else "")
 
           wib = (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%d %b %Y %H:%M WIB")
-          title = os.environ.get("TITLE", "Reminder Checkpoint BTC")
-          note = os.environ.get("NOTE", "")
+          title = html.escape(os.environ.get("TITLE", "Reminder Checkpoint BTC"))
+          note = html.escape(os.environ.get("NOTE", ""))
 
           bn_s = f"${bn:,.1f}" if bn else "N/A"
           okx_s = f"${okx:,.1f}" if okx else "N/A"
@@ -129,8 +138,9 @@ jobs:
               f"<b>LTF Snapshot:</b>\n"
               f"• MTF: <code>{mtf}</code>\n"
               f"• 4H ST: <code>{st4}</code> | 1H ST: <code>{st1}</code>\n\n"
-              f"<b>Posisi Skenario HTF:</b>\n"
-              f"{sc}\n\n"
+              f"<b>🧭 Radar Swing Bottom 8H (v{html.escape(str(aj.get('version', '1.16.1')))}):</b>\n"
+              f"• Mode Otomatis: <b>{mode_lbl}</b>\n"
+              f"• Status: {sw_txt}\n\n"
               f"👉 {note}"
           )
           print(msg)

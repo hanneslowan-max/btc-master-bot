@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.0.0
-// (Companion to btc_ltf_engine.mjs v1.1.0 — Event-Driven Zero-Spam Telegram HUD)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.16.1 (Adaptive Bull + Bear Dual-Regime Swing)
+// (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
 // Telegram alert when a real structural trigger fires (or when --force is set):
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.16.0';
+export const LTF_ALERT_VERSION = '1.16.1';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -2835,6 +2835,60 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   return { badge, livePx, happened, sr, reads, action };
 }
 
+export function formatSwingRadarTelegramLines(bt) {
+  if (!bt) return [];
+  const isBear = bt.swing_engine_mode === 'BEAR_SWING_MODE';
+  const sp = bt.swing_plan || null;
+  const r200Pct = bt.price_to_ema200d_ratio != null ? `${Math.round(bt.price_to_ema200d_ratio * 100)}% dr 200D EMA` : null;
+  const d50Min = bt.min_dist_ema50d_21d_pct != null ? `low 21D ${bt.min_dist_ema50d_21d_pct.toFixed(1)}% dr 50D EMA` : null;
+  const regimeCtx = isBear
+    ? (bt.macro_swing_regime === 'BEAR_ELASTIC_DISCOUNT_ACTIVE'
+        ? `Diskon Elastis Aktif${r200Pct ? ` (${r200Pct}${d50Min ? `, ${d50Min}` : ''})` : ''}`
+        : `Bear No-Man's-Land${r200Pct ? ` (${r200Pct})` : ''} — belum cukup diskon`)
+    : `Bull Golden / Di Atas 200D EMA${bt.ema200d_usd ? ` (${fmtUsd(bt.ema200d_usd)})` : ''}`;
+
+  const modeLine = isBear
+    ? `• Mode Otomatis: <b>🐻 BEAR SWING (7–14 Hari Mean-Reversion)</b> — ${escHtml(regimeCtx)}.`
+    : `• Mode Otomatis: <b>🐂 BULL SWING (14–30 Hari Trend-Riding)</b> — ${escHtml(regimeCtx)}.`;
+
+  const isConfirmed = bt.stage === 'CONFIRMED_INSTITUTIONAL' || bt.stage === 'CONFIRMED_PANIC_BOUNCE';
+  const effStage = isConfirmed ? bt.stage : (bt.live_preview_stage === 'STAGE_2_BUILDING' ? 'STAGE_2_BUILDING' : bt.stage);
+  const compactReason = s => escHtml(String(s || '').replace(/\s*\([^)]*\)/g, '').trim());
+
+  let statusLine = '';
+  let planLine = '';
+  if (isConfirmed) {
+    const subTag = isBear
+      ? (bt.bear_wave2_spring
+          ? `Wave-2 Bear Spring W1 ${fmtUsd(bt.bear_wave2_spring.w1_low_usd)} → W2 ${fmtUsd(bt.bear_wave2_spring.w2_low_usd)}`
+          : 'Wave-2 Bear Spring')
+      : (bt.stage === 'CONFIRMED_INSTITUTIONAL' ? 'Akumulasi Institusi' : 'Wyckoff / Kapitulasi Selesai');
+    statusLine = `• Status Sinyal: 🟢 <b>TERKONFIRMASI (${escHtml(subTag)})</b>`;
+    if (sp) {
+      planLine = isBear
+        ? `• Rencana Swing: Entry ~<b>${fmtUsd(sp.entry_usd)}</b> • Stop <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b> • <b>TP Penuh +${sp.take_profit_pct}% (${fmtUsd(sp.take_profit_usd)}${sp.ema20d_magnet_usd ? `, magnet 20D EMA ${fmtUsd(sp.ema20d_magnet_usd)}` : ''})</b> ATAU close <b>4H RSI &gt;= ${sp.rsi4h_exhaust_exit_level ?? 65}</b> (maks 14D).`
+        : `• Rencana Swing: Entry ~<b>${fmtUsd(sp.entry_usd)}</b> • Stop <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b> • Target Uji 21D <b>${fmtUsd(sp.initial_target_21d_high_usd)}</b> • Trailing <b>4H Supertrend(10,3)</b> stlh profit <b>&gt;= +7%</b> (maks 30D).`;
+    }
+  } else if (isBear && bt.macro_swing_regime === 'BEAR_NO_MANS_LAND_BLOCKED') {
+    statusLine = `• Status Sinyal: 🚫 <b>DITAHAN (Bear No-Man's-Land)</b> — rawan jebakan bull-trap, tunggu diskon &lt;= -14,5% di bawah 50D EMA.`;
+  } else if (effStage === 'STAGE_2_BUILDING') {
+    const missShort = (bt.missing || []).slice(0, 2).map(compactReason).filter(Boolean).join('; ');
+    statusLine = `• Status Sinyal: 🟡 <b>TAHAP AWAL TERBENTUK</b>${missShort ? ` — menunggu: ${missShort}.` : ' — menunggu konfirmasi close 8H.'}`;
+  } else if (effStage === 'STAGE_1_FALLING_KNIFE') {
+    const missShort = (bt.missing || []).slice(0, 2).map(compactReason).filter(Boolean).join('; ');
+    statusLine = `• Status Sinyal: 🔴 <b>BELUM AMAN (Pisau Jatuh)</b>${missShort ? ` — menunggu: ${missShort}.` : ' — belum ada konfirmasi pembalikan.'}`;
+  } else {
+    statusLine = `• Status Sinyal: ⚪ <b>SIAGA</b> — harga belum berada di lantai diskon swing 21 hari.`;
+  }
+
+  return [
+    `<b>🧭 Radar Swing Bottom 8H (Auto Bull/Bear):</b>`,
+    modeLine,
+    statusLine,
+    ...(planLine ? [planLine] : []),
+  ];
+}
+
 export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, bars4h = null }) {
   const wash = evaluateLongWashout(micro);
   const shortWash = evaluateShortWashout(micro, eng);
@@ -2859,6 +2913,8 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
     chopLines.push(`• Range 1H (48H): <b>${fmtUsd(c1.range_low_usd)}–${fmtUsd(c1.range_high_usd)}</b> (24H: Naik <b>${c1.d1_prob_break_up_pct}%</b> | Turun <b>${c1.d1_prob_break_dn_pct}%</b> | Bertahan <b>${c1.d1_prob_stay_inside_pct}%</b>).`);
   }
 
+  const swingRadarLines = formatSwingRadarTelegramLines(bottom);
+
   const lines = [
     header,
     `🕒 <code>${escHtml(toWibShort(eng.decision_timestamp_utc))}</code>`,
@@ -2869,6 +2925,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
     `<b>📍 Support &amp; Resistance:</b>`,
     `• Support: ${nar.sr.support_line}`,
     `• Resistance: ${nar.sr.resistance_line}`,
+    ...(swingRadarLines.length ? ['', ...swingRadarLines] : []),
     '',
     `<b>🧠 Bacaan jeroan saat ini:</b>`,
     ...nar.reads.map(r => `• ${r}`),

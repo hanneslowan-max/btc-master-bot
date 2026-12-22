@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Run BTC Master Command Engine v2.9 + Log L9 Paper Journal
+      - name: Run BTC Master Command Engine v2.10.0 + Log L9 Paper Journal
         id: run_engine
         env:
           CAPITAL: ${{ vars.CAPITAL || '10000' }}

@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine } from '../btc_ltf_engine.mjs';
-import { evaluateBottomingProcess, evaluateLongWashout } from '../btc_ltf_alert.mjs';
+import { evaluateBottomingProcess, evaluateLongWashout, formatSwingRadarTelegramLines } from '../btc_ltf_alert.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
 import { hourlyCloses, raceFirst, sigma4hBar, sigmaFromHud, stats24h, touchPct } from '../app/js/ltf_core.js';
@@ -1347,6 +1347,14 @@ test('adaptive LTF swing bottom v1.16.0: otomatis switch BULL_SWING_MODE (14-30D
   assert.equal(okBearSwing.swing_plan.take_profit_pct, 8.5);
   assert.equal(okBearSwing.swing_plan.rsi4h_exhaust_exit_level, 65.0);
   assert.equal(okBearSwing.swing_plan.stop_loss_usd, Math.round(62510 * 0.990));
+
+  // Telegram Auto-Regime Swing Radar lines cover Bull Confirmed, Bear Blocked, and Bear Confirmed
+  const tgBull = formatSwingRadarTelegramLines(okSwing).join('\n');
+  assert.ok(tgBull.includes('BULL SWING (14–30 Hari Trend-Riding)') && tgBull.includes('TERKONFIRMASI') && tgBull.includes('4H Supertrend(10,3)'));
+  const tgBearBlock = formatSwingRadarTelegramLines(bearTrap).join('\n');
+  assert.ok(tgBearBlock.includes('BEAR SWING') && tgBearBlock.includes("DITAHAN (Bear No-Man's-Land)"));
+  const tgBearOk = formatSwingRadarTelegramLines(okBearSwing).join('\n');
+  assert.ok(tgBearOk.includes('BEAR SWING (7–14 Hari Mean-Reversion)') && tgBearOk.includes('TP Penuh +8.5%') && tgBearOk.includes('4H RSI &gt;= 65'));
 
   // 9) 1H Long Washout: 5/6 derivatives clean on a red waterfall 1H bar -> capped at EARLY (waiting_price_turn: true)
   const washBase = {
