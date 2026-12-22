@@ -4,15 +4,15 @@ import { card, chip, kv, table, tile, empty } from '../ui.js';
 import { mountChart, sparkline } from '../charts.js';
 import { usd, pct, num, signed, usdMillions, wibDateTime, wibShort, dateId } from '../format.js';
 import * as L from '../labels.js';
-import { htfModel, ltfModel, priceNow } from '../store.js';
+import { htfModel, ltfModel, scalpModel, priceNow } from '../store.js';
 
 export function viewRingkasan() {
-  const htf = htfModel(), ltf = ltfModel();
+  const htf = htfModel(), ltf = ltfModel(), scalp = scalpModel();
   return [
     h('div', { class: 'page-head' }, h('h1', null, 'Ringkasan pasar BTC'),
-      h('p', { class: 'sub' }, 'Harga bergerak langsung. Engine LTF dihitung ulang di perangkat ini, engine HTF dari snapshot server.')),
+      h('p', { class: 'sub' }, 'Harga bergerak langsung. Engine LTF & Scalp (15m) dihitung langsung di perangkat ini, engine HTF dari snapshot server.')),
     h('div', { class: 'row' }, heroCard(ltf)),
-    h('div', { class: 'row' }, htfVerdict(htf), ltfVerdict(ltf)),
+    h('div', { class: 'row' }, htfVerdict(htf), ltfVerdict(ltf), scalpVerdict(scalp)),
     htf ? tiles(htf.data) : null,
     h('div', { class: 'row' }, levelsCard(htf, ltf)),
   ];
@@ -95,6 +95,34 @@ function ltfVerdict(ltf) {
         ['Sinyal entry LTF', 'Tidak ada', 'diblokir permanen'],
       ]),
       h('a', { class: 'more', href: '#/ltf' }, 'Buka Engine LTF'),
+    ],
+  });
+}
+
+function scalpVerdict(scalp) {
+  if (!scalp) return card({ title: 'Engine Scalp', sub: 'Trigger 15m · Anchor 1H / 4H', body: [empty('Data Engine Scalp (15m) sedang dimuat…')] });
+  const d = scalp.data, rd = d.readiness || {}, m = d.metrics_15m || {}, tp = d.trade_plan;
+  const badge = d.signal === 'A_PLUS_LONG' ? ['good', 'SINYAL A+ LONG']
+    : d.signal === 'A_PLUS_SHORT' ? ['critical', 'SINYAL A+ SHORT']
+    : d.signal === 'WATCH_LONG_BUILDING' ? ['warning', `Siaga LONG ${rd.long_score}/6`]
+    : d.signal === 'WATCH_SHORT_BUILDING' ? ['warning', `Siaga SHORT ${rd.short_score}/6`]
+    : ['neutral', 'Menunggu A+'];
+  const headline = tp
+    ? `${tp.direction} di ${usd(tp.entry_usd)} · SL ${usd(tp.stop_loss_usd)} · TP ${usd(tp.take_profit_usd)}`
+    : 'Belum ada sinyal eksekusi 6/6 (menunggu dislokasi ±2,45% vs 1H EMA20).';
+  return card({
+    title: 'Engine Scalp',
+    sub: `2 arah 15m · bar ${wibDateTime(d.decision_timestamp_utc)}`,
+    aside: chip(badge[0], badge[1]),
+    body: [
+      h('p', { class: 'verdict' }, headline),
+      kv([
+        ['Jarak vs 1H EMA20', pct(m.stretch_1h_ema20_pct, 2), `1H EMA20 ${usd(d.regime_context?.ema20_1h_usd)}`],
+        ['Kesiapan LONG', `${rd.long_score ?? 0}/6`, `pemicu <= ${usd(rd.long_trigger_zone_usd)}`],
+        ['Kesiapan SHORT', `${rd.short_score ?? 0}/6`, rd.short_trigger_zone_usd ? `pemicu >= ${usd(rd.short_trigger_zone_usd)}` : 'diblokir 4H UP'],
+        ['SpotΔ 15m / Vol', `${signed(m.spot_delta_15m_z24h, 2, 'σ')} · ${num(m.vol_ratio_15m_vs_24h, 2)}x`],
+      ]),
+      h('a', { class: 'more', href: '#/scalp' }, 'Buka Engine Scalp'),
     ],
   });
 }

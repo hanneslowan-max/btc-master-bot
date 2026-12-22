@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine, loadLtfFeeds } from '../btc_ltf_engine.mjs';
+import { evaluateScalpSetup, loadScalpFeeds } from '../btc_scalp_engine.mjs';
 import { hourlyCloses, sigma4hBar, sigmaFromHud, stats24h } from '../app/js/ltf_core.js';
 import { evaluateHourlyAlerts, fetchMicrostructure } from '../btc_ltf_alert.mjs';
 import { EXCHANGES, totals } from '../app/js/derivs_core.js';
@@ -278,13 +279,24 @@ function orPrevious(name, err, prevBlock) {
   return { ok: false, fresh: false, error: errText(err), data: null };
 }
 
+async function buildScalp() {
+  const feeds = await loadScalpFeeds({ offline: args['ltf-local'] === 'true' });
+  const out = evaluateScalpSetup({
+    bars15m: feeds.bars15m,
+    bars4h: feeds.bars4h,
+    micro: feeds.micro,
+    liveSpotUsd: feeds.live_spot_usd,
+  });
+  return { ok: true, fresh: true, error: null, source: feeds.source, data: out };
+}
+
 // Returns { snap, briefs }: the two files under data/.
 export async function buildSnapshot({ prev = null, prevBriefs = null, skipHtf = false, watchLevels = [], cooldownHours = 6 } = {}) {
   const snap = {
     schema: SNAPSHOT_SCHEMA,
     built_at_utc: iso(Date.now()),
     build: { commit: (process.env.GITHUB_SHA || '').slice(0, 7) || null, run_id: process.env.GITHUB_RUN_ID || null },
-    htf: null, ltf: null, price: null, derivs: null, micro: null,
+    htf: null, ltf: null, scalp: null, price: null, derivs: null, micro: null,
     journal: readJournal(JOURNAL),
   };
 
@@ -295,6 +307,12 @@ export async function buildSnapshot({ prev = null, prevBriefs = null, skipHtf = 
   } catch (e) {
     snap.ltf = orPrevious('LTF engine', e, prev?.ltf);
     snap.price = prev?.price ?? null;
+  }
+
+  try {
+    snap.scalp = await buildScalp();
+  } catch (e) {
+    snap.scalp = orPrevious('Scalp engine', e, prev?.scalp);
   }
 
   try { snap.derivs = await buildDerivs(prev?.derivs); }
@@ -350,9 +368,10 @@ export function assembleSite(outDir) {
   cpSync(join(ROOT, 'app'), outDir, { recursive: true });
   rmSync(join(outDir, 'package.json'), { force: true }); // only tells Node that app/js is ESM; not part of the site
 
-  // The browser runs these exact files (byte-identical) for the live LTF panel.
+  // The browser runs these exact files (byte-identical) for the live LTF and Scalp panels.
   mkdirSync(join(outDir, 'engine', 'lib'), { recursive: true });
   copyFileSync(join(ROOT, 'btc_ltf_engine.mjs'), join(outDir, 'engine', 'btc_ltf_engine.mjs'));
+  copyFileSync(join(ROOT, 'btc_scalp_engine.mjs'), join(outDir, 'engine', 'btc_scalp_engine.mjs'));
   copyFileSync(join(ROOT, 'lib', 'quant_core.mjs'), join(outDir, 'engine', 'lib', 'quant_core.mjs'));
   writeFileSync(join(outDir, '.nojekyll'), '');
 

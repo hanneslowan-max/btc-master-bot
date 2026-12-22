@@ -5,19 +5,22 @@ import { usd, pct, wibDateTime, wibTime, ageHours, tabTitle } from './format.js'
 import { state, ltfModel, priceNow } from './store.js';
 import { createTicker } from './live_price.js';
 import { computeLtfLive, loadEngine } from './ltf_live.js';
+import { computeScalpLive } from './scalp_live.js';
 import { refreshDerivs, CURRENT_EVERY_MS } from './derivs_live.js';
 import { refreshNotif } from './notif_live.js';
 import { viewRingkasan } from './views/ringkasan.js';
 import { viewDerivatif } from './views/derivatif.js';
 import { viewHtf } from './views/htf.js';
 import { viewLtf } from './views/ltf.js';
+import { viewScalp } from './views/scalp.js';
 import { viewNotifikasi } from './views/notifikasi.js';
 
-const ROUTES = { ringkasan: viewRingkasan, derivatif: viewDerivatif, htf: viewHtf, ltf: viewLtf, notifikasi: viewNotifikasi };
-const TITLES = { ringkasan: 'Ringkasan', derivatif: 'Derivatif', htf: 'Engine HTF', ltf: 'Engine LTF', notifikasi: 'Notifikasi' };
+const ROUTES = { ringkasan: viewRingkasan, derivatif: viewDerivatif, htf: viewHtf, ltf: viewLtf, scalp: viewScalp, notifikasi: viewNotifikasi };
+const TITLES = { ringkasan: 'Ringkasan', derivatif: 'Derivatif', htf: 'Engine HTF', ltf: 'Engine LTF', scalp: 'Engine Scalp', notifikasi: 'Notifikasi' };
 const SNAPSHOT_URL = 'data/snapshot.json';
 const SNAPSHOT_EVERY_MS = 10 * 60000;
 const HALF_HOUR = 30 * 60000;
+const QUARTER_HOUR = 15 * 60000;
 
 // A desktop browser shows the page title on its tab, so the price stays readable there while
 // another tab is in front: on desktops the price feed keeps running in the background.
@@ -132,6 +135,23 @@ async function refreshLtfLive() {
   }
 }
 
+let scalpBusy = false, scalpAt = 0;
+async function refreshScalpLive() {
+  if (scalpBusy || document.hidden) return;
+  scalpBusy = true; state.scalpLiveStatus = 'loading';
+  if (state.route === 'scalp') render();
+  try {
+    state.scalpLive = await computeScalpLive();
+    state.scalpLiveStatus = 'ok'; state.scalpLiveError = null; scalpAt = Date.now();
+  } catch (err) {
+    state.scalpLiveStatus = 'error'; state.scalpLiveError = String(err?.message || err);
+  } finally {
+    scalpBusy = false;
+    render();
+  }
+}
+document.addEventListener('app:refresh-scalp', () => refreshScalpLive());
+
 // ---------- Live price (throttled to one repaint a second) ----------
 let lastPaint = 0;
 const ticker = createTicker(
@@ -166,8 +186,9 @@ async function tickNotif(force = false) {
 document.addEventListener('app:refresh-notif', () => tickNotif(true));
 
 // ---------- Timers: everything stops while the page is hidden ----------
-let snapTimer = null, ltfTimer = null;
+let snapTimer = null, ltfTimer = null, scalpTimer = null;
 const lastHalfHour = () => Math.floor(Date.now() / HALF_HOUR) * HALF_HOUR;
+const lastQuarterHour = () => Math.floor(Date.now() / QUARTER_HOUR) * QUARTER_HOUR;
 
 function scheduleLtf() {
   clearTimeout(ltfTimer);
@@ -175,21 +196,29 @@ function scheduleLtf() {
   ltfTimer = setTimeout(() => { refreshLtfLive(); scheduleLtf(); }, lastHalfHour() + HALF_HOUR + 25000 - Date.now());
 }
 
+function scheduleScalp() {
+  clearTimeout(scalpTimer);
+  // Refresh 20s after each 15m candle close (:00, :15, :30, :45).
+  scalpTimer = setTimeout(() => { refreshScalpLive(); scheduleScalp(); }, lastQuarterHour() + QUARTER_HOUR + 20000 - Date.now());
+}
+
 function wake() {
   ticker.start();
   paintLive(); paintTitle(true);
   if (Date.now() - snapAt > SNAPSHOT_EVERY_MS / 2) loadSnapshot();
   if (ltfAt < lastHalfHour() + 25000) refreshLtfLive();
+  if (scalpAt < lastQuarterHour() + 20000) refreshScalpLive();
   clearInterval(snapTimer);
   snapTimer = setInterval(loadSnapshot, SNAPSHOT_EVERY_MS);
   scheduleLtf();
+  scheduleScalp();
   scheduleDerivs();
   tickNotif();
 }
 
 function sleep() {
   if (!PRICE_IN_BACKGROUND) ticker.stop();
-  clearInterval(snapTimer); clearTimeout(ltfTimer);
+  clearInterval(snapTimer); clearTimeout(ltfTimer); clearTimeout(scalpTimer);
   clearInterval(derivsTimer); derivsTimer = null;
 }
 
@@ -203,6 +232,7 @@ function readRoute() {
 window.addEventListener('hashchange', () => {
   state.route = readRoute();
   render();
+  if (state.route === 'scalp' && scalpAt < lastQuarterHour() + 20000) refreshScalpLive();
   scheduleDerivs();
   tickNotif();
   window.scrollTo(0, 0);

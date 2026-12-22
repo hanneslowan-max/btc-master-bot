@@ -24,13 +24,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine } from '../btc_ltf_engine.mjs';
 import { evaluateBottomingProcess, evaluateLongWashout, formatSwingRadarTelegramLines } from '../btc_ltf_alert.mjs';
+import { evaluateScalpSetup, buildScalpTelegramHtml } from '../btc_scalp_engine.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
 import { hourlyCloses, raceFirst, sigma4hBar, sigmaFromHud, stats24h, touchPct } from '../app/js/ltf_core.js';
 import { BRIEFS_SCHEMA, SNAPSHOT_SCHEMA, advanceBriefs, assembleSite, parseWatchLevels, publicHtf, readJournal } from './build_dashboard.mjs';
 import * as D from '../app/js/derivs_core.js';
 import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
-import { state, derivsModel, factsNow } from '../app/js/store.js';
+import { state, derivsModel, factsNow, scalpModel } from '../app/js/store.js';
 import * as B from '../app/js/brief_core.js';
 import { premium } from '../app/js/notif_live.js';
 
@@ -276,15 +277,16 @@ test('situs dirakit lengkap dan service worker distempel', () => {
   try {
     const first = assembleSite(dir);
     const files = listAll(dir);
-    for (const need of ['index.html', 'styles.css', 'sw.js', 'manifest.webmanifest', '.nojekyll', 'js/main.js', 'engine/btc_ltf_engine.mjs', 'engine/lib/quant_core.mjs', 'icons/icon-192.png', 'icons/icon-512.png']) {
+    for (const need of ['index.html', 'styles.css', 'sw.js', 'manifest.webmanifest', '.nojekyll', 'js/main.js', 'engine/btc_ltf_engine.mjs', 'engine/btc_scalp_engine.mjs', 'engine/lib/quant_core.mjs', 'icons/icon-192.png', 'icons/icon-512.png']) {
       assert.ok(files.includes(need), `${need} ada di situs`);
     }
     assert.ok(!files.includes('package.json'), 'package.json tidak ikut ke situs');
     // The only data file that ships with the app itself is the hand-edited calendar.
     assert.deepEqual(files.filter(f => f.startsWith('data/')), ['data/calendar.json']);
 
-    // The browser runs the very same engine bytes as the Telegram bot.
+    // The browser runs the very same engine bytes as the Telegram bots.
     assert.ok(readFileSync(join(dir, 'engine/btc_ltf_engine.mjs')).equals(readFileSync(join(ROOT, 'btc_ltf_engine.mjs'))));
+    assert.ok(readFileSync(join(dir, 'engine/btc_scalp_engine.mjs')).equals(readFileSync(join(ROOT, 'btc_scalp_engine.mjs'))));
     assert.ok(readFileSync(join(dir, 'engine/lib/quant_core.mjs')).equals(readFileSync(join(ROOT, 'lib/quant_core.mjs'))));
 
     const sw = readFileSync(join(dir, 'sw.js'), 'utf8');
@@ -295,7 +297,7 @@ test('situs dirakit lengkap dan service worker distempel', () => {
     for (const f of precache.slice(1)) assert.ok(existsSync(join(dir, f)), `${f} di daftar cache benar-benar ada`);
     assert.ok(!precache.includes('sw.js'));
     assert.ok(!precache.some(f => f.startsWith('data/')), 'data selalu diambil dari jaringan dulu, tidak ikut cache aplikasi');
-    for (const f of ['index.html', 'styles.css', 'js/main.js', 'engine/btc_ltf_engine.mjs', 'shims/node-fs.js']) assert.ok(precache.includes(f), `${f} ikut di-cache`);
+    for (const f of ['index.html', 'styles.css', 'js/main.js', 'engine/btc_ltf_engine.mjs', 'engine/btc_scalp_engine.mjs', 'shims/node-fs.js']) assert.ok(precache.includes(f), `${f} ikut di-cache`);
 
     // Same sources -> same id, so an hourly data deploy does not make phones re-download the app.
     assert.equal(assembleSite(dir).buildId, first.buildId);
@@ -306,7 +308,7 @@ test('semua impor node: di file engine punya pengganti di browser', async () => 
   const html = readFileSync(join(ROOT, 'app/index.html'), 'utf8');
   const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(html)[1]).imports;
   const needs = new Map(); // specifier -> Set of imported names ('default' included)
-  for (const file of ['btc_ltf_engine.mjs', 'lib/quant_core.mjs']) {
+  for (const file of ['btc_ltf_engine.mjs', 'btc_scalp_engine.mjs', 'lib/quant_core.mjs']) {
     const src = readFileSync(join(ROOT, file), 'utf8');
     assert.ok(!/\bimport\s*\(\s*['"]node:/.test(src), `${file}: impor dinamis node: tidak didukung di browser`);
     for (const m of src.matchAll(/^import\s+(.+?)\s+from\s+['"]([^'"]+)['"]/gm)) {
@@ -1202,9 +1204,9 @@ test('premium Coinbase dan umur data di layar Notifikasi', () => {
   } finally { Object.assign(state, before); }
 });
 
-test('layar Notifikasi: lima tab, dan build memakai pengaturan alert yang sama', () => {
+test('layar navigasi: enam tab termasuk Engine Scalp, dan build memakai pengaturan alert yang sama', () => {
   const html = readFileSync(join(ROOT, 'app/index.html'), 'utf8');
-  assert.deepEqual([...html.matchAll(/data-route="([a-z]+)"/g)].map(m => m[1]), ['ringkasan', 'derivatif', 'htf', 'ltf', 'notifikasi']);
+  assert.deepEqual([...html.matchAll(/data-route="([a-z]+)"/g)].map(m => m[1]), ['ringkasan', 'derivatif', 'htf', 'ltf', 'scalp', 'notifikasi']);
   const workflow = readFileSync(join(ROOT, '.github/workflows/dashboard.yml'), 'utf8');
   assert.ok(workflow.includes('LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS') && workflow.includes('LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS'), 'build memakai pengaturan alert yang sama');
 });
@@ -1389,4 +1391,122 @@ test('adaptive LTF swing bottom v1.16.0: otomatis switch BULL_SWING_MODE (14-30D
   });
   assert.equal(stabilizedWash.status, 'COMPLETE');
   assert.equal(stabilizedWash.waiting_price_turn, false);
+});
+
+test('15m Scalp Engine v1.0.0: A_PLUS_LONG, A_PLUS_SHORT, proteksi 4H ST & anti-short-squeeze, serta scalpModel()', () => {
+  const T0 = Date.UTC(2026, 5, 1, 0, 0, 0);
+
+  // 1) Neutral Chop -> WAIT_NO_SETUP, trade_plan === null
+  const chop15 = Array.from({ length: 240 }, (_, k) => {
+    const px = 60000 + Math.sin(k * 0.2) * 80;
+    return { t: T0 + k * M15, o: px - 10, h: px + 35, l: px - 35, c: px, v: 100, delta: (k % 2 ? 4 : -4) };
+  });
+  const chop4h = Array.from({ length: 60 }, (_, k) => {
+    const px = 60000 + k * 25;
+    return { t: T0 - (60 - k) * H4, o: px - 40, h: px + 80, l: px - 80, c: px, v: 1500, delta: 20 };
+  });
+  const neutral = evaluateScalpSetup({ bars15m: chop15, bars4h: chop4h, liveSpotUsd: 60000 });
+  assert.equal(neutral.signal, 'WAIT_NO_SETUP');
+  assert.equal(neutral.direction, 'FLAT');
+  assert.equal(neutral.trade_plan, null);
+  const neutralHtml = buildScalpTelegramHtml(neutral, { isManualForce: true });
+  assert.ok(neutralHtml.includes('RADAR SCALP BTC 15m (CEK MANUAL)') && neutralHtml.includes('BELUM ADA SETUP A+'));
+
+  // 2) A_PLUS_LONG (LONG_LIQ_SNAP 6/6):
+  //    <= -2.45% below 1H EMA20 + 90m climax (RSI15 <= 22, SpotDelta z <= -2.2, Vol >= 2.5x)
+  //    + Higher-Low green absorption close (>= 60% range, SpotDelta z >= +0.35)
+  const long15 = Array.from({ length: 240 }, (_, k) => {
+    const t = T0 + k * M15;
+    if (k < 224) return { t, o: 60000, h: 60060, l: 59940, c: 60000, v: 100, delta: (k % 2 ? 6 : -6) };
+    if (k < 238) {
+      // Smooth waterfall from 60,000 down to 57,400
+      const step = k - 223;
+      const o = 60000 - (step - 1) * 180;
+      const c = 60000 - step * 180;
+      return { t, o, h: o + 20, l: c - 40, c, v: 180, delta: -35 };
+    }
+    if (k === 238) {
+      // Climax panic dump bar: massive volume (480 >= 2.5x), deep negative spot delta (-260), panic wick low 56,600
+      return { t, o: 57480, h: 57500, l: 56600, c: 56850, v: 480, delta: -260 };
+    }
+    // Bar 239 (trigger bar): Higher-Low (56,780 > 56,600), strong green close (57,180 -> closePos 83%), positive spot delta (+95)
+    return { t, o: 56850, h: 57260, l: 56780, c: 57180, v: 260, delta: 95 };
+  });
+  const longEv = evaluateScalpSetup({
+    bars15m: long15,
+    bars4h: chop4h,
+    micro: { cb_prem_4h_bps: 0.8, cb_prem_improve12h_bps: 5.2, fund_max16h_8h_pct: 0.0035, fund_min16h_8h_pct: 0.001 },
+    liveSpotUsd: 57180,
+  });
+  assert.equal(longEv.signal, 'A_PLUS_LONG');
+  assert.equal(longEv.direction, 'LONG');
+  assert.equal(longEv.playbook, 'LONG_LIQ_SNAP');
+  assert.equal(longEv.readiness.long_score, 6);
+  assert.ok(longEv.trade_plan && longEv.trade_plan.stop_loss_usd < longEv.trade_plan.entry_usd && longEv.trade_plan.take_profit_usd > longEv.trade_plan.entry_usd);
+  const longHtml = buildScalpTelegramHtml(longEv);
+  assert.ok(longHtml.includes('SINYAL SCALP A+ LONG (15m)') && longHtml.includes('6/6 Lulus'));
+
+  // 3) A_PLUS_SHORT (SHORT_OFFSHORE_FADE 6/6):
+  //    4H Supertrend DOWN + 24H Offshore Rally >= +2.8% & 1H RSI >= 58 + US Coinbase Selling <= -2.4 bps
+  //    + Anti-Short-Squeeze Funding >= -0.0025% + Lower-High 15m breakdown < 15m EMA20 with negative SpotDelta
+  const bear4h = Array.from({ length: 80 }, (_, k) => {
+    const o = 70000 - k * 320;
+    const c = o - 260;
+    return { t: T0 - (80 - k) * H4, o, h: o + 60, l: c - 80, c, v: 2200, delta: -120 };
+  });
+  const short15 = Array.from({ length: 240 }, (_, k) => {
+    const t = T0 + k * M15;
+    if (k < 180) return { t, o: 45000, h: 45050, l: 44950, c: 45000, v: 100, delta: (k % 2 ? 8 : -8) };
+    if (k < 238) {
+      // Steady offshore perp squeeze from 45,000 up to 47,320 (+5.1% over 24H, 1H RSI > 65)
+      const step = k - 179;
+      const o = 45000 + (step - 1) * 40;
+      const c = 45000 + step * 40;
+      return { t, o, h: c + 25, l: o - 15, c, v: 130, delta: 14 };
+    }
+    if (k === 238) {
+      // Local blow-off high at 47,550, still closing above 15m EMA20
+      return { t, o: 47320, h: 47550, l: 47280, c: 47380, v: 190, delta: 10 };
+    }
+    // Bar 239: Lower-High (47,390 < 47,550), sharp red breakdown below 15m EMA20 (closes at 46,820), negative spot delta (-65)
+    return { t, o: 47360, h: 47390, l: 46780, c: 46820, v: 240, delta: -65 };
+  });
+  const shortMicro = { cb_prem_4h_bps: -4.8, cb_prem_improve12h_bps: 0.5, fund_min16h_8h_pct: 0.0020, fund_max16h_8h_pct: 0.0085 };
+  const shortEv = evaluateScalpSetup({ bars15m: short15, bars4h: bear4h, micro: shortMicro, liveSpotUsd: 46820 });
+  assert.equal(shortEv.signal, 'A_PLUS_SHORT');
+  assert.equal(shortEv.direction, 'SHORT');
+  assert.equal(shortEv.playbook, 'SHORT_OFFSHORE_FADE');
+  assert.equal(shortEv.readiness.short_score, 6);
+  assert.ok(shortEv.trade_plan && shortEv.trade_plan.stop_loss_usd > shortEv.trade_plan.entry_usd && shortEv.trade_plan.take_profit_usd < shortEv.trade_plan.entry_usd);
+  const shortHtml = buildScalpTelegramHtml(shortEv);
+  assert.ok(shortHtml.includes('SINYAL SCALP A+ SHORT (15m)') && shortHtml.includes('6/6 Lulus'));
+
+  // 4) Guard A: Same overextended short setup MUST BE BLOCKED if 4H Supertrend is UP!
+  const blockedBy4hUp = evaluateScalpSetup({ bars15m: short15, bars4h: chop4h, micro: shortMicro, liveSpotUsd: 46820 });
+  assert.equal(blockedBy4hUp.regime_context.htf_4h_supertrend, 'UP');
+  assert.notEqual(blockedBy4hUp.signal, 'A_PLUS_SHORT');
+  assert.equal(blockedBy4hUp.trade_plan, null);
+
+  // 5) Guard B: Same short setup MUST BE BLOCKED if Perp Funding is deeply negative (< -0.0025% short-squeeze fuel!)
+  const blockedByNegFund = evaluateScalpSetup({
+    bars15m: short15,
+    bars4h: bear4h,
+    micro: { ...shortMicro, fund_min16h_8h_pct: -0.0065 },
+    liveSpotUsd: 46820,
+  });
+  assert.notEqual(blockedByNegFund.signal, 'A_PLUS_SHORT');
+  assert.equal(blockedByNegFund.trade_plan, null);
+
+  // 6) scalpModel() prefers live browser run when >= snapshot timestamp, falls back to snapshot otherwise
+  const prevSnap = state.snap, prevLive = state.scalpLive;
+  try {
+    state.snap = { scalp: { ok: true, fresh: true, source: 'snap_src', data: neutral } };
+    state.scalpLive = null;
+    assert.deepEqual([scalpModel().origin, scalpModel().data.signal], ['snapshot', 'WAIT_NO_SETUP']);
+    state.scalpLive = { out: longEv, source: 'browser_live', at: Date.now() };
+    assert.deepEqual([scalpModel().origin, scalpModel().data.signal], ['live', 'A_PLUS_LONG']);
+  } finally {
+    state.snap = prevSnap;
+    state.scalpLive = prevLive;
+  }
 });

@@ -10,6 +10,9 @@ export const state = {
   ltfLive: null,         // { out, sigma, hourly, stats, source, at } computed in the browser
   ltfLiveStatus: 'idle', // idle | loading | ok | error
   ltfLiveError: null,
+  scalpLive: null,         // { out, source, at } computed in the browser every 15m
+  scalpLiveStatus: 'idle', // idle | loading | ok | error
+  scalpLiveError: null,
   engine: null,          // LTF engine functions once imported in the browser
   ticker: null,          // { price, change_pct, high, low, src, ts } from the live price feed
   tickerStatus: 'off',   // off | connecting | live | polling | down
@@ -34,6 +37,19 @@ export function ltfModel() {
   if (blk?.data) {
     const price = state.snap.price || {};
     return { data: blk.data, sigma: blk.sigma_4h_bar ?? null, sigmaExact: !!blk.sigma_exact, hourly: price.hourly, stats: price.stats_24h, origin: 'snapshot', source: price.source, fresh: blk.fresh !== false };
+  }
+  return null;
+}
+
+// 15m Scalp read model: prefers browser's live evaluation when >= server snapshot timestamp.
+export function scalpModel() {
+  const blk = state.snap?.scalp, live = state.scalpLive;
+  const snapT = blk?.data ? Date.parse(blk.data.decision_timestamp_utc) : -Infinity;
+  if (live && Date.parse(live.out.decision_timestamp_utc) >= snapT) {
+    return { data: live.out, origin: 'live', source: live.source, fresh: true };
+  }
+  if (blk?.data) {
+    return { data: blk.data, origin: 'snapshot', source: blk.source ?? null, fresh: blk.fresh !== false };
   }
   return null;
 }

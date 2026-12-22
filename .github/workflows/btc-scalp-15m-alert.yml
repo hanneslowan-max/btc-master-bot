@@ -1,0 +1,97 @@
+name: btc-scalp-15m-alert
+
+# Event-driven 15m Two-Way Scalp Engine Alert Bot (Zero-Spam Telegram Push)
+# Runs 2 minutes after every 15m UTC candle close (:02, :17, :32, :47) on this
+# PUBLIC runner repo (unlimited free GitHub Actions minutes).
+# 100% isolated from btc-master-bot.yml, btc-ltf-1h-alert.yml, and dashboard.yml.
+# Stays 100% silent during chop and ONLY pushes to Telegram when a closed 15m bar
+# achieves 6/6 A_PLUS_LONG or A_PLUS_SHORT (or on manual workflow_dispatch).
+on:
+  schedule:
+    - cron: '2,17,32,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      force_notify:
+        description: 'Kirim status Radar Scalp 15m ke Telegram walau belum ada setup 6/6 (A+)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btc-scalp-15m-alert
+  cancel-in-progress: false
+
+jobs:
+  scalp-15m-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Restore 15m scalp anti-spam cooldown state
+        uses: actions/cache/restore@v4
+        with:
+          path: scalp_alert_state.json
+          key: scalp-alert-state-${{ github.run_id }}
+          restore-keys: |
+            scalp-alert-state-
+
+      - name: Run BTC 15m + 1H/4H Scalp Engine v1.0.0
+        id: scalp_alert
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FORCE: ${{ inputs.force_notify }}
+          SCALP_COOLDOWN_HOURS: ${{ vars.SCALP_COOLDOWN_HOURS || '4' }}
+        run: |
+          FORCE_FLAG=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_FORCE" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          node btc_scalp_engine.mjs ${FORCE_FLAG} --json --state-file=scalp_alert_state.json > scalp_alert_out.json
+          SHOULD_ALERT=$(jq -r '.should_alert' scalp_alert_out.json)
+          SIGNAL=$(jq -r '.signal' scalp_alert_out.json)
+          echo "should_alert=${SHOULD_ALERT}" >> "$GITHUB_OUTPUT"
+          echo "signal=${SIGNAL}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## BTC 15m Scalp Check (v$(jq -r '.version' scalp_alert_out.json))"
+            echo "- **Close 15m:** $(jq -r '.decision_timestamp_wib' scalp_alert_out.json)"
+            echo "- **Closed 15m / Live:** \$$(jq -r '.closed_15m_usd' scalp_alert_out.json) / \$$(jq -r '.live_spot_usd' scalp_alert_out.json)"
+            echo "- **Signal:** \`${SIGNAL}\` (LONG $(jq -r '.readiness.long_score' scalp_alert_out.json)/6 | SHORT $(jq -r '.readiness.short_score' scalp_alert_out.json)/6)"
+            echo "- **Should Alert Telegram:** \`${SHOULD_ALERT}\`"
+            echo ""
+            echo '```text'
+            jq -r '.telegram_html' scalp_alert_out.json | sed -E 's/<[^>]+>//g'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save updated 15m scalp cooldown state
+        uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: scalp_alert_state.json
+          key: scalp-alert-state-${{ github.run_id }}
+
+      - name: Send Telegram Scalp Alert (Only on 6/6 A+ Setup or Manual Dispatch)
+        if: steps.scalp_alert.outputs.should_alert == 'true'
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+            echo "::warning::TG_BOT_TOKEN / TG_CHAT_ID not configured — skipping Telegram push."
+            exit 0
+          fi
+          TEXT=$(jq -r '.telegram_html' scalp_alert_out.json)
+          curl -fsS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+               --data-urlencode "chat_id=${TG_CHAT}" \
+               --data-urlencode "parse_mode=HTML" \
+               --data-urlencode "disable_web_page_preview=true" \
+               --data-urlencode "text=${TEXT}" > /dev/null
+          echo "Telegram 15m Scalp alert sent successfully."
