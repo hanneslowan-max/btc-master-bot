@@ -1209,40 +1209,84 @@ test('layar Notifikasi: lima tab, dan build memakai pengaturan alert yang sama',
   assert.ok(workflow.includes('LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS') && workflow.includes('LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS'), 'build memakai pengaturan alert yang sama');
 });
 
-test('anti-dip LTF bottom v1.14.0: menahan sinyal saat arus spot masih negatif atau belum Higher-Low', () => {
-  const baseFloor8h = {
+test('swing LTF bottom v1.15.0: konfirmasi rencana swing 14-30D & blokir pisau jatuh / Bear No-Mans-Land', () => {
+  // Modelled on April 9, 2025 $74.5k -> $77.2k Wyckoff Double-Bottom Swing setup
+  const baseSwing8h = {
     close_ms: NOW,
     close_utc: new Date(NOW).toISOString(),
-    live_spot_usd: 44000,
-    range_7d: { hi: 50000, lo: 43200 },
-    range_14d: { hi: 52000, lo: 43200 },
-    bin_spot_delta_8h_z_min24h: -2.65,
+    live_spot_usd: 77258,
+    daily_golden_cross: true,
+    deep_bear_value: false,
+    range_7d: { hi: 84500, lo: 74508 },
+    range_21d: { hi: 88500, lo: 74508 },
+    age_lo7_bars: 5,
+    min_rsi4h_7d: 20.4,
+    rsi4h_cur: 43.2,
+    vol_climax_ratio: 4.3,
+    wyckoff_spring: true,
+    above_ema12_4h: true,
+    bin_spot_delta_8h_z_min5d: -2.65,
+    fund_min32h_8h_pct: -0.0023,
     cb_prem_bps: 0.4,
-    cb_prem_improve24h_bps: 6.2,
-    bin_4h_latest_bar: { o: 43500, h: 44100, l: 43450, c: 44000 },
+    cb_prem_improve72h_bps: 6.4,
+    bin_4h_latest_bar: { o: 75800, h: 77500, l: 75600, c: 77258 },
   };
+
   // 1) Green 8H reflex bar while 8H spot delta z-score is still negative (-1.48) -> MUST NOT confirm!
   const negSpot = evaluateBottomingProcess({
-    tf_bottom_8h: { ...baseFloor8h, bin_spot_delta_8h_z_latest: -1.48, higher_low_4h: true, last_4h_green_strong: true },
+    tf_bottom_8h: { ...baseSwing8h, bin_spot_delta_8h_z_latest: -1.48, higher_low_4h: true },
   });
   assert.equal(negSpot.stage, 'STAGE_2_BUILDING');
   assert.equal(negSpot.path_b_panic_exhausted, false);
 
-  // 2) Spot turned positive (+0.22), but constituent 4H swept a new lower-low (higher_low_4h = false) -> MUST NOT confirm!
+  // 2) Spot turned positive (+0.76), but constituent 4H swept a new lower-low (higher_low_4h = false) -> MUST NOT confirm!
   const noHl = evaluateBottomingProcess({
-    tf_bottom_8h: { ...baseFloor8h, bin_spot_delta_8h_z_latest: 0.22, higher_low_4h: false, last_4h_green_strong: true },
+    tf_bottom_8h: { ...baseSwing8h, bin_spot_delta_8h_z_latest: 0.76, higher_low_4h: false },
   });
   assert.equal(noHl.stage, 'STAGE_2_BUILDING');
   assert.equal(noHl.path_b_panic_exhausted, false);
 
-  // 3) Both Higher-Low 4H AND non-negative spot turn (+0.22) + strong green 4H close -> CONFIRMED_PANIC_BOUNCE!
-  const okBottom = evaluateBottomingProcess({
-    tf_bottom_8h: { ...baseFloor8h, bin_spot_delta_8h_z_latest: 0.22, higher_low_4h: true, last_4h_green_strong: true },
+  // 3) Macro Bear Death Cross in No-Man's-Land (> 0.70x 200D EMA) -> MUST block waterfall trap!
+  const bearTrap = evaluateBottomingProcess({
+    tf_bottom_8h: {
+      ...baseSwing8h,
+      daily_golden_cross: false,
+      deep_bear_value: false,
+      ratio_ema200d: 0.84,
+      bin_spot_delta_8h_z_latest: 0.76,
+      higher_low_4h: true,
+    },
   });
-  assert.equal(okBottom.stage, 'CONFIRMED_PANIC_BOUNCE');
-  assert.equal(okBottom.path_b_panic_exhausted, true);
+  assert.equal(bearTrap.macro_swing_regime, 'BEAR_NO_MANS_LAND_BLOCKED');
+  assert.equal(bearTrap.stage, 'STAGE_1_FALLING_KNIFE');
+  assert.equal(bearTrap.path_b_panic_exhausted, false);
 
-  // 4) 1H Long Washout: 5/6 derivatives clean on a red waterfall 1H bar -> capped at EARLY (waiting_price_turn: true)
+  // 4) Bull Golden Pullback + Higher-Low 4H + Positive Spot (+0.76σ) + Wyckoff Spring -> CONFIRMED_PANIC_BOUNCE + swing_plan!
+  const okSwing = evaluateBottomingProcess({
+    tf_bottom_8h: { ...baseSwing8h, bin_spot_delta_8h_z_latest: 0.76, higher_low_4h: true },
+  });
+  assert.equal(okSwing.stage, 'CONFIRMED_PANIC_BOUNCE');
+  assert.equal(okSwing.path_b_panic_exhausted, true);
+  assert.equal(okSwing.horizon, '14D-30D_SWING');
+  assert.equal(okSwing.swing_plan.swing_low_7d_usd, 74508);
+  assert.equal(okSwing.swing_plan.stop_loss_usd, Math.round(74508 * 0.992));
+  assert.equal(okSwing.swing_plan.initial_target_21d_high_usd, 88500);
+
+  // 5) Path A Institutional Swing (Negative Perp Funding <= -0.0025% + US Coinbase >= +1.5 bps) -> CONFIRMED_INSTITUTIONAL!
+  const okInst = evaluateBottomingProcess({
+    tf_bottom_8h: {
+      ...baseSwing8h,
+      bin_spot_delta_8h_z_min5d: -1.1,
+      bin_spot_delta_8h_z_latest: 0.35,
+      fund_min32h_8h_pct: -0.0038,
+      cb_prem_bps: 2.1,
+      higher_low_4h: true,
+    },
+  });
+  assert.equal(okInst.stage, 'CONFIRMED_INSTITUTIONAL');
+  assert.equal(okInst.path_a_institutional, true);
+
+  // 6) 1H Long Washout: 5/6 derivatives clean on a red waterfall 1H bar -> capped at EARLY (waiting_price_turn: true)
   const washBase = {
     okx_ls_1h: 1.55,
     okx_funding_8h_pct: -0.005,
@@ -1264,7 +1308,7 @@ test('anti-dip LTF bottom v1.14.0: menahan sinyal saat arus spot masih negatif a
   assert.equal(waterfallWash.status, 'EARLY');
   assert.equal(waterfallWash.waiting_price_turn, true);
 
-  // 5) Once closed 1H prints Higher-Low + strong green close (>=55% range) + non-negative spot -> COMPLETE!
+  // 7) Once closed 1H prints Higher-Low + strong green close (>=55% range) + non-negative spot -> COMPLETE!
   const stabilizedWash = evaluateLongWashout({
     ...washBase,
     bin_recent_closed_1h: [
