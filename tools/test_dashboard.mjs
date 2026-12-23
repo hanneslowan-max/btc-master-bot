@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine } from '../btc_ltf_engine.mjs';
-import { evaluateBottomingProcess, evaluateLongWashout, formatSwingRadarTelegramLines } from '../btc_ltf_alert.mjs';
+import { evaluateBottomingProcess, evaluateLongWashout, evaluateBearPumpBartWatch, formatBearBartTelegramLines, formatSwingRadarTelegramLines } from '../btc_ltf_alert.mjs';
 import { evaluateScalpSetup, buildScalpTelegramHtml } from '../btc_scalp_engine.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
@@ -1509,4 +1509,69 @@ test('15m Scalp Engine v1.0.0: A_PLUS_LONG, A_PLUS_SHORT, proteksi 4H ST & anti-
     state.snap = prevSnap;
     state.scalpLive = prevLive;
   }
+});
+
+test('Bear-Pump Bart 17/17 & Jeroan Retest Pangkal v1.17.0: Fase 1 Bart, Kontras CB Positif, Serap AS (Jul 2022), & Bocor (Jun 2022)', () => {
+  const T0 = Date.UTC(2026, 4, 1, 0, 0, 0);
+  // Build 1,300 closed 4H bars (~216 days) in Bear Regime (110k -> 45k -> ratio vs 200D EMA ~0.60 <= 0.82, 50D < 200D)
+  const baseBear4h = Array.from({ length: 1300 }, (_, k) => {
+    const px = 110000 - k * 50; // k=1299 -> 45,050
+    return { t: T0 + k * H4, o: px + 40, h: px + 110, l: px - 90, c: px, v: 1800, delta: -40 };
+  });
+
+  // 1) Inject Dec 22-23 style +10.5% Bear Short-Squeeze Spike ($44,800 -> Peak $49,550 -> Settle $47,400 < 20D EMA)
+  const spikeBars = baseBear4h.map(b => ({ ...b }));
+  spikeBars[1297] = { t: T0 + 1297 * H4, o: 45100, h: 45200, l: 44800, c: 45050, v: 1500, delta: -20 };
+  spikeBars[1298] = { t: T0 + 1298 * H4, o: 45050, h: 49550, l: 45000, c: 48100, v: 4200, delta: 450 };
+  spikeBars[1299] = { t: T0 + 1299 * H4, o: 48100, h: 48200, l: 47200, c: 47400, v: 2100, delta: -140 };
+
+  // Fase 1: CB Prem discounted (-14.5 bps) -> STAGE_1_BART_RETRACE_WARNING active!
+  const fase1 = evaluateBearPumpBartWatch({ live_spot_usd: 47400, cb_prem_bps: -14.5 }, null, spikeBars);
+  assert.equal(fase1.active, true);
+  assert.equal(fase1.stage, 'STAGE_1_BART_RETRACE_WARNING');
+  assert.equal(fase1.origin_low_usd, 44800);
+  assert.equal(fase1.peak_high_usd, 49550);
+  assert.ok(formatBearBartTelegramLines(fase1).join('\n').includes('FASE 1 — WASPADA POLA BART'));
+
+  // Contrast Group B Guard: if US Coinbase WAS actively buying (+3.2 bps), do NOT flag as Bart trap!
+  const usBuying = evaluateBearPumpBartWatch({ live_spot_usd: 47400, cb_prem_bps: 3.2 }, null, spikeBars);
+  assert.equal(usBuying.active, false);
+  assert.equal(usBuying.reason, 'US_COINBASE_NOT_DISCOUNTED');
+
+  // 2) Fase 2A — Retrace back to Origin ($44,800) with 4/4 US Absorption (30 Jun / 13 Jul 2022 pattern) -> ORIGIN_RETEST_ABSORBED!
+  const absorbedBars = [
+    ...spikeBars,
+    { t: T0 + 1300 * H4, o: 47400, h: 47500, l: 44820, c: 44850, v: 2000, delta: -180 },
+    { t: T0 + 1301 * H4, o: 44850, h: 45500, l: 44650, c: 45350, v: 3600, delta: 310 }, // Wyckoff Spring at $44,650 -> closes green $45,350!
+  ];
+  const absorbed = evaluateBearPumpBartWatch({
+    live_spot_usd: 45350,
+    cb_prem_bps: -4.8,
+    cb_prem_improve72h_bps: 7.2,
+    okx_funding_8h_pct: -0.0018,
+    binance_spot_delta_1h_btc: 165,
+    bin_spot_delta_4h_latest_btc: 310,
+  }, null, absorbedBars);
+  assert.equal(absorbed.active, true);
+  assert.equal(absorbed.stage, 'ORIGIN_RETEST_ABSORBED');
+  assert.equal(absorbed.absorption_score, 4);
+  assert.ok(formatBearBartTelegramLines(absorbed).join('\n').includes('PANGKAL DISERAP AS'));
+
+  // 3) Fase 2B — Retrace breaks below Origin ($43,900 < 0.985 * $44,800) with deep Coinbase discount (-18 bps) & negative SpotΔ -> ORIGIN_RETEST_LEAKING!
+  const leakedBars = [
+    ...spikeBars,
+    { t: T0 + 1300 * H4, o: 47400, h: 47450, l: 45500, c: 45600, v: 2400, delta: -400 },
+    { t: T0 + 1301 * H4, o: 45600, h: 45650, l: 43750, c: 43900, v: 4900, delta: -950 },
+  ];
+  const leaked = evaluateBearPumpBartWatch({
+    live_spot_usd: 43900,
+    cb_prem_bps: -18.5,
+    cb_prem_improve72h_bps: 0.0,
+    okx_funding_8h_pct: 0.0065,
+    binance_spot_delta_1h_btc: -240,
+    bin_spot_delta_4h_latest_btc: -950,
+  }, null, leakedBars);
+  assert.equal(leaked.active, true);
+  assert.equal(leaked.stage, 'ORIGIN_RETEST_LEAKING');
+  assert.ok(formatBearBartTelegramLines(leaked).join('\n').includes('PANGKAL BOCOR'));
 });

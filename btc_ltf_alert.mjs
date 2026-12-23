@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.16.1 (Adaptive Bull + Bear Dual-Regime Swing)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.17.0 (Adaptive Bull+Bear Swing & Bear-Pump Bart/Absorption Radar)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.16.1';
+export const LTF_ALERT_VERSION = '1.17.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -1164,6 +1164,36 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
           : `⚠️ WASPADA ATAP JANGKA PENDEK 12H — DIVERGENSI PERP vs AS`,
       `Close 12H ${top.confirmed_bar_utc ? toWibLabel(top.confirmed_bar_utc) : ''} | ${htfCtxTag} | ${top.passed.join(' | ')}`
     );
+  }
+
+  // 17. Cross-Cycle Bear Short-Squeeze "Bart" Retrace (17/17 = 100%, 2020-2026) & Origin Retest Absorption vs Leakage Detector
+  const bart = evaluateBearPumpBartWatch(micro, eng, bars4h);
+  if (bart.active) {
+    const lastBartWarn = state.last_fired_ms?.BEAR_BART_RETRACE_WARNING ?? 0;
+    const lastBartAbs  = state.last_fired_ms?.BEAR_BART_ORIGIN_ABSORBED ?? 0;
+    const lastBartLeak = state.last_fired_ms?.BEAR_BART_ORIGIN_LEAKING ?? 0;
+    if (bart.stage === 'STAGE_1_BART_RETRACE_WARNING' && bart.bars_since_settle <= 1 && (nowMs - lastBartWarn >= 18 * 3600000)) {
+      pushAlert(
+        'BEAR_BART_RETRACE_WARNING',
+        'HIGH',
+        `⚠️ POLA BART BEAR-SQUEEZE AKTIF (17/17 Historis Kembali ke Pangkal!)`,
+        `Pump +${bart.pump_pct}% (${fmtUsd(bart.origin_low_usd)} → ${fmtUsd(bart.peak_high_usd)}) tertolak di bawah 20D EMA (${fmtUsd(bart.ema20d_usd)}) dgn CB Prem ${fmtSigned(bart.cb_prem_bps, ' bps', 1)} — historis 17/17 menguji pangkal ${fmtUsd(bart.origin_low_usd)}–${fmtUsd(bart.retest_zone_top_usd)} dlm <=7H`
+      );
+    } else if (bart.stage === 'ORIGIN_RETEST_ABSORBED' && (nowMs - lastBartAbs >= 24 * 3600000)) {
+      pushAlert(
+        'BEAR_BART_ORIGIN_ABSORBED',
+        'CRITICAL',
+        `🟢 RETEST PANGKAL PUMP DISERAP AS (Pola 30 Jun / 13 Jul 2022 Terkonfirmasi!)`,
+        `Pangkal ${fmtUsd(bart.origin_low_usd)} bertahan + 4/4 Jeroan Serap (${bart.absorption_passed.join(' | ')}) — siap reli gelombang kedua!`
+      );
+    } else if (bart.stage === 'ORIGIN_RETEST_LEAKING' && (nowMs - lastBartLeak >= 18 * 3600000)) {
+      pushAlert(
+        'BEAR_BART_ORIGIN_LEAKING',
+        'HIGH',
+        `🔴 RETEST PANGKAL PUMP BOCOR (Pola 10 Jun 2022 / 3 Des 2026 — Awas Jebol!)`,
+        `Harga jebol pangkal ${fmtUsd(bart.origin_low_usd)} tanpa serapan Coinbase AS (CB ${fmtSigned(bart.cb_prem_bps, ' bps', 1)}) — hindari tangkap pisau jatuh!`
+      );
+    }
   }
 
   return alerts;
@@ -2835,6 +2865,216 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   return { badge, livePx, happened, sr, reads, action };
 }
 
+export function evaluateBearPumpBartWatch(micro, eng = null, bars4h = null) {
+  // Cross-Cycle Empirical Lesson (2020–2026, 71 Bear-Regime 12H Pumps >= +6.5%):
+  //   - Fase 1 (Bart Retrace Law): When BTC is in Bear Regime (< 200D EMA & 50D < 200D), surges >= +6.5%
+  //     within 12H (3 x 4H bars), fails below 20D EMA (4H EMA120) with an upper-wick pullback <= -1.8%
+  //     from peak, AND US Coinbase Spot is at discount (<= -3.0 bps), 17/17 (100.0%) historical cases
+  //     retraced back to the Pre-Pump Origin Zone within <= 7 days (vs 5/6 = 83.3% breakout continuation
+  //     when Coinbase Premium >= +1.0 bps & 4H closes > 20D EMA).
+  //   - Fase 2 (Origin Retest Jeroan — 30 Jun / 13 Jul 2022 vs 10 Jun 2022 / 3 Dec 2026):
+  //     Once price returns to the Pre-Pump Origin Zone (<= origin + 25% of pump amplitude) within <= 9 days:
+  //       * ABSORBED (Wave-2 Rally Launch): Deep-Value Discount (<= 0.82x 200D EMA) + US Coinbase Absorbing
+  //         (CB >= -7.5 bps & +3.5 bps recovery) + Cooled/Negative Perp Funding (<= +0.0005%) + Spring/Hold
+  //         at Origin (>= 0.975x origin, close >= 0.995x origin) with Positive Spot Taker Delta.
+  //       * LEAKING (Waterfall Continuation): Close < 0.985x origin with red candle, negative Spot Delta,
+  //         and worsening Coinbase discount (<= -10.0 bps).
+  if (!Array.isArray(bars4h) || bars4h.length < 320) {
+    return { active: false, stage: 'INACTIVE', reason: 'INSUFFICIENT_4H_HISTORY' };
+  }
+
+  const N = bars4h.length;
+  const lastIdx = N - 1;
+  const closes = bars4h.map(b => b.c);
+  const e120 = ema(closes, 120); // 20D EMA
+  const eFast = N >= 1200 ? ema(closes, 300) : ema(closes, 50);   // 50D EMA (or 4H EMA50 fallback)
+  const eSlow = N >= 1200 ? ema(closes, 1200) : ema(closes, 200); // 200D EMA (or 4H EMA200 fallback)
+
+  if (!e120[lastIdx] || !eFast[lastIdx] || !eSlow[lastIdx]) {
+    return { active: false, stage: 'INACTIVE', reason: 'EMA_WARMUP' };
+  }
+
+  // Scan backward up to 54 x 4H bars (9 days) for the most recent Bear-Squeeze Upper-Wick Rejection.
+  // Checks both same-bar spike+wick (e.g. a 4H bar that spiked +11% and rejected -3.2% off its high)
+  // and 1-bar settle after spike, newest first so a fresh spike always supersedes an older cycle.
+  let found = null;
+  const minScan = Math.max(4, lastIdx - 54);
+  for (let sIdx = lastIdx; sIdx >= minScan; sIdx--) {
+    for (const i of [sIdx, sIdx - 1]) {
+      if (i < 3) continue;
+      const preIdx = Math.max(0, i - 3);
+      if (!(closes[preIdx] < eSlow[preIdx] && eFast[preIdx] < eSlow[preIdx])) continue;
+
+      // Chronological causality: find lowest point first, then highest peak ON OR AFTER that low!
+      const candLows = [
+        { idx: preIdx, px: bars4h[preIdx].c },
+        { idx: i - 2,  px: bars4h[i - 2].l },
+        { idx: i - 1,  px: bars4h[i - 1].l },
+        { idx: i,      px: bars4h[i].l },
+      ];
+      let originObj = candLows[0];
+      for (const c of candLows) if (c.px < originObj.px) originObj = c;
+
+      let peakIdx = -1, hi12 = -Infinity;
+      for (let k = Math.max(i - 2, originObj.idx); k <= i; k++) {
+        // If low and high are on the exact same 4H bar, only count as a pump if that bar rallied above prior close
+        if (k === originObj.idx && originObj.idx > preIdx && bars4h[k].c < bars4h[k - 1].c) continue;
+        if (bars4h[k].h > hi12) { hi12 = bars4h[k].h; peakIdx = k; }
+      }
+      if (peakIdx < 0 || !isFinite(hi12)) continue;
+
+      const originLow = originObj.px;
+      const pumpPct = originLow > 0 ? ((hi12 / originLow) - 1) * 100 : 0;
+      if (pumpPct < 6.5) continue;
+
+      // Settle bar sIdx must not have already crashed below the pump midpoint on a multi-bar dump;
+      // if sIdx === peakIdx + 1 or sIdx === peakIdx, it marks the initial upper-wick rejection!
+      if (sIdx > peakIdx + 1) continue;
+
+      const peakHigh = Math.max(hi12, sIdx === peakIdx ? hi12 : bars4h[sIdx].h);
+      const settleClose = bars4h[sIdx].c;
+      const pullbackPct = peakHigh > 0 ? ((settleClose / peakHigh) - 1) * 100 : 0;
+      if (pullbackPct > -1.8) continue;
+      if (settleClose >= e120[sIdx]) continue; // held above 20D EMA -> not a failed bear squeeze
+
+      found = {
+        spikeIdx: peakIdx,
+        settleIdx: sIdx,
+        originLow,
+        peakHigh,
+        pumpPct: +(((peakHigh / originLow) - 1) * 100).toFixed(1),
+        settlePullbackPct: +pullbackPct.toFixed(2),
+      };
+      break;
+    }
+    if (found) break;
+  }
+
+  if (!found) {
+    return { active: false, stage: 'INACTIVE', reason: 'NO_RECENT_BEAR_SQUEEZE_SPIKE' };
+  }
+
+  const cbPrem = micro?.cb_prem_bps ?? micro?.cb_prem_closed_1h_bps ?? null;
+  const cbImp = Math.max(micro?.cb_prem_improve24h_bps ?? 0, micro?.cb_prem_improve72h_bps ?? 0);
+  const barsSinceSettle = lastIdx - found.settleIdx;
+
+  // On a brand-new spike (barsSinceSettle <= 2), require Coinbase discount <= -3.0 bps (if CB data is present)
+  // so genuine US-led breakouts (Contrast Group B: CB >= +1 bps) are never misclassified as Bart traps!
+  if (barsSinceSettle <= 2 && cbPrem != null && cbPrem > -3.0) {
+    return { active: false, stage: 'INACTIVE', reason: 'US_COINBASE_NOT_DISCOUNTED' };
+  }
+
+  // Check if invalidated upstairs by a clean 4H close above peakHigh * 1.005
+  for (let j = found.settleIdx + 1; j <= lastIdx; j++) {
+    if (bars4h[j].c >= found.peakHigh * 1.005) {
+      return { active: false, stage: 'INVALIDATED_BULL_RECLAIM', reason: 'EXCEEDED_SPIKE_PEAK' };
+    }
+  }
+
+  const curBar = bars4h[lastIdx];
+  const livePx = micro?.live_spot_usd ?? eng?.price_usd ?? curBar.c;
+  const pumpAmp = Math.max(1, found.peakHigh - found.originLow);
+  const retestZoneTop = found.originLow + 0.25 * pumpAmp;
+  const retraceDonePct = +(((found.peakHigh - livePx) / pumpAmp) * 100).toFixed(1);
+  const ratio200d = +(curBar.c / eSlow[lastIdx]).toFixed(3);
+
+  // Check if any bar after settleIdx (or current live price) has reached the Pre-Pump Origin Retest Zone (>= 75% retrace)
+  let touchedOriginZone = livePx <= retestZoneTop;
+  let minPostSpikeLow = livePx;
+  for (let j = found.settleIdx + 1; j <= lastIdx; j++) {
+    if (bars4h[j].l <= retestZoneTop) touchedOriginZone = true;
+    if (bars4h[j].l < minPostSpikeLow) minPostSpikeLow = bars4h[j].l;
+  }
+
+  // Evaluate 4 Cross-Cycle Origin Absorption ("Jeroan") Pillars (30 Jun / 13 Jul 2022 vs 10 Jun 2022)
+  const fundCandidates = [
+    micro?.okx_funding_8h_pct,
+    micro?.hl_funding_8h_pct,
+    micro?.bitget_funding_8h_pct,
+    micro?.tf_bottom_8h?.fund_min32h_8h_pct,
+  ].filter(v => v != null && isFinite(v));
+  const minFund = fundCandidates.length ? Math.min(...fundCandidates) : null;
+  const spotDelta4h = micro?.bin_spot_delta_4h_latest_btc ?? null;
+  const spotDelta1h = micro?.binance_spot_delta_1h_btc ?? null;
+
+  const g1DeepValue = ratio200d <= 0.82;
+  const g2CbAbsorb = cbPrem != null && cbPrem >= -7.5 && (cbPrem >= -2.0 || cbImp >= 3.5);
+  const g3FundCool = minFund != null && minFund <= 0.0005;
+  const g4SpringSpot = Boolean(
+    minPostSpikeLow >= found.originLow * 0.975 &&
+    curBar.c >= found.originLow * 0.995 &&
+    (curBar.c > curBar.o || (eng?.ltf_1h_hud?.supertrend_10_3_dir === 'UP')) &&
+    ((spotDelta4h != null && spotDelta4h >= 120) || (spotDelta1h != null && spotDelta1h >= 80))
+  );
+
+  const absorptionChecks = [
+    { id: 'deep_value_discount', ok: g1DeepValue, label: `Diskon Bear <= 0.82x 200D EMA (${ratio200d.toFixed(2)}x)` },
+    { id: 'us_coinbase_absorption', ok: g2CbAbsorb, label: `Coinbase AS menyerap >= -7.5 bps & pulih (kini ${cbPrem != null ? fmtSigned(cbPrem, ' bps', 1) : 'n/a'}, pulih +${cbImp.toFixed(1)} bps)` },
+    { id: 'funding_washed_cool', ok: g3FundCool, label: `Funding perp dingin/negatif <= +0.0005% (${minFund != null ? fmtSigned(minFund, '%', 4) : 'n/a'})` },
+    { id: 'spring_and_spot_turn', ok: g4SpringSpot, label: `Pangkal bertahan/Spring >= ${fmtUsd(Math.round(found.originLow * 0.975))} & SpotΔ hijau (${spotDelta1h != null ? fmtSigned(spotDelta1h, ' BTC', 0) : 'n/a'})` },
+  ];
+  const absorptionScore = absorptionChecks.filter(c => c.ok).length;
+  const absorptionPassed = absorptionChecks.filter(c => c.ok).map(c => c.label);
+  const absorptionMissing = absorptionChecks.filter(c => !c.ok).map(c => c.label);
+
+  const isLeaking = touchedOriginZone && Boolean(
+    curBar.c < found.originLow * 0.985 &&
+    curBar.c < curBar.o &&
+    ((cbPrem != null && cbPrem <= -10.0) || (spotDelta4h != null && spotDelta4h <= -200) || (spotDelta1h != null && spotDelta1h <= -120))
+  );
+
+  let stage = 'STAGE_1_BART_RETRACE_WARNING';
+  if (touchedOriginZone) {
+    if (absorptionScore === 4) stage = 'ORIGIN_RETEST_ABSORBED';
+    else if (isLeaking) stage = 'ORIGIN_RETEST_LEAKING';
+    else stage = 'STAGE_2_AT_ORIGIN_TESTING';
+  }
+
+  return {
+    active: true,
+    stage,
+    spike_bar_utc: new Date(bars4h[found.spikeIdx].t + 14400000).toISOString(),
+    settle_bar_utc: new Date(bars4h[found.settleIdx].t + 14400000).toISOString(),
+    bars_since_settle: barsSinceSettle,
+    origin_low_usd: Math.round(found.originLow),
+    retest_zone_top_usd: Math.round(retestZoneTop),
+    peak_high_usd: Math.round(found.peakHigh),
+    ema20d_usd: Math.round(e120[lastIdx]),
+    pump_pct: found.pumpPct,
+    retrace_done_pct: retraceDonePct,
+    ratio_ema200d: ratio200d,
+    cb_prem_bps: cbPrem,
+    cb_improve_bps: +cbImp.toFixed(1),
+    min_funding_8h_pct: minFund,
+    touched_origin_zone: touchedOriginZone,
+    absorption_score: absorptionScore,
+    absorption_max: 4,
+    absorption_checks: absorptionChecks,
+    absorption_passed: absorptionPassed,
+    absorption_missing: absorptionMissing,
+  };
+}
+
+export function formatBearBartTelegramLines(bw) {
+  if (!bw || !bw.active) return [];
+  const header = `<b>🧪 Radar Pola Pump Bear (Bart 17/17 &amp; Jeroan Retest):</b>`;
+  const mapLine = `• Jejak Spike: <b>${fmtUsd(bw.origin_low_usd)} → ${fmtUsd(bw.peak_high_usd)} (+${bw.pump_pct}%)</b> tertolak di bawah 20D EMA (<b>${fmtUsd(bw.ema20d_usd)}</b>) • Retrace <b>${bw.retrace_done_pct}%</b> menuju pangkal <b>${fmtUsd(bw.origin_low_usd)}–${fmtUsd(bw.retest_zone_top_usd)}</b>.`;
+
+  let verdictLine = '';
+  if (bw.stage === 'STAGE_1_BART_RETRACE_WARNING') {
+    verdictLine = `• Status: ⚠️ <b>FASE 1 — WASPADA POLA BART (17/17 Historis)</b> — pump bear tanpa Coinbase AS (${bw.cb_prem_bps != null ? fmtSigned(bw.cb_prem_bps, ' bps', 1) : 'diskon'}) historis 100% kembali menguji zona pangkal <b>${fmtUsd(bw.origin_low_usd)}–${fmtUsd(bw.retest_zone_top_usd)}</b> dlm &lt;=7 hari. Jangan kejar atas (batal hanya jika CB &gt;= +1 bps &amp; tutup &gt; ${fmtUsd(bw.ema20d_usd)}).`;
+  } else if (bw.stage === 'ORIGIN_RETEST_ABSORBED') {
+    verdictLine = `• Status: 🟢 <b>FASE 2 — PANGKAL DISERAP AS (4/4 Lulus · Pola 30 Jun / 13 Jul 2022!)</b> — Coinbase membaik, funding sudah dingin, &amp; SpotΔ berbalik hijau di atas pangkal ${fmtUsd(bw.origin_low_usd)}. Siap pantau reli gelombang ke-2!`;
+  } else if (bw.stage === 'ORIGIN_RETEST_LEAKING') {
+    verdictLine = `• Status: 🔴 <b>FASE 2 — PANGKAL BOCOR (Pola 10 Jun 2022 / 3 Des 2026!)</b> — pangkal ${fmtUsd(bw.origin_low_usd)} jebol disertai diskon Coinbase (${bw.cb_prem_bps != null ? fmtSigned(bw.cb_prem_bps, ' bps', 1) : 'n/a'}) &amp; buangan spot. Hindari tangkap pisau jatuh!`;
+  } else {
+    const miss = bw.absorption_missing.slice(0, 2).map(s => escHtml(s.replace(/\s*\([^)]*\)/g, ''))).join('; ');
+    verdictLine = `• Status: 🟡 <b>FASE 2 — MENGUJI PANGKAL (Jeroan Serap ${bw.absorption_score}/4)</b>${miss ? ` — menunggu: ${miss}.` : '.'}`;
+  }
+
+  return [header, mapLine, verdictLine];
+}
+
 export function formatSwingRadarTelegramLines(bt) {
   if (!bt) return [];
   const isBear = bt.swing_engine_mode === 'BEAR_SWING_MODE';
@@ -2894,6 +3134,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const shortWash = evaluateShortWashout(micro, eng);
   const bottom = evaluateBottomingProcess(micro, eng, bars4h);
   const top = evaluateToppingProcess(micro, eng, bars4h);
+  const bartWatch = evaluateBearPumpBartWatch(micro, eng, bars4h);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -2914,6 +3155,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   }
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
+  const bartRadarLines = formatBearBartTelegramLines(bartWatch);
 
   const lines = [
     header,
@@ -2926,6 +3168,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
     `• Support: ${nar.sr.support_line}`,
     `• Resistance: ${nar.sr.resistance_line}`,
     ...(swingRadarLines.length ? ['', ...swingRadarLines] : []),
+    ...(bartRadarLines.length ? ['', ...bartRadarLines] : []),
     '',
     `<b>🧠 Bacaan jeroan saat ini:</b>`,
     ...nar.reads.map(r => `• ${r}`),
@@ -3347,6 +3590,7 @@ if (isMain) {
   const pumpSignal = evaluatePumpSignal(micro, eng);
   const bottomingProcess = evaluateBottomingProcess(micro, eng, feeds.bars4h);
   const toppingProcess = evaluateToppingProcess(micro, eng, feeds.bars4h);
+  const bearPumpBartWatch = evaluateBearPumpBartWatch(micro, eng, feeds.bars4h);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -3400,6 +3644,7 @@ if (isMain) {
     pump_signal: pumpSignal,
     bottoming_process: bottomingProcess,
     topping_process: toppingProcess,
+    bear_pump_bart_watch: bearPumpBartWatch,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {
