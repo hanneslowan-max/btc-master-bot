@@ -101,15 +101,19 @@ function ltfVerdict(ltf) {
 
 function scalpVerdict(scalp) {
   if (!scalp) return card({ title: 'Engine Scalp', sub: 'Trigger 15m · Anchor 1H / 4H', body: [empty('Data Engine Scalp (15m) sedang dimuat…')] });
-  const d = scalp.data, rd = d.readiness || {}, m = d.metrics_15m || {}, tp = d.trade_plan;
-  const badge = d.signal === 'A_PLUS_LONG' ? ['good', 'SINYAL A+ LONG']
-    : d.signal === 'A_PLUS_SHORT' ? ['critical', 'SINYAL A+ SHORT']
-    : d.signal === 'WATCH_LONG_BUILDING' ? ['warning', `Siaga LONG ${rd.long_score}/6`]
-    : d.signal === 'WATCH_SHORT_BUILDING' ? ['warning', `Siaga SHORT ${rd.short_score}/6`]
+  const d = scalp.data, rd = d.readiness || {}, m = d.metrics_15m || {}, r = d.regime_context || {}, tp = d.trade_plan;
+  const maxL = rd.long_max ?? 7, maxS = rd.short_max ?? 7;
+  const badge = d.signal === 'A_PLUS_LONG' ? ['good', `SINYAL ${tp?.grade || 'A+'} LONG`]
+    : d.signal === 'A_PLUS_SHORT' ? ['critical', `SINYAL ${tp?.grade || 'A+'} SHORT`]
+    : d.signal === 'WATCH_LONG_BUILDING' ? ['warning', `Siaga LONG ${rd.long_score}/${maxL}`]
+    : d.signal === 'WATCH_SHORT_BUILDING' ? ['warning', `Siaga SHORT ${rd.short_score}/${maxS}`]
+    : r.session_allowed === false ? ['neutral', 'Tahan Sesi Makro']
     : ['neutral', 'Menunggu A+'];
   const headline = tp
-    ? `${tp.direction} di ${usd(tp.entry_usd)} · SL ${usd(tp.stop_loss_usd)} · TP ${usd(tp.take_profit_usd)}`
-    : 'Belum ada sinyal eksekusi 6/6 (menunggu dislokasi ±2,45% vs 1H EMA20).';
+    ? `${tp.direction} (${tp.grade}) di ${usd(tp.entry_usd)} · SL ${usd(tp.stop_loss_usd)} · TP ${usd(tp.take_profit_usd)}`
+    : r.session_allowed === false
+      ? 'Pelindung Sesi Aktif (08–17 UTC): menahan fade lawan arus di jam buka makro London/NY.'
+      : `Belum ada sinyal eksekusi ${maxL}/${maxL} (menunggu dislokasi ±2,45% vs 1H EMA20).`;
   return card({
     title: 'Engine Scalp',
     sub: `2 arah 15m · bar ${wibDateTime(d.decision_timestamp_utc)}`,
@@ -117,10 +121,10 @@ function scalpVerdict(scalp) {
     body: [
       h('p', { class: 'verdict' }, headline),
       kv([
-        ['Jarak vs 1H EMA20', pct(m.stretch_1h_ema20_pct, 2), `1H EMA20 ${usd(d.regime_context?.ema20_1h_usd)}`],
-        ['Kesiapan LONG', `${rd.long_score ?? 0}/6`, `pemicu <= ${usd(rd.long_trigger_zone_usd)}`],
-        ['Kesiapan SHORT', `${rd.short_score ?? 0}/6`, rd.short_trigger_zone_usd ? `pemicu >= ${usd(rd.short_trigger_zone_usd)}` : 'diblokir 4H UP'],
-        ['SpotΔ 15m / Vol', `${signed(m.spot_delta_15m_z24h, 2, 'σ')} · ${num(m.vol_ratio_15m_vs_24h, 2)}x`],
+        ['Jarak vs 1H EMA20', pct(m.stretch_1h_ema20_pct, 2), `1H EMA20 ${usd(r.ema20_1h_usd)}`],
+        ['Kesiapan LONG', `${rd.long_score ?? 0}/${maxL}`, `pemicu <= ${usd(rd.long_trigger_zone_usd)}`],
+        ['Kesiapan SHORT', `${rd.short_score ?? 0}/${maxS}`, rd.short_trigger_zone_usd ? `pemicu >= ${usd(rd.short_trigger_zone_usd)}` : 'diblokir 4H UP'],
+        ['Sesi Likuiditas', r.session_regime === 'PRIME_OFF_WALLST' ? 'PRIME Off-WallSt' : r.session_allowed === false ? 'Diblokir (08–17 UTC)' : 'AS Sore Aman'],
       ]),
       h('a', { class: 'more', href: '#/scalp' }, 'Buka Engine Scalp'),
     ],

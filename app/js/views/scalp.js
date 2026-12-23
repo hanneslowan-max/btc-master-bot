@@ -61,31 +61,44 @@ function pageHead(d, sc) {
 }
 
 function signalBanner(d) {
+  const r = d.regime_context || {};
+  const maxL = d.readiness?.long_max ?? 7;
+  const maxS = d.readiness?.short_max ?? 7;
   if (d.signal === 'A_PLUS_LONG') {
-    return notice('good', 'SINYAL SCALP A+ LONG AKTIF (6/6 Gerbang Lulus).',
-      'Dislokasi likuidasi <= −2,45% di bawah 1H EMA20 telah terkonfirmasi berbalik arah dengan serapan spot positif pada penutupan bar 15m ini.');
+    return notice('good', `SINYAL SCALP ${d.trade_plan?.grade || 'A+'} LONG AKTIF (${maxL}/${maxL} Gerbang Lulus).`,
+      'Dislokasi likuidasi <= −2,45% di bawah 1H EMA20 telah terkonfirmasi berbalik arah dengan serapan spot positif pada sesi likuiditas aman.');
   }
   if (d.signal === 'A_PLUS_SHORT') {
-    return notice('critical', 'SINYAL SCALP A+ SHORT AKTIF (6/6 Gerbang Lulus).',
-      'Reli perp offshore di dalam tren turun 4H ditolak oleh penjualan institusi AS (Coinbase) dan patah di bawah EMA20 15m.');
+    return notice('critical', `SINYAL SCALP ${d.trade_plan?.grade || 'A+'} SHORT AKTIF (${maxS}/${maxS} Gerbang Lulus).`,
+      'Reli perp offshore di dalam tren turun 4H ditolak oleh penjualan institusi AS (Coinbase) dan patah di bawah EMA20 15m pada sesi aman.');
   }
   if (d.signal === 'WATCH_LONG_BUILDING') {
+    if (r.session_allowed === false) {
+      return notice('warning', 'Dislokasi LONG Aktif — Ditahan Pelindung Sesi Makro London/NY (08–17 UTC).',
+        'Harga masuk zona diskon likuidasi, tetapi jam buka institusi Eropa/AS (15:00–00:00 WIB) historis rawan arus tren makro/ETF lanjutan (PF 0,83). Mesin otomatis menahan entry lawan arus.');
+    }
     return notice('warning', 'Siaga Pantau LONG (Dislokasi Aktif).',
       'Harga sudah masuk zona diskon likuidasi di bawah 1H EMA20. Tunggu candle 15m ditutup hijau kuat (Higher-Low + Spot Taker Delta positif) sebelum eksekusi.');
   }
   if (d.signal === 'WATCH_SHORT_BUILDING') {
+    if (r.session_allowed === false) {
+      return notice('warning', 'Reli Melar Aktif — Ditahan Pelindung Sesi Makro London/NY (08–17 UTC).',
+        'Reli mulai jenuh beli, tetapi jam buka institusi Eropa/AS (15:00–00:00 WIB) historis rawan arus tren makro/ETF lanjutan. Mesin otomatis menahan short lawan arus.');
+    }
     return notice('warning', 'Siaga Pantau SHORT (Reli Melar di 4H Turun).',
       'Reli mulai jenuh beli di tengah penjualan Coinbase AS. Tunggu candle 15m patah ke bawah EMA20 dengan Spot Taker Delta jual sebelum eksekusi.');
   }
-  return notice('info', 'Disiplin Sniper A+ (2 Arah Long & Short).',
-    'Mesin sengaja diam di area chop tengah agar modal tidak terkikis fee 0,12%. Notifikasi Telegram 24/7 otomatis berbunyi hanya saat skor mencapai 6/6.');
+  return notice('info', `Disiplin Sniper A+ (2 Arah Long & Short · ${maxL}/${maxL} Gerbang).`,
+    'Mesin sengaja diam di area chop tengah & memblokir fade lawan arus saat jam buka makro London/NY (08–17 UTC) agar modal tidak terkikis fee 0,12%. Notifikasi Telegram 24/7 otomatis berbunyi hanya saat skor 7/7.');
 }
 
 function signalChip(d) {
-  if (d.signal === 'A_PLUS_LONG') return chip('good', 'SINYAL A+ LONG · 6/6');
-  if (d.signal === 'A_PLUS_SHORT') return chip('critical', 'SINYAL A+ SHORT · 6/6');
-  if (d.signal === 'WATCH_LONG_BUILDING') return chip('warning', `SIAGA LONG · ${d.readiness?.long_score ?? 0}/6`);
-  if (d.signal === 'WATCH_SHORT_BUILDING') return chip('warning', `SIAGA SHORT · ${d.readiness?.short_score ?? 0}/6`);
+  const maxL = d.readiness?.long_max ?? 7;
+  const maxS = d.readiness?.short_max ?? 7;
+  if (d.signal === 'A_PLUS_LONG') return chip('good', `SINYAL ${d.trade_plan?.grade || 'A+'} LONG · ${maxL}/${maxL}`);
+  if (d.signal === 'A_PLUS_SHORT') return chip('critical', `SINYAL ${d.trade_plan?.grade || 'A+'} SHORT · ${maxS}/${maxS}`);
+  if (d.signal === 'WATCH_LONG_BUILDING') return chip('warning', `SIAGA LONG · ${d.readiness?.long_score ?? 0}/${maxL}`);
+  if (d.signal === 'WATCH_SHORT_BUILDING') return chip('warning', `SIAGA SHORT · ${d.readiness?.short_score ?? 0}/${maxS}`);
   return chip('neutral', 'MENUNGGU SETUP A+');
 }
 
@@ -95,14 +108,19 @@ function activePlanCard(d) {
     const r = d.regime_context || {}, m = d.metrics_15m || {};
     return card({
       title: 'Rencana Eksekusi Scalp Saat Ini',
-      sub: 'Timeframe pemicu 15m · Anchor 1H EMA20 & 4H Supertrend',
+      sub: 'Timeframe pemicu 15m · Anchor 1H EMA20, 4H Supertrend, & Pelindung Sesi Global',
       aside: signalChip(d),
       cls: 'wide',
       body: [
-        h('p', { class: 'verdict' }, 'Belum ada sinyal eksekusi (FLAT / Menunggu Dislokasi ±2,45%).'),
+        h('p', { class: 'verdict' }, r.session_allowed === false
+          ? 'Pelindung Sesi Aktif (08–17 UTC / 15–00 WIB): menahan scalp lawan arus di jam buka makro London/Wall Street.'
+          : 'Belum ada sinyal eksekusi (FLAT / Menunggu Dislokasi ±2,45%).'),
         kv([
           ['Harga spot saat ini', h('span', { 'data-live': 'price-cell' }, usd(d.live_spot_usd))],
           ['Close 15m terakhir', usd(d.closed_15m_usd)],
+          ['Sesi likuiditas saat ini', idText(r.session_label || '–'),
+            r.session_regime === 'PRIME_OFF_WALLST' ? 'sesi terbaik mean-reversion (OOS WR 83,3%, PF 4,94)'
+              : r.session_allowed === false ? 'fade lawan arus diblokir (historis PF 0,83)' : 'sesi AS sore diizinkan'],
           ['Jarak ke magnet 1H EMA20', pct(m.stretch_1h_ema20_pct, 2), `1H EMA20 di ${usd(r.ema20_1h_usd)}`],
           ['Anchor 4H Supertrend(10,3)', r.htf_4h_supertrend === 'UP' ? 'NAIK (UP)' : 'TURUN (DOWN)',
             r.htf_4h_supertrend_line_usd ? `garis ST ${usd(r.htf_4h_supertrend_line_usd)}` : null],
@@ -124,6 +142,7 @@ function activePlanCard(d) {
       h('p', { class: 'verdict verdict-lg' },
         `${isLong ? 'LONG' : 'SHORT'} di ${usd(tp.entry_usd)} · SL ${usd(tp.stop_loss_usd)} · TP ${usd(tp.take_profit_usd)}`),
       kv([
+        ['Sesi Likuiditas & Grade', `${tp.grade} · ${idText(tp.session_label || d.regime_context?.session_label || '')}`],
         ['Area Entry (Close 15m)', usd(tp.entry_usd), `spot live ${usd(d.live_spot_usd)}`],
         ['Stop-Loss Ketat (Wajib)', usd(tp.stop_loss_usd), `${isLong ? '−' : '+'}${pctPlain(tp.stop_loss_pct)} dari entry`],
         ['Take-Profit Utama', usd(tp.take_profit_usd), `+${pctPlain(tp.take_profit_pct)} (magnet 1H EMA20 ${usd(tp.magnet_1h_ema20_usd)})`],
@@ -157,8 +176,8 @@ function triggerZonesCard(d) {
           distLong != null ? (distLong >= 0 ? 'Sudah di dalam zona diskon' : `${pct(distLong, 2)} dari harga sekarang`) : null],
         ['Zona Pantau SHORT (>=)', rd.short_trigger_zone_usd ? usd(rd.short_trigger_zone_usd) : 'Diblokir (4H Naik)',
           distShort != null ? (distShort <= 0 ? 'Sudah di dalam zona jenuh beli' : `${pct(distShort, 2)} dari harga sekarang`) : 'menunggu 4H Supertrend flip turun'],
-        ['Skor Kesiapan LONG', `${rd.long_score ?? 0} / ${rd.long_max ?? 6} gerbang`],
-        ['Skor Kesiapan SHORT', `${rd.short_score ?? 0} / ${rd.short_max ?? 6} gerbang`],
+        ['Skor Kesiapan LONG', `${rd.long_score ?? 0} / ${rd.long_max ?? 7} gerbang`],
+        ['Skor Kesiapan SHORT', `${rd.short_score ?? 0} / ${rd.short_max ?? 7} gerbang`],
       ]),
     ],
   });
@@ -166,7 +185,7 @@ function triggerZonesCard(d) {
 
 function playbookCard(title, sub, score, maxScore, checks, activeTone) {
   const pctScore = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
-  const tone = score === maxScore ? activeTone : score >= 4 ? 'warning' : 'neutral';
+  const tone = score === maxScore ? activeTone : score >= maxScore - 2 ? 'warning' : 'neutral';
   return card({
     title,
     sub,
@@ -214,16 +233,17 @@ function orderflowCard(d) {
 
 function governanceCard() {
   const rows = [
-    ['Out-of-Sample (2024H2–2026)', '26', '73,1%', '2,92', '+13,09%', '−4,42%'],
-    ['Bull Market (2024–2025)', '18', '66,7%', '2,09', '+7,18%', '−4,42%'],
-    ['Bear Market (2026)', '9', '88,9%', '33,46', '+7,79%', '−0,24%'],
-    ['Playbook LONG Saja (5 Thn)', '62', '54,8%', '1,37', '+10,43%', '−7,29%'],
-    ['Playbook SHORT Saja (5 Thn)', '13', '69,2%', '1,73', '+4,15%', '−1,47%'],
-    { cls: 'row-total', cells: ['Penuh 5 Tahun (2022–2026)', '75', '57,3%', '1,43', '+14,58%', '−7,42%'] },
+    ['Out-of-Sample v1.1 (2024H2–2026)', '21', '81,0%', '4,69', '+13,85%', '−3,00%'],
+    ['Playbook SHORT v1.1 (5 Thn)', '8', '87,5%', '5,18', '+5,94%', '−1,42%'],
+    ['Playbook LONG v1.1 (5 Thn)', '48', '58,3%', '1,53', '+10,72%', '−6,98%'],
+    ['Bull Market (2024–2025)', '15', '73,3%', '3,17', '+8,14%', '−3,00%'],
+    ['Bear Market (2022 LUNA/FTX)', '22', '50,0%', '1,14', '+1,66%', '−5,74%'],
+    ['Bear Market (2026)', '7', '100,0%', 'INF', '+7,59%', '0,00%'],
+    { cls: 'row-total', cells: ['Penuh 5 Tahun v1.1 (2022–2026)', '56', '62,5%', '1,77', '+16,66%', '−5,74%'] },
   ];
   return card({
-    title: 'Validasi Walk-Forward 5 Tahun (Net Fee 0,12%)',
-    sub: '180.245 candle 15m (2022–2026) · SL dicek konservatif sebelum TP · Lulus 27/27 sel L7 Plateau',
+    title: 'Validasi Walk-Forward 5 Tahun v1.1 (Net Fee 0,12%)',
+    sub: '180.245 candle 15m (2022–2026) · 7/7 Gerbang termasuk Pelindung Sesi Makro London/NY (08–17 UTC)',
     body: [
       table(
         [
@@ -238,7 +258,7 @@ function governanceCard() {
         { dense: true, minWidth: 460 }
       ),
       h('p', { class: 'sub' },
-        'Strategi yang diblokir permanen karena gagal OOS setelah fee 0,12%: scalping breakout 15m (>55% fakeout wick, PF 0,55), beli dip dangkal <2,0% tanpa fee-barrier 1H EMA20 (PF 0,87), dan short melawan 4H Supertrend UP atau saat funding minus dalam < −0,0025% (PF 0,31).'),
+        'Strategi yang diblokir permanen karena gagal OOS setelah fee 0,12%: scalping breakout 15m (>55% fakeout wick, PF 0,55), fade lawan arus di jam buka makro London/Wall Street 08–17 UTC (PF 0,83; London PF 0,47), beli dip dangkal <2,0% (PF 0,87), short melawan 4H UP (PF 0,31), dan geser SL terlalu cepat ke Breakeven @ +1,0% (memangkas profit ke +9,7%).'),
     ],
   });
 }

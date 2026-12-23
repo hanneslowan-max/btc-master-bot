@@ -23,7 +23,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine } from '../btc_ltf_engine.mjs';
-import { evaluateBottomingProcess, evaluateLongWashout, evaluateBearPumpBartWatch, formatBearBartTelegramLines, formatSwingRadarTelegramLines } from '../btc_ltf_alert.mjs';
+import {
+  evaluateBottomingProcess,
+  evaluateLongWashout,
+  evaluateBearPumpBartWatch,
+  evaluateWeeklyOpenFakeout,
+  evaluateIntraRangeW2Sweep,
+  formatBearBartTelegramLines,
+  formatSwingRadarTelegramLines,
+  formatLiquidityMicroRadarLines,
+} from '../btc_ltf_alert.mjs';
 import { evaluateScalpSetup, buildScalpTelegramHtml } from '../btc_scalp_engine.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
@@ -1393,17 +1402,20 @@ test('adaptive LTF swing bottom v1.16.0: otomatis switch BULL_SWING_MODE (14-30D
   assert.equal(stabilizedWash.waiting_price_turn, false);
 });
 
-test('15m Scalp Engine v1.0.0: A_PLUS_LONG, A_PLUS_SHORT, proteksi 4H ST & anti-short-squeeze, serta scalpModel()', () => {
-  const T0 = Date.UTC(2026, 5, 1, 0, 0, 0);
+test('15m Scalp Engine v1.1.0: 7/7 A+ PRIME Off-WallSt, blokir Sesi Makro London/NY (08-17 UTC), proteksi 4H ST & anti-short-squeeze, serta scalpModel()', () => {
+  // T_PRIME + 240 * 15m (60h) -> closes at 04:00 UTC (PRIME_OFF_WALLST: 21:00-08:00 UTC)
+  const T_PRIME = Date.UTC(2026, 5, 1, 16, 0, 0);
+  // T_MACRO + 240 * 15m (60h) -> closes at 12:00 UTC (EU_US_MACRO_OPEN_BLOCKED: 08:00-17:00 UTC)
+  const T_MACRO = Date.UTC(2026, 5, 1, 0, 0, 0);
 
   // 1) Neutral Chop -> WAIT_NO_SETUP, trade_plan === null
   const chop15 = Array.from({ length: 240 }, (_, k) => {
     const px = 60000 + Math.sin(k * 0.2) * 80;
-    return { t: T0 + k * M15, o: px - 10, h: px + 35, l: px - 35, c: px, v: 100, delta: (k % 2 ? 4 : -4) };
+    return { t: T_PRIME + k * M15, o: px - 10, h: px + 35, l: px - 35, c: px, v: 100, delta: (k % 2 ? 4 : -4) };
   });
   const chop4h = Array.from({ length: 60 }, (_, k) => {
     const px = 60000 + k * 25;
-    return { t: T0 - (60 - k) * H4, o: px - 40, h: px + 80, l: px - 80, c: px, v: 1500, delta: 20 };
+    return { t: T_PRIME - (60 - k) * H4, o: px - 40, h: px + 80, l: px - 80, c: px, v: 1500, delta: 20 };
   });
   const neutral = evaluateScalpSetup({ bars15m: chop15, bars4h: chop4h, liveSpotUsd: 60000 });
   assert.equal(neutral.signal, 'WAIT_NO_SETUP');
@@ -1412,63 +1424,76 @@ test('15m Scalp Engine v1.0.0: A_PLUS_LONG, A_PLUS_SHORT, proteksi 4H ST & anti-
   const neutralHtml = buildScalpTelegramHtml(neutral, { isManualForce: true });
   assert.ok(neutralHtml.includes('RADAR SCALP BTC 15m (CEK MANUAL)') && neutralHtml.includes('BELUM ADA SETUP A+'));
 
-  // 2) A_PLUS_LONG (LONG_LIQ_SNAP 6/6):
-  //    <= -2.45% below 1H EMA20 + 90m climax (RSI15 <= 22, SpotDelta z <= -2.2, Vol >= 2.5x)
-  //    + Higher-Low green absorption close (>= 60% range, SpotDelta z >= +0.35)
-  const long15 = Array.from({ length: 240 }, (_, k) => {
-    const t = T0 + k * M15;
+  // Helper builder for LONG_LIQ_SNAP stream anchored at any start timestamp
+  const makeLong15 = (baseT) => Array.from({ length: 240 }, (_, k) => {
+    const t = baseT + k * M15;
     if (k < 224) return { t, o: 60000, h: 60060, l: 59940, c: 60000, v: 100, delta: (k % 2 ? 6 : -6) };
     if (k < 238) {
-      // Smooth waterfall from 60,000 down to 57,400
       const step = k - 223;
       const o = 60000 - (step - 1) * 180;
       const c = 60000 - step * 180;
       return { t, o, h: o + 20, l: c - 40, c, v: 180, delta: -35 };
     }
     if (k === 238) {
-      // Climax panic dump bar: massive volume (480 >= 2.5x), deep negative spot delta (-260), panic wick low 56,600
       return { t, o: 57480, h: 57500, l: 56600, c: 56850, v: 480, delta: -260 };
     }
-    // Bar 239 (trigger bar): Higher-Low (56,780 > 56,600), strong green close (57,180 -> closePos 83%), positive spot delta (+95)
     return { t, o: 56850, h: 57260, l: 56780, c: 57180, v: 260, delta: 95 };
   });
+
+  // 2) A_PLUS_LONG (LONG_LIQ_SNAP 7/7 during PRIME_OFF_WALLST 04:00 UTC)
+  const longMicro = { cb_prem_4h_bps: 0.8, cb_prem_improve12h_bps: 5.2, fund_max16h_8h_pct: 0.0035, fund_min16h_8h_pct: 0.001 };
   const longEv = evaluateScalpSetup({
-    bars15m: long15,
+    bars15m: makeLong15(T_PRIME),
     bars4h: chop4h,
-    micro: { cb_prem_4h_bps: 0.8, cb_prem_improve12h_bps: 5.2, fund_max16h_8h_pct: 0.0035, fund_min16h_8h_pct: 0.001 },
+    micro: longMicro,
     liveSpotUsd: 57180,
   });
   assert.equal(longEv.signal, 'A_PLUS_LONG');
   assert.equal(longEv.direction, 'LONG');
   assert.equal(longEv.playbook, 'LONG_LIQ_SNAP');
-  assert.equal(longEv.readiness.long_score, 6);
+  assert.equal(longEv.readiness.long_score, 7);
+  assert.equal(longEv.regime_context.session_regime, 'PRIME_OFF_WALLST');
+  assert.equal(longEv.trade_plan?.grade, 'A+ PRIME');
   assert.ok(longEv.trade_plan && longEv.trade_plan.stop_loss_usd < longEv.trade_plan.entry_usd && longEv.trade_plan.take_profit_usd > longEv.trade_plan.entry_usd);
   const longHtml = buildScalpTelegramHtml(longEv);
-  assert.ok(longHtml.includes('SINYAL SCALP A+ LONG (15m)') && longHtml.includes('6/6 Lulus'));
+  assert.ok(longHtml.includes('SINYAL SCALP A+ LONG (15m)') && longHtml.includes('7/7 Lulus'));
 
-  // 3) A_PLUS_SHORT (SHORT_OFFSHORE_FADE 6/6):
-  //    4H Supertrend DOWN + 24H Offshore Rally >= +2.8% & 1H RSI >= 58 + US Coinbase Selling <= -2.4 bps
-  //    + Anti-Short-Squeeze Funding >= -0.0025% + Lower-High 15m breakdown < 15m EMA20 with negative SpotDelta
+  // 2b) Guard C (Session Liquidity Guard): Exact same 6/6 price+orderflow setup at 12:00 UTC (London/NY Macro Open 08-17 UTC) MUST BE BLOCKED!
+  const chop4hMacro = Array.from({ length: 60 }, (_, k) => {
+    const px = 60000 + k * 25;
+    return { t: T_MACRO - (60 - k) * H4, o: px - 40, h: px + 80, l: px - 80, c: px, v: 1500, delta: 20 };
+  });
+  const blockedByMacroSession = evaluateScalpSetup({
+    bars15m: makeLong15(T_MACRO),
+    bars4h: chop4hMacro,
+    micro: longMicro,
+    liveSpotUsd: 57180,
+  });
+  assert.equal(blockedByMacroSession.regime_context.session_regime, 'EU_US_MACRO_OPEN_BLOCKED');
+  assert.equal(blockedByMacroSession.regime_context.session_allowed, false);
+  assert.equal(blockedByMacroSession.readiness.long_score, 6);
+  assert.equal(blockedByMacroSession.signal, 'WATCH_LONG_BUILDING');
+  assert.equal(blockedByMacroSession.trade_plan, null);
+  assert.ok(buildScalpTelegramHtml(blockedByMacroSession, { isManualForce: true }).includes('DITAHAN PELINDUNG SESI LONDON/NY'));
+
+  // 3) A_PLUS_SHORT (SHORT_OFFSHORE_FADE 7/7 during PRIME_OFF_WALLST 04:00 UTC):
   const bear4h = Array.from({ length: 80 }, (_, k) => {
     const o = 70000 - k * 320;
     const c = o - 260;
-    return { t: T0 - (80 - k) * H4, o, h: o + 60, l: c - 80, c, v: 2200, delta: -120 };
+    return { t: T_PRIME - (80 - k) * H4, o, h: o + 60, l: c - 80, c, v: 2200, delta: -120 };
   });
   const short15 = Array.from({ length: 240 }, (_, k) => {
-    const t = T0 + k * M15;
+    const t = T_PRIME + k * M15;
     if (k < 180) return { t, o: 45000, h: 45050, l: 44950, c: 45000, v: 100, delta: (k % 2 ? 8 : -8) };
     if (k < 238) {
-      // Steady offshore perp squeeze from 45,000 up to 47,320 (+5.1% over 24H, 1H RSI > 65)
       const step = k - 179;
       const o = 45000 + (step - 1) * 40;
       const c = 45000 + step * 40;
       return { t, o, h: c + 25, l: o - 15, c, v: 130, delta: 14 };
     }
     if (k === 238) {
-      // Local blow-off high at 47,550, still closing above 15m EMA20
       return { t, o: 47320, h: 47550, l: 47280, c: 47380, v: 190, delta: 10 };
     }
-    // Bar 239: Lower-High (47,390 < 47,550), sharp red breakdown below 15m EMA20 (closes at 46,820), negative spot delta (-65)
     return { t, o: 47360, h: 47390, l: 46780, c: 46820, v: 240, delta: -65 };
   });
   const shortMicro = { cb_prem_4h_bps: -4.8, cb_prem_improve12h_bps: 0.5, fund_min16h_8h_pct: 0.0020, fund_max16h_8h_pct: 0.0085 };
@@ -1476,10 +1501,11 @@ test('15m Scalp Engine v1.0.0: A_PLUS_LONG, A_PLUS_SHORT, proteksi 4H ST & anti-
   assert.equal(shortEv.signal, 'A_PLUS_SHORT');
   assert.equal(shortEv.direction, 'SHORT');
   assert.equal(shortEv.playbook, 'SHORT_OFFSHORE_FADE');
-  assert.equal(shortEv.readiness.short_score, 6);
+  assert.equal(shortEv.readiness.short_score, 7);
+  assert.equal(shortEv.trade_plan?.grade, 'A+ PRIME');
   assert.ok(shortEv.trade_plan && shortEv.trade_plan.stop_loss_usd > shortEv.trade_plan.entry_usd && shortEv.trade_plan.take_profit_usd < shortEv.trade_plan.entry_usd);
   const shortHtml = buildScalpTelegramHtml(shortEv);
-  assert.ok(shortHtml.includes('SINYAL SCALP A+ SHORT (15m)') && shortHtml.includes('6/6 Lulus'));
+  assert.ok(shortHtml.includes('SINYAL SCALP A+ SHORT (15m)') && shortHtml.includes('7/7 Lulus'));
 
   // 4) Guard A: Same overextended short setup MUST BE BLOCKED if 4H Supertrend is UP!
   const blockedBy4hUp = evaluateScalpSetup({ bars15m: short15, bars4h: chop4h, micro: shortMicro, liveSpotUsd: 46820 });
@@ -1575,3 +1601,91 @@ test('Bear-Pump Bart 17/17 & Jeroan Retest Pangkal v1.17.0: Fase 1 Bart, Kontras
   assert.equal(leaked.stage, 'ORIGIN_RETEST_LEAKING');
   assert.ok(formatBearBartTelegramLines(leaked).join('\n').includes('PANGKAL BOCOR'));
 });
+
+test('LTF Alert v1.18.0: Mon-Tue Weekly Open Offshore Fakeout & Intra-Range Wave-2 HL Sweep (+ Falsification Guards)', () => {
+  const H1_MS = 3600000;
+  // Monday 2026-12-21T00:00:00Z -> Weekly Open = $46,000
+  const MON_00 = Date.UTC(2026, 11, 21, 0, 0, 0);
+
+  // 1) Mon-Tue Offshore Fakeout Above Weekly Open (+4.0% pump on Tuesday 10:00Z, red rejection + SpotΔ < 0 + CB Prem -4.2 bps + Hot Funding +0.014%)
+  const week1h = Array.from({ length: 35 }, (_, k) => {
+    const t = MON_00 + k * H1_MS;
+    if (k === 0) return { t, o: 46000, h: 46120, l: 45850, c: 46080, v: 900, delta: 20 };
+    if (k < 34) {
+      const px = 46080 + k * 52; // climbs cleanly up to ~47,800 without dipping < -1.8% below WO
+      return { t, o: px - 30, h: px + 40, l: px - 50, c: px, v: 850, delta: 15 };
+    }
+    // Bar 34 (Tue 10:00Z -> close 11:00Z, 35h into week): spikes to 48,150, closes RED at 47,840 (+4.0% above WO) with delta -115 BTC!
+    return { t, o: 48060, h: 48150, l: 47790, c: 47840, v: 1600, delta: -115 };
+  });
+  const woTrig = evaluateWeeklyOpenFakeout({
+    bin_1h_bars: week1h,
+    bin_closed_1h_bar: week1h[34],
+    cb_prem_closed_1h_bps: -4.2,
+    okx_funding_8h_pct: 0.014,
+  });
+  assert.equal(woTrig.triggered, true);
+  assert.equal(woTrig.tier, 'HIGH_CONVICTION_FAKEOUT');
+  assert.equal(woTrig.weekly_open_usd, 46000);
+  assert.ok(woTrig.magnet_target_usd > 46000 && woTrig.magnet_target_usd < 46300);
+  assert.ok(woTrig.stop_loss_usd > 48150);
+
+  // Guard 1A: If US Coinbase IS buying (+2.5 bps), must NOT trigger fakeout short!
+  const woUsBuying = evaluateWeeklyOpenFakeout({
+    bin_1h_bars: week1h,
+    bin_closed_1h_bar: week1h[34],
+    cb_prem_closed_1h_bps: 2.5,
+    okx_funding_8h_pct: 0.014,
+  });
+  assert.equal(woUsBuying.triggered, false);
+  assert.equal(woUsBuying.tier, 'WATCH_UPPER_TAIL');
+
+  // Guard 1B: Price BELOW Weekly Open (-3.5% on Tuesday) must NOT trigger blind long (coin-flip PF 0.83 falsified)!
+  const belowWo1h = week1h.map((b, k) => k === 0 ? b : ({ ...b, o: 44500, h: 44600, l: 44300, c: 44400, delta: 80 }));
+  const woBelow = evaluateWeeklyOpenFakeout({
+    bin_1h_bars: belowWo1h,
+    bin_closed_1h_bar: belowWo1h[34],
+    cb_prem_closed_1h_bps: 1.5,
+  });
+  assert.equal(woBelow.triggered, false);
+  assert.equal(woBelow.active, false);
+
+  // 2) Intra-Range Wave-2 Higher-Low Sweep + Spot Buyer Absorption (Dec 16 $42.7k above Dec 5 $40.8k archetype)
+  const T_START = Date.UTC(2026, 11, 8, 0, 0, 0);
+  const w2Bars = Array.from({ length: 200 }, (_, k) => {
+    const t = T_START + k * H1_MS;
+    if (k === 30) return { t, o: 41600, h: 41700, l: 40800, c: 41300, v: 3200, delta: -300 }; // Major floor $40,800 (~7D ago)
+    if (k > 30 && k < 90) return { t, o: 44800, h: 45900, l: 44500, c: 45200, v: 1200, delta: 40 }; // +12.5% structural bounce
+    if (k === 160) return { t, o: 43300, h: 43400, l: 42800, c: 43200, v: 1500, delta: -50 }; // Intermediate sub-low $42,800 (40h ago)
+    if (k === 199) {
+      // Latest closed 1H bar sweeps sub-low $42,800 down to $42,550 (-0.58%), holds well above $40,800, closes back at $43,050 with +145 BTC SpotΔ!
+      return { t, o: 42920, h: 43120, l: 42550, c: 43050, v: 2100, delta: 145 };
+    }
+    return { t, o: 43600, h: 43850, l: 43350, c: 43650, v: 900, delta: 10 };
+  });
+  const w2Ok = evaluateIntraRangeW2Sweep({
+    bin_1h_bars: w2Bars,
+    okx_funding_8h_pct: -0.0015,
+    hl_funding_8h_pct: 0.0005,
+  });
+  assert.equal(w2Ok.triggered, true);
+  assert.equal(w2Ok.major_floor_usd, 40800);
+  assert.equal(w2Ok.sub_low_usd, 42800);
+  assert.equal(w2Ok.entry_usd, 43050);
+  assert.equal(w2Ok.target_rr, 2.0);
+  assert.ok(w2Ok.stop_loss_usd < 42550 && w2Ok.take_profit_usd > 44000);
+  const radarHtml = formatLiquidityMicroRadarLines(woTrig, w2Ok).join('\n');
+  assert.ok(radarHtml.includes('TERKONFIRMASI HIGH-CONVICTION') && radarHtml.includes('TERKONFIRMASI DISERAP SPOT'));
+
+  // Guard 2A (Naked CT SFP Falsification): Exact same candle wick & reclaim WITHOUT Spot Buyer Absorption (delta = -90 BTC) MUST BE REJECTED!
+  const w2NoDelta = w2Bars.map((b, k) => k === 199 ? { ...b, delta: -90 } : b);
+  const w2RejDelta = evaluateIntraRangeW2Sweep({ bin_1h_bars: w2NoDelta, okx_funding_8h_pct: -0.0015 });
+  assert.equal(w2RejDelta.triggered, false);
+  assert.equal(w2RejDelta.reason, 'NO_SPOT_BUYER_ABSORPTION');
+
+  // Guard 2B (Crowded Long Funding): Exact same sweep + positive delta WITH hot funding (+0.018%) MUST BE REJECTED!
+  const w2RejFund = evaluateIntraRangeW2Sweep({ bin_1h_bars: w2Bars, okx_funding_8h_pct: 0.018 });
+  assert.equal(w2RejFund.triggered, false);
+  assert.equal(w2RejFund.reason, 'FUNDING_TOO_HOT');
+});
+
