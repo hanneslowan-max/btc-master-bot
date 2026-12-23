@@ -42,7 +42,7 @@ jobs:
           restore-keys: |
             scalp-alert-state-
 
-      - name: Run BTC 15m + 1H/4H Scalp Engine v1.0.0
+      - name: Run BTC 15m + 1H/4H Scalp Engine v1.1.0
         id: scalp_alert
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -63,7 +63,7 @@ jobs:
             echo "## BTC 15m Scalp Check (v$(jq -r '.version' scalp_alert_out.json))"
             echo "- **Close 15m:** $(jq -r '.decision_timestamp_wib' scalp_alert_out.json)"
             echo "- **Closed 15m / Live:** \$$(jq -r '.closed_15m_usd' scalp_alert_out.json) / \$$(jq -r '.live_spot_usd' scalp_alert_out.json)"
-            echo "- **Signal:** \`${SIGNAL}\` (LONG $(jq -r '.readiness.long_score' scalp_alert_out.json)/6 | SHORT $(jq -r '.readiness.short_score' scalp_alert_out.json)/6)"
+            echo "- **Signal:** \`${SIGNAL}\` (LONG $(jq -r '.readiness.long_score' scalp_alert_out.json)/$(jq -r '.readiness.long_max' scalp_alert_out.json) | SHORT $(jq -r '.readiness.short_score' scalp_alert_out.json)/$(jq -r '.readiness.short_max' scalp_alert_out.json))"
             echo "- **Should Alert Telegram:** \`${SHOULD_ALERT}\`"
             echo ""
             echo '```text'

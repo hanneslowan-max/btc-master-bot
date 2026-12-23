@@ -29,6 +29,7 @@ import {
   evaluateBearPumpBartWatch,
   evaluateWeeklyOpenFakeout,
   evaluateIntraRangeW2Sweep,
+  evaluateSpotBuyingReturn,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
   formatLiquidityMicroRadarLines,
@@ -1688,4 +1689,74 @@ test('LTF Alert v1.18.0: Mon-Tue Weekly Open Offshore Fakeout & Intra-Range Wave
   assert.equal(w2RejFund.triggered, false);
   assert.equal(w2RejFund.reason, 'FUNDING_TOO_HOT');
 });
+
+test('LTF Alert v1.19.0: evaluateSpotBuyingReturn — US Reclaim 6H, Heavy Climax Absorption, Live Intra-1H Surge, & Tolak Pantulan Lemah $47.4k', () => {
+  const H1_MS = 3600000;
+  const T0 = Date.UTC(2026, 11, 22, 12, 0, 0);
+  // Prior 24 bars averaging 1,000 BTC/1H volume; prior 6H high at $47,420
+  const base1h = Array.from({ length: 25 }, (_, k) => ({
+    t: T0 + k * H1_MS,
+    o: 47000,
+    h: k >= 18 && k < 24 ? 47420 : 47250,
+    l: 46800,
+    c: 47050,
+    v: 1000,
+    delta: -20,
+  }));
+
+  // 1) Weak $47.4k Dead-Cat Bounce (+94 BTC = 9.4% vol, CB Prem -12.7 bps, rejected below $47,420) -> MUST NOT TRIGGER!
+  const weakBars = base1h.map((b, k) => k === 24 ? { ...b, o: 47020, h: 47410, l: 46980, c: 47230, v: 950, delta: 94 } : b);
+  const weakRes = evaluateSpotBuyingReturn({
+    bin_1h_bars: weakBars,
+    bin_closed_1h_bar: weakBars[24],
+    bin_avg_1h_vol_24h_btc: 1000,
+    cb_prem_closed_1h_bps: -12.7,
+    cb_prem_bps: -12.2,
+    binance_spot_delta_live_1h_btc: -18,
+    okx_funding_8h_pct: 0.01,
+  });
+  assert.equal(weakRes.triggered, false);
+  assert.equal(weakRes.live_building, false);
+
+  // 2) Live Intra-1H Spot Buying Surge (+260 BTC live >= 200 BTC threshold + Coinbase healed to +0.8 bps) -> live_building === true!
+  const liveSurge = evaluateSpotBuyingReturn({
+    bin_1h_bars: weakBars,
+    bin_closed_1h_bar: weakBars[24],
+    bin_avg_1h_vol_24h_btc: 1000,
+    cb_prem_closed_1h_bps: -12.7,
+    cb_prem_bps: 0.8,
+    cb_prem_improve24h_bps: 13.5,
+    binance_spot_delta_live_1h_btc: 260,
+    okx_funding_8h_pct: 0.004,
+  });
+  assert.equal(liveSurge.triggered, false);
+  assert.equal(liveSurge.live_building, true);
+  assert.equal(liveSurge.path, 'LIVE_INTRA_1H_SPOT_SURGE');
+
+  // 3) Path A — Closed 1H US_SPOT_RECLAIM_6H (closes $47,620 > $47,420 prior 6H high, close_pos 84%, SpotΔ +240 BTC = 24% vol, CB Prem +1.8 bps, Cool Funding)
+  const reclaimBars = base1h.map((b, k) => k === 24 ? { ...b, o: 47050, h: 47730, l: 47020, c: 47620, v: 1450, delta: 240 } : b);
+  const pathA = evaluateSpotBuyingReturn({
+    bin_1h_bars: reclaimBars,
+    bin_closed_1h_bar: reclaimBars[24],
+    bin_avg_1h_vol_24h_btc: 1000,
+    cb_prem_closed_1h_bps: 1.8,
+    okx_funding_8h_pct: 0.004,
+  });
+  assert.equal(pathA.triggered, true);
+  assert.equal(pathA.path, 'US_SPOT_RECLAIM_6H');
+  assert.ok(formatLiquidityMicroRadarLines(null, null, pathA).join('\n').includes('Coinbase AS Positif + Reclaim Atap 6J'));
+
+  // 4) Path B — Closed 1H HEAVY_SPOT_CLIMAX_ABSORPTION at dip ($45,800 < $47,420, SpotΔ +410 BTC = 41% vol >= 35%, CB Prem -1.2 bps >= -2.0 bps, Cool Funding -0.001%)
+  const climaxBars = base1h.map((b, k) => k === 24 ? { ...b, o: 45150, h: 45950, l: 44980, c: 45800, v: 2200, delta: 410 } : b);
+  const pathB = evaluateSpotBuyingReturn({
+    bin_1h_bars: climaxBars,
+    bin_closed_1h_bar: climaxBars[24],
+    bin_avg_1h_vol_24h_btc: 1000,
+    cb_prem_closed_1h_bps: -1.2,
+    okx_funding_8h_pct: -0.001,
+  });
+  assert.equal(pathB.triggered, true);
+  assert.equal(pathB.path, 'HEAVY_SPOT_CLIMAX_ABSORPTION');
+});
+
 

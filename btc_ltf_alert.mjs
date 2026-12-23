@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.18.0 (Adaptive Swing, Bear-Pump Bart, Mon-Tue Weekly Open Fakeout & Wave-2 HL Sweep)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.19.0 (Adaptive Swing, Bear-Pump Bart, Weekly Open Fakeout, Wave-2 HL Sweep & Spot Buying Return)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.18.0';
+export const LTF_ALERT_VERSION = '1.19.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -1226,6 +1226,22 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
         'CRITICAL',
         `🟢🎯 INTRA-RANGE WAVE-2 HIGHER-LOW SWEEP DISERAP SPOT (Setup A+ 2.0R · PF 2.58!)`,
         `Stop-hunt -${w2Sweep.sweep_depth_pct}% di bawah sub-low ${fmtUsd(w2Sweep.sub_low_usd)} (Higher-Low di atas lantai ${fmtUsd(w2Sweep.major_floor_usd)}) ditutup naik ${fmtUsd(w2Sweep.entry_usd)} dgn SpotΔ +${w2Sweep.spot_delta_1h_btc} BTC & Funding dingin ${fmtSigned(w2Sweep.funding_8h_pct, '%', 4)} — SL ${fmtUsd(w2Sweep.stop_loss_usd)} (-${w2Sweep.risk_pct}%) • TP 2.0R ${fmtUsd(w2Sweep.take_profit_usd)}`
+      );
+    }
+  }
+
+  // 20. Genuine Spot Buying Return Detector (Post-Pullback / Bear Rejection Turn: 2019–2026 Validated Bear 24H WR 61.1–62.3%, MFE24 +4.50% vs MAE12 -1.46%)
+  const spotBuy = evaluateSpotBuyingReturn(micro, eng, bars4h);
+  if (spotBuy.triggered) {
+    const lastSpotBuyMs = state.last_fired_ms?.SPOT_BUYING_RETURN_CONFIRMED ?? 0;
+    if (nowMs - lastSpotBuyMs >= 6 * 3600000) {
+      pushAlert(
+        'SPOT_BUYING_RETURN_CONFIRMED',
+        'CRITICAL',
+        spotBuy.path === 'US_SPOT_RECLAIM_6H'
+          ? `🟢💵 SPOT BUYING VALID MASUK & RECLAIM ATAP 6J (Coinbase AS Positif!)`
+          : `🟢💵 SERAPAN SPOT BUYING DERAS MASUK CLOSE 1H (Klimaks Beli Spot!)`,
+        `Close 1H ${fmtUsd(spotBuy.close_1h_usd)} (${spotBuy.close_pos_pct}% range) • SpotΔ +${spotBuy.spot_delta_1h_btc} BTC (${Math.round(spotBuy.spot_delta_vol_ratio * 100)}% rata2 vol 1H) • CB Prem ${fmtSigned(spotBuy.cb_prem_bps, ' bps', 1)} • Funding ${fmtSigned(spotBuy.funding_8h_pct, '%', 4)}`
       );
     }
   }
@@ -3336,7 +3352,104 @@ export function evaluateIntraRangeW2Sweep(micro, _eng = null, _bars4h = null) {
   };
 }
 
-export function formatLiquidityMicroRadarLines(woFake, w2Sweep) {
+// ============================================================================
+// 20. Genuine Spot Buying Return Detector (Post-Pullback / Rejection Turn)
+//     - Bridges the blind spot when prior 24H High is far overhead after a Bart spike:
+//       * Path A (US_SPOT_RECLAIM_6H): Closed 1H green (close_pos >= 65%) breaks prior 6H high
+//         + Binance SpotΔ >= 20% of 24H avg 1H vol + US Coinbase Prem >= +1.0 bps + Funding <= +0.008%
+//         (2019–2026 Bear 24H WR 62.3%, 48H avg +2.94%, MFE24 +4.50% vs MAE12 -1.46%)
+//       * Path B (HEAVY_SPOT_CLIMAX_ABSORPTION): Closed 1H green (close_pos >= 65%)
+//         + Heavy Binance SpotΔ >= 35% of 24H avg 1H vol + US Coinbase >= -2.0 bps + Funding <= +0.005%
+//         (2019–2026 Bear 24H WR 61.1%, 48H avg +2.80%)
+//       * Also computes live_building (intra-1H live SpotΔ + live Coinbase healing) for 5-min watchers.
+// ============================================================================
+export function evaluateSpotBuyingReturn(micro, _eng = null, _bars4h = null) {
+  const raw1h = (Array.isArray(micro?.bin_1h_bars) && micro.bin_1h_bars.length >= 8)
+    ? micro.bin_1h_bars
+    : (Array.isArray(micro?.closed_1h_bars) && micro.closed_1h_bars.length >= 8)
+      ? micro.closed_1h_bars
+      : [];
+  const lastBar = micro?.bin_closed_1h_bar || raw1h[raw1h.length - 1] || null;
+  if (!lastBar || !isFinite(lastBar.c)) {
+    return { active: false, triggered: false, live_building: false, reason: 'INSUFFICIENT_1H_BARS' };
+  }
+
+  let avgVol24 = micro?.bin_avg_1h_vol_24h_btc ?? null;
+  if ((!avgVol24 || avgVol24 <= 0) && raw1h.length >= 8) {
+    const prior = raw1h.slice(Math.max(0, raw1h.length - 25), raw1h.length - 1);
+    if (prior.length) avgVol24 = prior.reduce((s, b) => s + (b.v || 0), 0) / prior.length;
+  }
+  if (!avgVol24 || avgVol24 <= 0) avgVol24 = 1000;
+
+  let prior6hHigh = null;
+  if (raw1h.length >= 7) {
+    const p6 = raw1h.slice(-7, -1);
+    prior6hHigh = Math.max(...p6.map(b => b.h));
+  }
+
+  const rng = Math.max(0, lastBar.h - lastBar.l);
+  const closePos = rng > 0 ? (lastBar.c - lastBar.l) / rng : 0.5;
+  const isGreenStrong = lastBar.c > lastBar.o && closePos >= 0.65;
+  const spotDelta1h = lastBar.delta ?? micro?.binance_spot_delta_1h_btc ?? 0;
+  const deltaRatio = avgVol24 > 0 ? +(spotDelta1h / avgVol24).toFixed(3) : 0;
+
+  const cbClosed = micro?.cb_prem_closed_1h_bps ?? micro?.cb_prem_bps ?? null;
+  const cbLive = micro?.cb_prem_bps ?? cbClosed;
+  const cbImp24 = micro?.cb_prem_improve24h_bps ?? 0;
+
+  const fundVals = [micro?.okx_funding_8h_pct, micro?.hl_funding_8h_pct, micro?.bitget_funding_8h_pct]
+    .filter(v => v != null && isFinite(v));
+  const fund8h = fundVals.length ? +(fundVals.reduce((s, v) => s + v, 0) / fundVals.length).toFixed(5) : null;
+
+  const reclaim6h = prior6hHigh != null ? lastBar.c > prior6hHigh : false;
+  const pathA = Boolean(
+    isGreenStrong &&
+    reclaim6h &&
+    deltaRatio >= 0.20 &&
+    cbClosed != null && cbClosed >= 1.0 &&
+    (fund8h == null || fund8h <= 0.008)
+  );
+  const pathB = Boolean(
+    isGreenStrong &&
+    deltaRatio >= 0.35 &&
+    cbClosed != null && cbClosed >= -2.0 &&
+    (fund8h == null || fund8h <= 0.005)
+  );
+  const triggered = pathA || pathB;
+
+  // Intra-1H live early detection for 5-minute Telegram watcher
+  const liveDelta1h = micro?.binance_spot_delta_live_1h_btc ?? null;
+  const reqLiveBtc = Math.max(180, Math.round(avgVol24 * 0.20));
+  const liveCbOk = cbLive != null && (cbLive >= 0.0 || (cbLive >= -4.5 && cbImp24 >= 6.5));
+  const liveBuilding = !triggered && Boolean(
+    liveDelta1h != null &&
+    liveDelta1h >= reqLiveBtc &&
+    liveCbOk
+  );
+
+  return {
+    active: triggered || liveBuilding,
+    triggered,
+    live_building: liveBuilding,
+    path: pathA ? 'US_SPOT_RECLAIM_6H' : pathB ? 'HEAVY_SPOT_CLIMAX_ABSORPTION' : liveBuilding ? 'LIVE_INTRA_1H_SPOT_SURGE' : null,
+    bar_close_utc: isFinite(lastBar.t) ? new Date(lastBar.t + 3600000).toISOString() : null,
+    close_1h_usd: Math.round(lastBar.c),
+    prior_6h_high_usd: prior6hHigh != null ? Math.round(prior6hHigh) : null,
+    reclaimed_6h_high: reclaim6h,
+    close_pos_pct: Math.round(closePos * 100),
+    spot_delta_1h_btc: Math.round(spotDelta1h),
+    spot_delta_live_1h_btc: liveDelta1h != null ? Math.round(liveDelta1h) : null,
+    req_live_spot_btc: reqLiveBtc,
+    avg_1h_vol_24h_btc: Math.round(avgVol24),
+    spot_delta_vol_ratio: deltaRatio,
+    cb_prem_bps: cbClosed,
+    cb_prem_live_bps: cbLive,
+    cb_improve_24h_bps: cbImp24,
+    funding_8h_pct: fund8h,
+  };
+}
+
+export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null) {
   const out = [];
   if (woFake?.active) {
     if (woFake.triggered) {
@@ -3360,6 +3473,12 @@ export function formatLiquidityMicroRadarLines(woFake, w2Sweep) {
     out.push(
       `• Setup Wave-2 HL Sweep: 🟢 <b>TERKONFIRMASI DISERAP SPOT (PF Historis 2,58 · 2,0R)</b> — stop-hunt <b>-${w2Sweep.sweep_depth_pct}%</b> di bawah sub-low <b>${fmtUsd(w2Sweep.sub_low_usd)}</b> (Higher-Low di atas lantai ${fmtUsd(w2Sweep.major_floor_usd)}) ditutup naik di <b>${fmtUsd(w2Sweep.entry_usd)}</b> dgn SpotΔ <b>+${w2Sweep.spot_delta_1h_btc} BTC</b> &amp; Funding <b>${fmtSigned(w2Sweep.funding_8h_pct, '%', 4)}</b>.`,
       `• Rencana Taktis (Maks 48J): Entry ~<b>${fmtUsd(w2Sweep.entry_usd)}</b> • SL <b>${fmtUsd(w2Sweep.stop_loss_usd)} (-${w2Sweep.risk_pct}%)</b> • TP 2,0R <b>${fmtUsd(w2Sweep.take_profit_usd)}</b>.`
+    );
+  }
+  if (spotBuy?.triggered) {
+    if (!out.length) out.push(`<b>💵 Radar Arus Spot Buying Riil (Close 1H):</b>`);
+    out.push(
+      `• Spot Buying Masuk: 🟢 <b>TERKONFIRMASI (${spotBuy.path === 'US_SPOT_RECLAIM_6H' ? 'Coinbase AS Positif + Reclaim Atap 6J' : 'Klimaks Serapan Beli Spot >=35% Vol'})</b> — SpotΔ <b>+${spotBuy.spot_delta_1h_btc} BTC</b> (${Math.round(spotBuy.spot_delta_vol_ratio * 100)}% vol 1H) • CB Prem <b>${fmtSigned(spotBuy.cb_prem_bps, ' bps', 1)}</b> • Close <b>${fmtUsd(spotBuy.close_1h_usd)}</b>.`
     );
   }
   return out;
@@ -3427,6 +3546,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const bartWatch = evaluateBearPumpBartWatch(micro, eng, bars4h);
   const woFake = evaluateWeeklyOpenFakeout(micro, eng, bars4h);
   const w2Sweep = evaluateIntraRangeW2Sweep(micro, eng, bars4h);
+  const spotBuy = evaluateSpotBuyingReturn(micro, eng, bars4h);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -3448,7 +3568,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
   const bartRadarLines = formatBearBartTelegramLines(bartWatch);
-  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep);
+  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy);
 
   const lines = [
     header,
@@ -3887,6 +4007,7 @@ if (isMain) {
   const bearPumpBartWatch = evaluateBearPumpBartWatch(micro, eng, feeds.bars4h);
   const weeklyOpenFakeout = evaluateWeeklyOpenFakeout(micro, eng, feeds.bars4h);
   const intraRangeW2Sweep = evaluateIntraRangeW2Sweep(micro, eng, feeds.bars4h);
+  const spotBuyingReturn = evaluateSpotBuyingReturn(micro, eng, feeds.bars4h);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -3943,6 +4064,7 @@ if (isMain) {
     bear_pump_bart_watch: bearPumpBartWatch,
     weekly_open_fakeout: weeklyOpenFakeout,
     intra_range_w2_sweep: intraRangeW2Sweep,
+    spot_buying_return: spotBuyingReturn,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {

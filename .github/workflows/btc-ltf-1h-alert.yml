@@ -54,7 +54,7 @@ jobs:
           restore-keys: |
             ltf-alert-state-
 
-      - name: Run BTC 1H LTF Alert Engine v1.16.1 (Adaptive Bull+Bear Swing)
+      - name: Run BTC 1H LTF Alert Engine v1.19.0 (Swing, Bart, Spot Buying & Liquidity Radars)
         id: ltf_alert
         env:
           EVENT_NAME: ${{ github.event_name }}

@@ -1,0 +1,212 @@
+name: btc-spot-buying-watch
+
+# Sesi pantau REAL-TIME SPOT BUYING & SERAPAN AS BTC (manual dispatch, cek tiap 5 menit, maks ~5.8 jam per sesi).
+# Mengatasi jeda/skip cron gratis GitHub Actions dengan loop aktif terisolasi (read-only, tidak menyentuh state bot 1H/15m).
+# Langsung kirim Telegram saat salah satu bukti Spot Buying valid muncul:
+#   1) ⚡ LIVE INTRA-1H SPOT BUYING SURGE (SpotΔ live >= max(180 BTC, 20% rata2 vol 1H) + Coinbase AS berbalik >= 0 bps / pulih >= +6.5 bps ke >= -4.5 bps)
+#   2) 🟢 KONFIRMASI CLOSE 1H SPOT BUYING (US_SPOT_RECLAIM_6H atau HEAVY_SPOT_CLIMAX_ABSORPTION — Bear 24H WR 61–62%, MFE +4.5%)
+#   3) 🟢 SERAPAN PANGKAL BART 4/4 (ORIGIN_RETEST_ABSORBED), WAVE-2 HL SWEEP 1H (PF 2.58), atau SCALP 15m A+ LONG (7/7)
+#   4) 🔻 Checkpoint 1x saat harga turun menyentuh zona pangkal ($46.1k / $45.0k) untuk melaporkan apakah spot buyer sudah menadah atau belum.
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 'Lama pantau kontinu (jam, maks 5.8)'
+        required: false
+        default: '5.8'
+        type: string
+      interval_min:
+        description: 'Jeda cek real-time (menit)'
+        required: false
+        default: '5'
+        type: string
+      watch_levels:
+        description: 'Level bawah zona pangkal untuk cek serapan spot (USD, pisah koma)'
+        required: false
+        default: '46100,45400,44950'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btc-spot-buying-watch
+  cancel-in-progress: true
+
+jobs:
+  spot-watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Pantau Real-Time Spot Buying & Serapan Coinbase AS
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+          HOURS: ${{ inputs.hours }}
+          INTERVAL_MIN: ${{ inputs.interval_min }}
+          WATCH_LEVELS: ${{ inputs.watch_levels }}
+        run: |
+          set -u
+          send() {
+            if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then echo "[no-telegram] $1"; return 0; fi
+            curl -fsS "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${TG_CHAT}" \
+              --data-urlencode "parse_mode=HTML" \
+              --data-urlencode "disable_web_page_preview=true" \
+              --data-urlencode "text=$1" > /dev/null || echo "::warning::Telegram gagal kirim"
+          }
+          fmt_usd() { awk -v p="${1:-0}" 'BEGIN{ printf "$%'\''d", int(p+0.5) }' 2>/dev/null || printf "$%s" "${1:-0}"; }
+          wib() { TZ=Asia/Jakarta date -d "@$1" +'%H:%M'; }
+
+          HOURS=$(awk -v h="${HOURS:-5.8}" 'BEGIN{ if (h>5.8) h=5.8; if (h<0.05) h=0.05; print h }')
+          INTERVAL=$(awk -v m="${INTERVAL_MIN:-5}" 'BEGIN{ if (m<2) m=2; print int(m*60) }')
+          START=$(date +%s)
+          START_UTC=$(date -u -d "@$START" +%FT%TZ)
+          END=$(awk -v s="$START" -v h="$HOURS" 'BEGIN{ print int(s + h*3600) }')
+          IFS=',' read -r -a LV <<< "${WATCH_LEVELS:-46100,45400,44950}"
+
+          declare -A HIT=()
+          LIVE_LAST=0
+          SPOT_CONF_SENT=""
+          W2_SENT=""
+          BART_ABS_SENT=0
+          SCALP_SENT=""
+          LAST_PX=""
+          LOW_PX=""
+          HIGH_PX=""
+
+          INIT_OUT=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || echo "{}")
+          INIT_PX=$(jq -r '.live_spot_usd // empty' <<< "$INIT_OUT" 2>/dev/null || true)
+          INIT_CB=$(jq -r '.microstructure.cb_prem_bps // "n/a"' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
+          INIT_SD1=$(jq -r '.microstructure.binance_spot_delta_1h_btc // "n/a"' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
+          INIT_SDL=$(jq -r '.microstructure.binance_spot_delta_live_1h_btc // "n/a"' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
+          INIT_REQ=$(jq -r '.spot_buying_return.req_live_spot_btc // 200' <<< "$INIT_OUT" 2>/dev/null || echo "200")
+          INIT_H6=$(jq -r '.spot_buying_return.prior_6h_high_usd // "n/a"' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
+
+          send "📡 <b>Pantau Real-Time SPOT BUYING AKTIF (v1.19.0)</b>
+          Harga sekarang: <b>\$${INIT_PX:-?}</b> • Cek tiap <b>$((INTERVAL/60)) menit</b> s/d <b>$(wib "$END") WIB</b>.
+
+          <b>📊 Jeroan Pasca-Reject \$47,4k Saat Ini:</b>
+          • SpotΔ Binance: Close 1H <b>${INIT_SD1} BTC</b> | Live jam ini <b>${INIT_SDL} BTC</b> <i>(butuh &gt;= +${INIT_REQ} BTC)</i>
+          • Coinbase Premium AS: <b>${INIT_CB} bps</b> <i>(AS masih diskon / belum belanja)</i>
+          • Atap 6 Jam Terakhir: <b>\$${INIT_H6}</b>
+
+          <b>🔔 Kamu langsung dikabari begitu salah satu menyala:</b>
+          1️⃣ <b>Live Spot Surge (Intra-1H):</b> SpotΔ live &gt;= +${INIT_REQ} BTC + Coinbase AS pulih/positif
+          2️⃣ <b>Close 1H Spot Buying Valid:</b> Reclaim atap 6J + CB &gt;= +1 bps, atau klimaks serapan spot &gt;= 35% vol
+          3️⃣ <b>Serapan Bawah Valid:</b> Pangkal Bart (\$44,95k–\$46,1k) diserap AS 4/4, Wave-2 HL Sweep 1H, atau Scalp 15m LONG A+ (7/7)"
+
+          while [ "$(date +%s)" -lt "$END" ]; do
+            NOW=$(date +%s)
+            OUT=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || echo "{}")
+            SC_OUT=$(timeout 120 node btc_scalp_engine.mjs --json --dry-run 2>/dev/null || echo "{}")
+
+            PX=$(jq -r '.live_spot_usd // empty' <<< "$OUT" 2>/dev/null || true)
+            CB_LIVE=$(jq -r '.microstructure.cb_prem_bps // "n/a"' <<< "$OUT" 2>/dev/null || echo "n/a")
+            CB_IMP24=$(jq -r '.microstructure.cb_prem_improve24h_bps // 0' <<< "$OUT" 2>/dev/null || echo "0")
+            SD_CLOSE=$(jq -r '.microstructure.binance_spot_delta_1h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
+            SD_LIVE=$(jq -r '.microstructure.binance_spot_delta_live_1h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
+            FUND=$(jq -r '.microstructure.okx_funding_8h_pct // "n/a"' <<< "$OUT" 2>/dev/null || echo "n/a")
+
+            SB_TRIG=$(jq -r '.spot_buying_return.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
+            SB_LIVE=$(jq -r '.spot_buying_return.live_building // false' <<< "$OUT" 2>/dev/null || echo "false")
+            SB_PATH=$(jq -r '.spot_buying_return.path // ""' <<< "$OUT" 2>/dev/null || true)
+            SB_BAR=$(jq -r '.spot_buying_return.bar_close_utc // ""' <<< "$OUT" 2>/dev/null || true)
+            SB_RATIO=$(jq -r '((.spot_buying_return.spot_delta_vol_ratio // 0) * 100 | round)' <<< "$OUT" 2>/dev/null || echo "0")
+            SB_REQ=$(jq -r '.spot_buying_return.req_live_spot_btc // 200' <<< "$OUT" 2>/dev/null || echo "200")
+
+            W2_TRIG=$(jq -r '.intra_range_w2_sweep.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
+            W2_BAR=$(jq -r '.intra_range_w2_sweep.bar_close_utc // ""' <<< "$OUT" 2>/dev/null || true)
+            BART_STAGE=$(jq -r '.bear_pump_bart_watch.stage // ""' <<< "$OUT" 2>/dev/null || true)
+            BART_SCORE=$(jq -r '.bear_pump_bart_watch.absorption_score // 0' <<< "$OUT" 2>/dev/null || echo "0")
+
+            SC_SIG=$(jq -r '.signal // ""' <<< "$SC_OUT" 2>/dev/null || true)
+            SC_BAR=$(jq -r '.decision_timestamp_utc // ""' <<< "$SC_OUT" 2>/dev/null || true)
+
+            echo "$(date -u +%FT%TZ) px=${PX:-?} sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps sb_live=${SB_LIVE} sb_trig=${SB_TRIG} bart=${BART_STAGE}(${BART_SCORE}/4) scalp=${SC_SIG}"
+
+            if [ -n "$PX" ]; then
+              LAST_PX="$PX"
+              if [ -z "$LOW_PX" ] || awk -v a="$PX" -v b="$LOW_PX" 'BEGIN{exit !(a<b)}'; then LOW_PX="$PX"; fi
+              if [ -z "$HIGH_PX" ] || awk -v a="$PX" -v b="$HIGH_PX" 'BEGIN{exit !(a>b)}'; then HIGH_PX="$PX"; fi
+
+              # Check origin zone checkpoints (1x per level)
+              for l in "${LV[@]}"; do
+                if [ -z "${HIT[$l]:-}" ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<=b)}'; then
+                  HIT[$l]=1
+                  SPOT_STAT="🔴 <b>Spot Buying BELUM masuk</b> (masih jualan/pasif — jangan tangkap pisau dulu)"
+                  if [ "$SB_LIVE" = "true" ] || [ "$SB_TRIG" = "true" ] || [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ]; then
+                    SPOT_STAT="🟢 <b>ADA TANDA SERAPAN SPOT MASUK!</b>"
+                  elif awk -v s="${SD_LIVE:-0}" -v c="${CB_LIVE:--20}" 'BEGIN{exit !(s>80 && c>=-7.5)}'; then
+                    SPOT_STAT="🟡 <b>Mulai ada tadahan awal</b> (tunggu konfirmasi penuh close candle)"
+                  fi
+                  send "📍 <b>Checkpoint Zona Pangkal: BTC menyentuh &lt;= \$${l}</b> (kini <b>\$${PX}</b> · $(wib "$NOW") WIB)
+          • SpotΔ Live 1H: <b>${SD_LIVE} BTC</b> (Close 1H: ${SD_CLOSE} BTC)
+          • Coinbase Premium AS: <b>${CB_LIVE} bps</b> (pulih 24H: +${CB_IMP24} bps) • Jeroan Serap Bart: <b>${BART_SCORE}/4</b>
+          • Status: ${SPOT_STAT}"
+                fi
+              done
+            fi
+
+            # 1) Early Intra-1H Live Spot Buying Surge
+            if [ "$SB_LIVE" = "true" ] && [ $((NOW - LIVE_LAST)) -ge 4500 ]; then
+              LIVE_LAST=$NOW
+              send "⚡💵 <b>DETEKSI DINI: LIVE SPOT BUYING MASUK!</b> (<b>\$${PX:-?}</b> · $(wib "$NOW") WIB)
+          • Binance SpotΔ Live Jam Ini: <b>+${SD_LIVE} BTC</b> <i>(melewati ambang +${SB_REQ} BTC!)</i>
+          • Coinbase Premium AS: <b>${CB_LIVE} bps</b> <i>(pulih +${CB_IMP24} bps dr dasar 24J — institusi AS mulai belanja!)</i>
+          • Funding Perp: <b>${FUND}%</b>
+          👉 <i>Pantau penutupan candle jam ini untuk konfirmasi penuh anti-fakeout.</i>"
+            fi
+
+            # 2) Confirmed Closed-1H Spot Buying Return (only on fresh bar >= START_UTC)
+            if [ "$SB_TRIG" = "true" ] && [ -n "$SB_BAR" ] && [[ ! "$SB_BAR" < "$START_UTC" ]] && [ "$SPOT_CONF_SENT" != "$SB_BAR" ]; then
+              SPOT_CONF_SENT="$SB_BAR"
+              PATH_LBL=$( [ "$SB_PATH" = "US_SPOT_RECLAIM_6H" ] && echo "Coinbase AS Positif + Reclaim Atap 6 Jam (Bear 24H WR 62,3%, MFE +4,5%)" || echo "Klimaks Serapan Beli Spot &gt;= 35% Vol (Bear 24H WR 61,1%)" )
+              send "🟢💵 <b>SPOT BUYING VALID TERKONFIRMASI (Close 1H)!</b>
+          Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB)
+          • Jalur: <b>${PATH_LBL}</b>
+          • Binance SpotΔ Close 1H: <b>+${SD_CLOSE} BTC</b> (<b>${SB_RATIO}%</b> rata-rata vol 1H)
+          • Coinbase Premium AS: <b>${CB_LIVE} bps</b> • Funding: <b>${FUND}%</b>"
+            fi
+
+            # 3) Confirmed Intra-Range Wave-2 Higher-Low Sweep + Spot Absorption (PF 2.58)
+            if [ "$W2_TRIG" = "true" ] && [ -n "$W2_BAR" ] && [[ ! "$W2_BAR" < "$START_UTC" ]] && [ "$W2_SENT" != "$W2_BAR" ]; then
+              W2_SENT="$W2_BAR"
+              W2_SL=$(jq -r '.intra_range_w2_sweep.stop_loss_usd // "?"' <<< "$OUT")
+              W2_TP=$(jq -r '.intra_range_w2_sweep.take_profit_usd // "?"' <<< "$OUT")
+              W2_SUB=$(jq -r '.intra_range_w2_sweep.sub_low_usd // "?"' <<< "$OUT")
+              send "🟢🎯 <b>WAVE-2 HIGHER-LOW SWEEP DISERAP SPOT (Setup A+ 2,0R · PF 2,58)!</b>
+          Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB) — Stop-hunt di bawah sub-low \$${W2_SUB} langsung dimakan pembeli spot (+${SD_CLOSE} BTC)!
+          • SL Ketat: <b>\$${W2_SL}</b> • Target 2,0R: <b>\$${W2_TP}</b>"
+            fi
+
+            # 4) Confirmed Bear-Bart Origin Retest 4/4 US Absorption (30 Jun / 13 Jul 2022 pattern)
+            if [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ] && [ "$BART_ABS_SENT" -eq 0 ]; then
+              BART_ABS_SENT=1
+              BART_ORIG=$(jq -r '.bear_pump_bart_watch.origin_low_usd // "?"' <<< "$OUT")
+              send "🟢🛡️ <b>PANGKAL PUMP DISERAP AS (4/4 LULUS — Pola 30 Jun / 13 Jul 2022)!</b>
+          Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB) — Zona pangkal \$${BART_ORIG} bertahan + Coinbase AS membaik (${CB_LIVE} bps) + SpotΔ hijau (+${SD_CLOSE} BTC) + Funding dingin!
+          👉 <i>Potensi kuat reli gelombang ke-2 dari pangkal.</i>"
+            fi
+
+            # 5) Confirmed 15m Scalp Engine A_PLUS_LONG (7/7)
+            if [ "$SC_SIG" = "A_PLUS_LONG" ] && [ -n "$SC_BAR" ] && [[ ! "$SC_BAR" < "$START_UTC" ]] && [ "$SCALP_SENT" != "$SC_BAR" ]; then
+              SCALP_SENT="$SC_BAR"
+              SC_HTML=$(jq -r '.telegram_html // empty' <<< "$SC_OUT" 2>/dev/null || true)
+              [ -n "$SC_HTML" ] && send "$SC_HTML"
+            fi
+
+            REM=$((END - $(date +%s)))
+            [ "$REM" -le 0 ] && break
+            sleep $(( REM < INTERVAL ? REM : INTERVAL ))
+          done
+
+          send "⏹️ <b>Sesi Pantau Real-Time Spot Buying selesai</b> ($(wib "$(date +%s)") WIB)
+          • Harga terakhir: <b>\$${LAST_PX:-?}</b> (Rentang sesi: \$${LOW_PX:-?} – \$${HIGH_PX:-?})
+          • Pemantauan jam-jaman tetap lanjut otomatis 24/7 lewat bot <b>btc-ltf-1h-alert (v1.19.0)</b> &amp; <b>btc-scalp-15m-alert (v1.1.0)</b>."
