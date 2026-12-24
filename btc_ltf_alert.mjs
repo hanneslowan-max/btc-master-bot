@@ -187,11 +187,13 @@ export async function fetchMicrostructure(spotRef) {
   const cbPremUsd = (cbPx && binPx) ? +(cbPx - binPx).toFixed(1) : null;
   const cbPremBps = (cbPx && binPx) ? +((cbPx / binPx - 1) * 10000).toFixed(1) : null;
 
-  const fundingPct = okxFund?.data?.[0]?.fundingRate != null
-    ? +(+okxFund.data[0].fundingRate * 100).toFixed(5)
+  const rawOkxFund = okxFund?.data?.[0]?.fundingRate;
+  const fundingPct = (rawOkxFund != null && String(rawOkxFund).trim() !== '' && isFinite(Number(rawOkxFund)))
+    ? +(Number(rawOkxFund) * 100).toFixed(5)
     : null;
-  const nextFundingPct = okxFund?.data?.[0]?.nextFundingRate != null
-    ? +(+okxFund.data[0].nextFundingRate * 100).toFixed(5)
+  const rawOkxNextFund = okxFund?.data?.[0]?.nextFundingRate;
+  const nextFundingPct = (rawOkxNextFund != null && String(rawOkxNextFund).trim() !== '' && isFinite(Number(rawOkxNextFund)))
+    ? +(Number(rawOkxNextFund) * 100).toFixed(5)
     : null;
   const okxFundHistParsed = Array.isArray(okxFundHist?.data)
     ? okxFundHist.data
