@@ -26,10 +26,14 @@ import { computeCalibratedProbabilities, evaluateLtfEngine } from '../btc_ltf_en
 import {
   evaluateBottomingProcess,
   evaluateLongWashout,
+  evaluateShortWashout,
   evaluateBearPumpBartWatch,
   evaluateWeeklyOpenFakeout,
   evaluateIntraRangeW2Sweep,
   evaluateSpotBuyingReturn,
+  evaluateShortReloadGuard,
+  evaluateOptionsExpiryPin,
+  parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
   formatLiquidityMicroRadarLines,
@@ -1758,5 +1762,104 @@ test('LTF Alert v1.19.0: evaluateSpotBuyingReturn — US Reclaim 6H, Heavy Clima
   assert.equal(pathB.triggered, true);
   assert.equal(pathB.path, 'HEAVY_SPOT_CLIMAX_ABSORPTION');
 });
+
+test('LTF Alert v1.20.0: Short-Reload Squeeze Shield, Post-Squeeze Exhaustion Fade, WeeklyOpen Crowded-Short Guard, & Deribit Active-Band Max Pain', () => {
+  const H1_MS = 3600000;
+  const T0 = Date.UTC(2026, 11, 23, 0, 0, 0);
+
+  // 1) Active Short-Reloading Squeeze (Dec 24 15:40 WIB archetype: price rallied +2.4% from $47,000 -> $48,130 while OKX funding dropped +0.0070% -> +0.0028% & Next FR 0.0000%)
+  const sqz1h = Array.from({ length: 36 }, (_, k) => {
+    const px = k < 24 ? 47000 : 47000 + (k - 23) * 95; // climbs to 48,140
+    return { t: T0 + k * H1_MS, o: px - 60, h: px + 80, l: px - 80, c: px, v: 950, delta: k >= 32 ? 120 : 15 };
+  });
+  const srgActive = evaluateShortReloadGuard({
+    bin_1h_bars: sqz1h,
+    bin_closed_1h_bar: sqz1h[35],
+    live_spot_usd: 48140,
+    okx_funding_8h_pct: 0.0028,
+    okx_next_funding_8h_pct: 0.0,
+    okx_prev_max24h_funding_8h_pct: 0.007,
+    okx_oi_6h_chg_pct: 1.4,
+    cb_prem_bps: -10.4,
+  }, { htf_4h_anchor: { ema200_usd: 54000 } });
+  assert.equal(srgActive.active, true);
+  assert.equal(srgActive.stage, 'SHORT_RELOAD_SQUEEZE_ACTIVE');
+  assert.ok(srgActive.median_squeeze_target_usd > 48900);
+
+  // Calibrated evaluateShortWashout MUST NOT declare COMPLETE while funding is only +0.0028% -> Next 0.0000%!
+  const swReload = evaluateShortWashout({
+    okx_ls_1h: 2.26,
+    okx_funding_8h_pct: 0.0028,
+    okx_next_funding_8h_pct: 0.0,
+    okx_prev_max24h_funding_8h_pct: 0.007,
+    hl_funding_8h_pct: 0.0013,
+    gate_short_liq_12h_usd_m: 3.5,
+    okx_top_pos_ls_1h: 0.917,
+    cb_prem_bps: -10.4,
+    deribit_otm_skew_pts: 21.0,
+  }, { ltf_1h_hud: { supertrend_10_3_dir: 'UP' } });
+  assert.notEqual(swReload.status, 'COMPLETE');
+  assert.equal(swReload.status, 'SQUEEZE_RISK');
+
+  // 2) Post-Squeeze Shorts Flushed Exhaustion Fade (Bear regime < 200D EMA, overbought RSI1H >= 62, Funding jumped hot >= +0.0105%, CB Prem -11.5 bps, 1H Red + SpotΔ -185 BTC)
+  const exhBars = sqz1h.map((b, k) => k === 35
+    ? { t: b.t, o: 48650, h: 48820, l: 48200, c: 48260, v: 1850, delta: -185 }
+    : (k >= 28 ? { ...b, c: 47200 + (k - 27) * 210, h: 47260 + (k - 27) * 210 } : b));
+  const srgFlushed = evaluateShortReloadGuard({
+    bin_1h_bars: exhBars,
+    bin_closed_1h_bar: exhBars[35],
+    live_spot_usd: 48260,
+    okx_funding_8h_pct: 0.0105,
+    okx_next_funding_8h_pct: 0.0095,
+    hl_funding_8h_pct: 0.01,
+    cb_prem_closed_1h_bps: -11.5,
+  }, { htf_4h_anchor: { ema200_usd: 54000 } });
+  assert.equal(srgFlushed.active, true);
+  assert.equal(srgFlushed.stage, 'POST_SQUEEZE_SHORTS_FLUSHED_FADE');
+  assert.ok(srgFlushed.stop_loss_usd > 48820 && srgFlushed.target_reversion_usd < 48260);
+
+  // 3) Weekly Open Mon-Tue Fakeout MUST block premature short if funding <= +0.0020% (crowded shorts)
+  const MON = Date.UTC(2026, 11, 21, 0, 0, 0);
+  const woBars = Array.from({ length: 35 }, (_, k) => k === 0
+    ? { t: MON, o: 46000, h: 46100, l: 45950, c: 46050, v: 900, delta: 20 }
+    : k < 34
+      ? { t: MON + k * H1_MS, o: 46050 + k * 50, h: 46120 + k * 50, l: 46020 + k * 50, c: 46080 + k * 50, v: 850, delta: 10 }
+      : { t: MON + 34 * H1_MS, o: 48060, h: 48150, l: 47790, c: 47840, v: 1500, delta: -120 });
+  const woBlocked = evaluateWeeklyOpenFakeout({
+    bin_1h_bars: woBars,
+    bin_closed_1h_bar: woBars[34],
+    cb_prem_closed_1h_bps: -5.0,
+    okx_funding_8h_pct: 0.0008, // crowded shorts!
+  });
+  assert.equal(woBlocked.triggered, false);
+  assert.equal(woBlocked.blocked_short_reload, true);
+  assert.equal(woBlocked.tier, 'BLOCKED_SHORT_RELOAD');
+
+  // 4) Deribit 25DEC26 Yearly Mega Expiry Active-Band Max Pain (filters out legacy $90k-$100k strikes distorting Full Max Pain)
+  const nowDec24 = Date.UTC(2026, 11, 24, 9, 0, 0); // 23h before 25DEC26 08:00 UTC!
+  const mockChain = [
+    { instrument_name: 'BTC-25DEC26-44000-P', open_interest: 4500, underlying_price: 48100 },
+    { instrument_name: 'BTC-25DEC26-45000-P', open_interest: 4200, underlying_price: 48100 },
+    { instrument_name: 'BTC-25DEC26-48000-C', open_interest: 1250, underlying_price: 48100 },
+    { instrument_name: 'BTC-25DEC26-50000-C', open_interest: 2500, underlying_price: 48100 },
+    { instrument_name: 'BTC-25DEC26-50000-P', open_interest: 4700, underlying_price: 48100 },
+    { instrument_name: 'BTC-25DEC26-52000-C', open_interest: 2800, underlying_price: 48100 },
+    { instrument_name: 'BTC-25DEC26-95000-P', open_interest: 18000, underlying_price: 48100 }, // legacy ITM put from bull top!
+  ];
+  const parsedExp = parseDeribitMajorExpiry(mockChain, 48100, nowDec24);
+  assert.equal(parsedExp.expiry_code, '25DEC26');
+  assert.equal(parsedExp.tier, 'YEARLY_MEGA');
+  assert.equal(parsedExp.pin_window_36h_active, true);
+  assert.equal(parsedExp.hours_to_expiry, 23);
+  assert.equal(parsedExp.put_wall_below_usd, 44000);
+  assert.equal(parsedExp.call_wall_above_usd, 52000);
+  assert.ok(parsedExp.active_band_max_pain_usd >= 48000 && parsedExp.active_band_max_pain_usd <= 52000);
+  assert.ok(parsedExp.full_max_pain_usd > parsedExp.active_band_max_pain_usd);
+
+  const expHud = evaluateOptionsExpiryPin({ deribit_major_expiry: parsedExp }, nowDec24);
+  const hudHtml = formatLiquidityMicroRadarLines(woBlocked, null, null, srgActive, expHud).join('\n');
+  assert.ok(hudHtml.includes('JANGAN SHORT DULU') && hudHtml.includes('Mega Expiry Tahunan 25DEC26'));
+});
+
 
 

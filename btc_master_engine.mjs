@@ -519,20 +519,76 @@ async function fetchDeribitOptionsRadar() {
     const opts = bookJ.result || [];
     let putOI = 0, callOI = 0, spotIdx = 0;
     const putIVs = [], callIVs = [];
+    const byExp = new Map();
     for (const o of opts) {
       if (!o.underlying_price || !o.open_interest) continue;
       spotIdx = o.underlying_price;
       const parts = o.instrument_name.split('-');
       if (parts.length !== 4) continue;
-      const strike = +parts[2], type = parts[3];
+      const code = parts[1], strike = +parts[2], type = parts[3];
       if (type === 'P') putOI += o.open_interest; else if (type === 'C') callOI += o.open_interest;
-      const expMs = Date.parse(parts[1].replace(/(\d+)([A-Z]{3})(\d+)/, '$1 $2 20$3 UTC'));
+      const expMs = Date.parse(code.replace(/(\d+)([A-Z]{3})(\d+)/, '$1 $2 20$3 08:00:00 UTC'));
       const dte = (expMs - nowMs) / 86400000;
       if (dte >= 14 && dte <= 45 && o.mark_iv > 10 && o.mark_iv < 250 && o.open_interest > 10) {
         const mny = strike / spotIdx;
         if (type === 'P' && mny >= 0.82 && mny <= 0.93) putIVs.push(o.mark_iv);
         if (type === 'C' && mny >= 1.07 && mny <= 1.18) callIVs.push(o.mark_iv);
       }
+      if (isFinite(expMs) && expMs > nowMs && dte <= 42 && (type === 'C' || type === 'P')) {
+        let rec = byExp.get(code);
+        if (!rec) { rec = { code, expMs, totOi: 0, strikes: new Map() }; byExp.set(code, rec); }
+        rec.totOi += o.open_interest;
+        const sc = rec.strikes.get(strike) || { C: 0, P: 0 };
+        sc[type] += o.open_interest;
+        rec.strikes.set(strike, sc);
+      }
+    }
+    let majorExpiry = null;
+    const majors = [];
+    for (const rec of byExp.values()) {
+      const d = new Date(rec.expMs);
+      const daysInMo = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+      const isLastFri = d.getUTCDay() === 5 && (d.getUTCDate() + 7 > daysInMo);
+      if (isLastFri || rec.totOi >= 25000) {
+        const tier = d.getUTCMonth() === 11 && isLastFri ? 'YEARLY_MEGA' : ([2, 5, 8].includes(d.getUTCMonth()) && isLastFri ? 'QUARTERLY' : 'MONTHLY');
+        majors.push({ ...rec, tier });
+      }
+    }
+    if (majors.length && spotIdx > 0) {
+      majors.sort((a, b) => a.expMs - b.expMs);
+      const tgt = majors[0];
+      const calcMp = (minS = 0, maxS = Infinity) => {
+        const sts = [...tgt.strikes.keys()].filter(s => s >= minS && s <= maxS).sort((a, b) => a - b);
+        if (!sts.length) return null;
+        let bestP = Infinity, bestS = null;
+        for (const t of sts) {
+          let p = 0;
+          for (const s of sts) {
+            const sc = tgt.strikes.get(s);
+            if (t > s) p += (t - s) * sc.C;
+            if (t < s) p += (s - t) * sc.P;
+          }
+          if (p < bestP) { bestP = p; bestS = t; }
+        }
+        return bestS;
+      };
+      let putWall = null, putWallOi = 0, callWall = null, callWallOi = 0;
+      for (const [s, sc] of tgt.strikes.entries()) {
+        if (s >= spotIdx * 0.88 && s <= spotIdx * 1.005 && sc.P > putWallOi) { putWallOi = sc.P; putWall = s; }
+        if (s >= spotIdx * 0.995 && s <= spotIdx * 1.12 && sc.C > callWallOi) { callWallOi = sc.C; callWall = s; }
+      }
+      const hrs = +((tgt.expMs - nowMs) / 3600000).toFixed(1);
+      majorExpiry = {
+        expiry_code: tgt.code,
+        tier: tgt.tier,
+        hours_to_expiry: hrs,
+        pin_window_36h_active: hrs > 0 && hrs <= 36,
+        total_oi_btc: Math.round(tgt.totOi),
+        full_max_pain_usd: calcMp(),
+        active_band_max_pain_usd: calcMp(spotIdx * 0.75, spotIdx * 1.25) ?? calcMp(),
+        put_wall_below_usd: putWall,
+        call_wall_above_usd: callWall,
+      };
     }
     const avg = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : null;
     const pIV = avg(putIVs), cIV = avg(callIVs);
@@ -545,9 +601,10 @@ async function fetchDeribitOptionsRadar() {
       otm_call_iv_pct: cIV != null ? +cIV.toFixed(1) : null,
       put_minus_call_skew_pts: skew,
       skew_regime: skew == null ? 'N/A' : skew >= 8 ? 'EXTREME_CRASH_HEDGING (Heavy Put Fear)' : skew >= 3 ? 'DEFENSIVE_PUT_DEMAND' : skew <= -3 ? 'CALL_FOMO_EUPHORIA' : 'BALANCED',
+      major_expiry_pin: majorExpiry,
     };
   } catch {
-    return { ok: false, dvol_iv_pct: null, put_call_oi_ratio: null, otm_put_iv_pct: null, otm_call_iv_pct: null, put_minus_call_skew_pts: null, skew_regime: 'UNAVAILABLE' };
+    return { ok: false, dvol_iv_pct: null, put_call_oi_ratio: null, otm_put_iv_pct: null, otm_call_iv_pct: null, put_minus_call_skew_pts: null, skew_regime: 'UNAVAILABLE', major_expiry_pin: null };
   }
 }
 
@@ -2307,6 +2364,7 @@ const output = {
     deribit_put_call_oi: deribit.put_call_oi_ratio,
     deribit_otm_put_minus_call_skew_pts: deribit.put_minus_call_skew_pts,
     deribit_skew_regime: deribit.skew_regime,
+    deribit_major_expiry: deribit.major_expiry_pin ?? null,
     smart_money_phase: smPhase,
     smart_money_score_0_100: smScore,
     pure_absorption_div_pct: rkDiv[di] != null ? +(rkDiv[di] * 100).toFixed(1) : null,
@@ -2440,6 +2498,10 @@ if (!opts.silent) {
     console.log('[4] DERIBIT OPTIONS & SMART MONEY RADAR');
     console.log(`    Options : DVOL ${r.deribit_dvol_iv_pct ?? 'n/a'}% vs RV30 ${r.btc_rv30_pct}% (IV-RV ${r.iv_minus_rv_fear_pts >= 0 ? '+' : ''}${r.iv_minus_rv_fear_pts ?? 'n/a'}pts) | P/C OI ${r.deribit_put_call_oi ?? 'n/a'}`);
     console.log(`    IV Skew : 15-45D OTM Put-Call Skew ${r.deribit_otm_put_minus_call_skew_pts != null ? `${r.deribit_otm_put_minus_call_skew_pts >= 0 ? '+' : ''}${r.deribit_otm_put_minus_call_skew_pts}` : 'n/a'} IV pts -> ${r.deribit_skew_regime}`);
+    if (r.deribit_major_expiry) {
+      const me = r.deribit_major_expiry;
+      console.log(`    MaxPain : ${me.expiry_code} (${me.tier}, ${me.hours_to_expiry}h) OI ${me.total_oi_btc.toLocaleString('en-US')} BTC | Active MaxPain ${fmtUsd(me.active_band_max_pain_usd)} (Full ${fmtUsd(me.full_max_pain_usd)}) | PutWall ${fmtUsd(me.put_wall_below_usd)} - CallWall ${fmtUsd(me.call_wall_above_usd)}${me.pin_window_36h_active ? ' [📌 GAMMA-PIN 36H AKTIF]' : ''}`);
+    }
     console.log(`    Wyckoff : ${r.smart_money_phase} (Skor ${r.smart_money_score_0_100}/100 | Div p${r.pure_absorption_div_pct} | Stable30D ${r.stablecoin_30d_growth_pct}% p${r.stablecoin_30d_pct})`);
     console.log(`    OKX Fund: 14D ${r.okx_funding_14d_gross_pct ?? 'n/a'}% ann | Live8H ${r.okx_funding_latest_8h_pct ?? 'n/a'}% (${r.okx_funding_latest_8h_ann_pct ?? 'n/a'}% ann) | Retail L/S ${r.okx_retail_ls_ratio ?? 'n/a'} (p${r.okx_retail_ls_180d_pct ?? 'n/a'})`);
     console.log('--------------------------------------------------------------------------------');
@@ -2742,6 +2804,9 @@ export function formatTelegramHtml(o) {
     `• <b>Kredit:</b> ${cr?.emoji ?? '⚪'} <b>${esc(crMap[cr?.status] || cr?.status)}</b>`,
     `   <i>${crFlags}</i>`,
     `• <b>Opsi &amp; Fund:</b> DVOL ${opt.deribit_dvol_iv_pct ?? 'n/a'}% · Skew ${sgn(opt.deribit_otm_put_minus_call_skew_pts, '')} · Fund ${opt.okx_funding_14d_gross_pct ?? 'n/a'}%`,
+    ...(opt.deribit_major_expiry?.pin_window_36h_active
+      ? [`• <b>Gamma-Pin ${esc(opt.deribit_major_expiry.expiry_code)} (${opt.deribit_major_expiry.hours_to_expiry}J):</b> MaxPain Aktif <b>${usd(opt.deribit_major_expiry.active_band_max_pain_usd)}</b> · Put <b>${usd(opt.deribit_major_expiry.put_wall_below_usd)}</b> – Call <b>${usd(opt.deribit_major_expiry.call_wall_above_usd)}</b>`]
+      : []),
     `• <b>Wyckoff:</b> ${esc(wyckMap[opt.smart_money_phase] || opt.smart_money_phase)} (${opt.smart_money_score_0_100 ?? 'n/a'}/100)`,
     '',
     '<b>━━━ 🎯 LEVEL PEMICU ━━━</b>',
