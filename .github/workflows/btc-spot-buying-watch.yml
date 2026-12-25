@@ -72,13 +72,13 @@ jobs:
           FORCE_RESTART: ${{ inputs.force_restart || 'false' }}
           PAUSED: ${{ vars.PAUSE_24X7_WATCHER || 'false' }}
         run: |
-          if [ "$PAUSED" = "true" ] && [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+          if [ "$PAUSED" = "true" ]; then
             echo "PAUSE_24X7_WATCHER=true — standing down."
             echo "should_start=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_RESTART" = "true" ]; then
-            echo "Manual/forced restart requested — proceeding."
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "workflow_dispatch (auto-relay baton or manual run) — proceeding to concurrency-locked watch-loop."
             echo "should_start=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -86,10 +86,10 @@ jobs:
             --jq "[.workflow_runs[] | select((.id | tostring) != \"${RUN_ID}\" and (.status == \"in_progress\" or .status == \"queued\" or .status == \"waiting\" or .status == \"pending\"))] | length" 2>/dev/null || echo "0")
           echo "Other active/queued daemon shifts: ${ACTIVE}"
           if [ "${ACTIVE:-0}" -gt 0 ]; then
-            echo "Daemon shift already running — watchdog exiting cleanly in 3s."
+            echo "Daemon shift already running — scheduled watchdog exiting cleanly in 2s."
             echo "should_start=false" >> "$GITHUB_OUTPUT"
           else
-            echo "No active daemon shift detected — booting fresh 24/7 shift!"
+            echo "No active daemon shift detected — scheduled watchdog booting fresh 24/7 shift!"
             echo "should_start=true" >> "$GITHUB_OUTPUT"
           fi
 
