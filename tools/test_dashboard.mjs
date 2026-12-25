@@ -35,6 +35,8 @@ import {
   evaluateOptionsExpiryPin,
   evaluateTrappedLateShorts,
   evaluateTrappedLateLongs,
+  summarizeMultiVenueFunding,
+  evaluateMultiVenueFundingBreadth,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -2019,6 +2021,112 @@ test('evaluateTrappedLateLongs: Dec 15 late-longs trap, Bull Coinbase guard, and
   const resNoOi = evaluateTrappedLateLongs({ ...microBearTrap, perp_oi_1h_map: flatOiMap });
   assert.equal(resNoOi.triggered, false);
 });
+
+test('multi-venue funding breadth v1.23: split-funding false-squeeze suppression, weekly-open outlier tolerance, and broad contagion squeeze', () => {
+  const t0 = Date.UTC(2026, 11, 22, 18, 0, 0); // Tuesday 18:00 UTC (42h into week)
+  const bars1h = [];
+  for (let k = 0; k < 72; k++) {
+    const t = t0 - (71 - k) * 3600000;
+    // Monday 00:00 UTC is at k = 71 - 42 = 29 (wo = 47000)
+    let o = 48500, h = 48700, l = 48350, c = 48550, delta = -40;
+    if (k === 29) { o = 47000; h = 47250; l = 46950; c = 47200; }
+    else if (k >= 30 && k <= 62) { o = 49200; h = 49800; l = 49000; c = 49600; }
+    else if (k >= 63 && k <= 70) { o = 49600; h = 49750; l = 48350; c = 48600; delta = -120; }
+    else if (k === 71) { o = 48800; h = 48850; l = 48480; c = 48550; delta = -164; } // Red 1H bar (+3.3% above Mon WO 47000)
+    bars1h.push({ t, o, h, l, c, v: 1400, delta });
+  }
+
+  // 1) Split Funding (2/9 negative: Bitget & HTX, 7/9 positive + CB -6.1 bps + SpotΔ -164 BTC)
+  const splitMicro = {
+    bin_1h_bars: bars1h,
+    cb_prem_bps: -6.1,
+    cb_prem_closed_1h_bps: -6.1,
+    binance_spot_delta_1h_btc: -164,
+    okx_funding_8h_pct: 0.0023,
+    okx_prev_max24h_funding_8h_pct: 0.0100,
+    hl_funding_8h_pct: 0.0100,
+    bitget_funding_8h_pct: -0.0015,
+    gate_funding_8h_pct: 0.0022,
+    deribit_funding_8h_pct: 0.0078,
+    htx_funding_8h_pct: -0.0008,
+    kraken_funding_8h_pct: 0.0036,
+    binance_funding_8h_pct: 0.0100,
+    bybit_funding_8h_pct: 0.0046,
+    okx_ls_1h: 1.39,
+    gate_acc_ls_1h: 1.08,
+    gate_short_liq_12h_usd_m: 3.7,
+    okx_top_pos_ls_1h: 0.986,
+    gate_top_pos_ls_1h: 1.214,
+  };
+  const fbSplit = summarizeMultiVenueFunding(splitMicro);
+  assert.equal(fbSplit.venue_count, 9);
+  assert.equal(fbSplit.neg_count, 2);
+  assert.equal(fbSplit.pos_count, 7);
+  assert.equal(fbSplit.is_split_neg_minority, true);
+  assert.equal(fbSplit.is_broad_neg_contagion, false);
+
+  const radarSplit = evaluateMultiVenueFundingBreadth(splitMicro);
+  assert.equal(radarSplit.triggered, false);
+  assert.equal(radarSplit.tier, 'SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW');
+  assert.equal(radarSplit.long_action, 'DO_NOT_BUY_FAKE_SQUEEZE');
+
+  // False SHORT_SQUEEZE_BUILDING must be suppressed in evaluateShortWashout!
+  const swSplit = evaluateShortWashout(splitMicro, { ltf_1h_hud: { supertrend_10_3_dir: 'UP' } });
+  assert.equal(swSplit.squeeze_risk, false);
+  assert.equal(swSplit.split_funding_whipsaw, true);
+  assert.equal(swSplit.status, 'SPLIT_FUNDING_WHIPSAW');
+
+  // WeeklyOpenFakeout must NOT be falsely blocked by 2 outlier negative retail venues when 7/9 are positive (median +0.0036%, secondMin -0.0008% -> test 1 outlier neg with secondMin > +0.0020%)
+  const woSplit1 = evaluateWeeklyOpenFakeout({ ...splitMicro, htx_funding_8h_pct: 0.0024 });
+  assert.equal(woSplit1.triggered, true);
+  assert.equal(woSplit1.blocked_short_reload, false);
+
+  // 2) Contagion Building (6/9 negative, median -0.0024%, but Coinbase still -4.8 bps & 1H red -> WAIT_SPOT)
+  const contagionWaitMicro = {
+    ...splitMicro,
+    cb_prem_bps: -4.8,
+    cb_prem_closed_1h_bps: -4.8,
+    okx_funding_8h_pct: -0.0032,
+    hl_funding_8h_pct: -0.0018,
+    bitget_funding_8h_pct: -0.0045,
+    gate_funding_8h_pct: -0.0024,
+    deribit_funding_8h_pct: 0.0012,
+    htx_funding_8h_pct: -0.0038,
+    kraken_funding_8h_pct: -0.0015,
+    binance_funding_8h_pct: 0.0042,
+    bybit_funding_8h_pct: 0.0020,
+  };
+  const radarWait = evaluateMultiVenueFundingBreadth(contagionWaitMicro);
+  assert.equal(radarWait.triggered, false);
+  assert.equal(radarWait.tier, 'CONTAGION_BUILDING_WAIT_SPOT');
+
+  // 3) Confirmed Broad Negative Contagion + US Coinbase Positive (+1.9 bps) + 1H Green Spot Reclaim -> TRIGGERED!
+  const barsReclaim = bars1h.slice(0, -1).concat([{
+    t: bars1h[71].t,
+    o: 48520,
+    h: 49080,
+    l: 48490,
+    c: 49020, // c > o && c > prev.h (49850? adjust prev bar h to 48900)
+    v: 1850,
+    delta: 215,
+  }]);
+  barsReclaim[70] = { ...barsReclaim[70], h: 48900, l: 48200, c: 48520 };
+  const radarTrig = evaluateMultiVenueFundingBreadth({
+    ...contagionWaitMicro,
+    bin_1h_bars: barsReclaim,
+    cb_prem_bps: 1.9,
+    cb_prem_closed_1h_bps: 1.9,
+    binance_spot_delta_1h_btc: 215,
+  });
+  assert.equal(radarTrig.triggered, true);
+  assert.equal(radarTrig.tier, 'HIGH_CONVICTION_CONTAGION_SQUEEZE');
+  assert.equal(radarTrig.short_action, 'COVER_SHORT_IMMEDIATELY');
+  assert.ok(radarTrig.take_profit_usd > radarTrig.close_1h_usd && radarTrig.stop_loss_usd < radarTrig.close_1h_usd);
+
+  const html = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, radarTrig).join('\n');
+  assert.ok(html.includes('PENULARAN NEGATIF MAYORITAS') && html.includes('Tutup Short'));
+});
+
 
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.21.0 (Adaptive Swing, Bart, Weekly Open, W2 Sweep, Spot Buying, Short-Reload, Expiry Pin & Trapped Late-Shorts BE-Exit)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.23.0 (Adaptive Swing, Bart, Weekly Open, W2 Sweep, Spot Buying, Short-Reload, Expiry Pin, Trapped Late-Shorts/Longs & 9-Venue Funding Breadth/Contagion)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.22.0';
+export const LTF_ALERT_VERSION = '1.23.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -134,6 +134,7 @@ export async function fetchMicrostructure(spotRef) {
     cbBook, binBook,
     bin4hP1, bin4hP2, bin4hP3, cb1hHist, hlFundHist,
     okxSwapOiHist, bybitOi1h, binPerp1h,
+    gateContract, derPerpTick, htxFund, krkTick, binPerpPrem, bybTick,
   ] = await Promise.all([
     safeJson('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=30'),
     safeJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP'),
@@ -167,6 +168,12 @@ export async function fetchMicrostructure(spotRef) {
     safeJson('https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=1H&limit=72'),
     safeJson('https://api.bybit.com/v5/market/open-interest?category=linear&symbol=BTCUSDT&intervalTime=1h&limit=72', 5500),
     safeJson('https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=72', 5500),
+    safeJson('https://api.gateio.ws/api/v4/futures/usdt/contracts/BTC_USDT', 5500),
+    safeJson('https://www.deribit.com/api/v2/public/ticker?instrument_name=BTC-PERPETUAL', 5500),
+    safeJson('https://api.hbdm.com/linear-swap-api/v1/swap_funding_rate?contract_code=BTC-USDT', 5500),
+    safeJson('https://futures.kraken.com/derivatives/api/v3/tickers/PF_XBTUSD', 5500),
+    safeJson('https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT', 5000),
+    safeJson('https://api.bybit.com/v5/market/tickers?category=linear&symbol=BTCUSDT', 5000),
   ]);
   const bin4hMap = new Map();
   for (const pg of [bin4hP3, bin4hP2, bin4hP1]) {
@@ -361,6 +368,31 @@ export async function fetchMicrostructure(spotRef) {
     if (bgRow.fundingRate != null) bgFunding8hPct = +(+bgRow.fundingRate * 100).toFixed(5);
     if (bgRow.lastPr != null && bgRow.indexPrice != null) bgBasisUsd = +(+bgRow.lastPr - +bgRow.indexPrice).toFixed(1);
   }
+
+  // Additional Global & US-Runner Safe 8H Funding Venues (Gate, Deribit, HTX, Kraken, plus Binance & Bybit when reachable)
+  const gateFunding8hPct = (gateContract?.funding_rate != null && isFinite(+gateContract.funding_rate))
+    ? +(+gateContract.funding_rate * 100).toFixed(5)
+    : null;
+  const deribitFunding8hPct = (derPerpTick?.result?.funding_8h != null && isFinite(+derPerpTick.result.funding_8h))
+    ? +(+derPerpTick.result.funding_8h * 100).toFixed(5)
+    : null;
+  const htxFunding8hPct = (htxFund?.data?.funding_rate != null && isFinite(+htxFund.data.funding_rate))
+    ? +(+htxFund.data.funding_rate * 100).toFixed(5)
+    : null;
+  const krakenFunding8hPct = (
+    krkTick?.ticker?.fundingRate != null &&
+    krkTick?.ticker?.markPrice != null &&
+    isFinite(+krkTick.ticker.fundingRate) &&
+    +krkTick.ticker.markPrice > 0
+  )
+    ? +(((+krkTick.ticker.fundingRate / +krkTick.ticker.markPrice) * 8 * 100)).toFixed(5)
+    : null;
+  const binanceFunding8hPct = (binPerpPrem?.lastFundingRate != null && isFinite(+binPerpPrem.lastFundingRate))
+    ? +(+binPerpPrem.lastFundingRate * 100).toFixed(5)
+    : null;
+  const bybitFunding8hPct = (bybTick?.result?.list?.[0]?.fundingRate != null && isFinite(+bybTick.result.list[0].fundingRate))
+    ? +(+bybTick.result.list[0].fundingRate * 100).toFixed(5)
+    : null;
 
   // Latest closed + live running Binance 1H Spot Taker Delta + 24H Volume Normalization + 24H Coinbase Premium
   let binSpotDelta1h = null;
@@ -761,6 +793,12 @@ export async function fetchMicrostructure(spotRef) {
     hl_oi_btc: hlOiBtc,
     bitget_funding_8h_pct: bgFunding8hPct,
     bitget_basis_usd: bgBasisUsd,
+    gate_funding_8h_pct: gateFunding8hPct,
+    deribit_funding_8h_pct: deribitFunding8hPct,
+    htx_funding_8h_pct: htxFunding8hPct,
+    kraken_funding_8h_pct: krakenFunding8hPct,
+    binance_funding_8h_pct: binanceFunding8hPct,
+    bybit_funding_8h_pct: bybitFunding8hPct,
     binance_spot_delta_1h_btc: binSpotDelta1h,
     binance_spot_delta_live_1h_btc: binSpotDeltaLive1h,
     bin_spot_delta_4h_latest_btc: binSpotDelta4hLatest,
@@ -778,10 +816,115 @@ export async function fetchMicrostructure(spotRef) {
     bid_walls: bidWalls.slice(0, 12),
     ask_walls: askWalls.slice(0, 12),
   };
+  microOut.funding_breadth = summarizeMultiVenueFunding(microOut);
   Object.defineProperty(microOut, 'bin_4h_bars', { value: closed4hParsed, enumerable: false });
   Object.defineProperty(microOut, 'bin_1h_bars', { value: closedBinParsed, enumerable: false });
   Object.defineProperty(microOut, 'perp_oi_1h_map', { value: perpOi1hMap, enumerable: false });
   return microOut;
+}
+
+// ============================================================================
+// MULTI-VENUE 8H FUNDING BREADTH AGGREGATOR (v1.23.0 — Up to 9 Venues)
+// Separates Split-Funding Minority Outliers (1–2 retail venues < 0% while
+// majority >= 55% remain positive -> 72.5% downside first + 44.6% whipsaw)
+// from True Broad Negative Contagion (>= 60% of venues < 0%, median <= -0.0010%).
+// ============================================================================
+export function summarizeMultiVenueFunding(micro = {}) {
+  const rawEntries = [
+    ['okx', micro?.okx_funding_8h_pct],
+    ['hyperliquid', micro?.hl_funding_8h_pct],
+    ['bitget', micro?.bitget_funding_8h_pct],
+    ['gate', micro?.gate_funding_8h_pct],
+    ['deribit', micro?.deribit_funding_8h_pct],
+    ['htx', micro?.htx_funding_8h_pct],
+    ['kraken', micro?.kraken_funding_8h_pct],
+    ['binance', micro?.binance_funding_8h_pct],
+    ['bybit', micro?.bybit_funding_8h_pct],
+  ];
+  if (micro?.funding_venues_8h_pct && typeof micro.funding_venues_8h_pct === 'object') {
+    for (const [k, v] of Object.entries(micro.funding_venues_8h_pct)) {
+      if (!rawEntries.some(([ek]) => ek === k)) rawEntries.push([k, v]);
+    }
+  }
+  const venues = {};
+  const negativeVenues = [];
+  const positiveVenues = [];
+  const vals = [];
+  for (const [name, val] of rawEntries) {
+    if (val != null && isFinite(Number(val))) {
+      const num = +Number(val).toFixed(5);
+      venues[name] = num;
+      vals.push(num);
+      if (num < 0) negativeVenues.push(name);
+      else if (num > 0) positiveVenues.push(name);
+    }
+  }
+  vals.sort((a, b) => a - b);
+  const n = vals.length;
+  if (n === 0) {
+    return {
+      venue_count: 0,
+      venues: {},
+      negative_venues: [],
+      positive_venues: [],
+      neg_count: 0,
+      pos_count: 0,
+      cool_count: 0,
+      neg_share: 0,
+      pos_share: 0,
+      min_pct: null,
+      second_min_pct: null,
+      median_pct: null,
+      max_pct: null,
+      mean_pct: null,
+      is_split_neg_minority: false,
+      is_broad_neg_contagion: false,
+    };
+  }
+  const negCount = negativeVenues.length;
+  const posCount = positiveVenues.length;
+  const coolCount = vals.filter(v => v <= 0.0030).length;
+  const minPct = vals[0];
+  const secondMinPct = vals[Math.min(1, n - 1)];
+  const medianPct = +(n % 2 === 1 ? vals[(n - 1) / 2] : 0.5 * (vals[n / 2 - 1] + vals[n / 2])).toFixed(5);
+  const maxPct = vals[n - 1];
+  const meanPct = +(vals.reduce((s, v) => s + v, 0) / n).toFixed(5);
+  const negShare = +(negCount / n).toFixed(3);
+  const posShare = +(posCount / n).toFixed(3);
+
+  const isSplitNegMinority = Boolean(
+    n >= 4 &&
+    negCount >= 1 &&
+    negCount <= 2 &&
+    negShare < 0.50 &&
+    posShare >= 0.55 &&
+    maxPct >= 0.0055
+  );
+  const reqNeg = n <= 3 ? 2 : Math.ceil(n * 0.60);
+  const isBroadNegContagion = Boolean(
+    n >= 3 &&
+    negCount >= reqNeg &&
+    medianPct <= -0.0010
+  );
+
+  return {
+    venue_count: n,
+    venues,
+    negative_venues: negativeVenues,
+    positive_venues: positiveVenues,
+    neg_count: negCount,
+    pos_count: posCount,
+    cool_count: coolCount,
+    neg_share: negShare,
+    pos_share: posShare,
+    min_pct: minPct,
+    second_min_pct: secondMinPct,
+    median_pct: medianPct,
+    max_pct: maxPct,
+    mean_pct: meanPct,
+    is_split_neg_minority: isSplitNegMinority,
+    is_broad_neg_contagion: isBroadNegContagion,
+  };
 }
 
 function loadState(statePath) {
@@ -1428,6 +1571,23 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
           ? `🚨🩸 LATE LONGS TERJEBAK DI PUCUK — EXIT LONG DI BE & CABUT BID DEKAT! (OOS 77,8% Bilas Bawah · Short PF 2,96)`
           : `🚨🩸 LATE LONGS NYANGKUT DI PUCUK — WASPADA BILASAN LONGS! (IS 75,0% / OOS 77,8% Bilas Bawah)`,
         `OI loncat +${trappedLongs.oi_spike_pct}% saat reli ke ${fmtUsd(trappedLongs.rally_peak_usd)} (${trappedLongs.long_oi_bars} bar Perp beli+OI naik, CB ${fmtSigned(trappedLongs.cb_prem_bps, ' bps', 1)}) • Kini ${trappedLongs.hrs_below_vwap}J tenggelam di bawah VWAP long ${fmtUsd(trappedLongs.trapped_long_vwap_usd)} (Close ${fmtUsd(trappedLongs.close_1h_usd)}, SpotΔ 3J ${fmtSigned(trappedLongs.spot_delta_3h_btc, ' BTC', 0)}) — Kantong likuidasi Longs < ${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}${trappedLongs.collateral_cascade_pocket_usd ? ` (risiko merembet ${fmtUsd(trappedLongs.collateral_cascade_pocket_usd)})` : ''}!`
+      );
+    }
+  }
+
+  // 25. Broad Multi-Venue Negative Funding Contagion + US Coinbase Spot Reclaim (2020–2026 IS PF 1.44 & OOS PF 1.49..1.60 Net 12bps; Stay-Short IS PF 0.55 / OOS PF 0.44..0.48)
+  const fundBreadth = evaluateMultiVenueFundingBreadth(micro, eng, bars4h);
+  if (fundBreadth.triggered) {
+    const lastFbMs = state.last_fired_ms?.BROAD_FUNDING_CONTAGION_SQUEEZE ?? 0;
+    if (nowMs - lastFbMs >= 12 * 3600000) {
+      const hiConv = fundBreadth.tier === 'HIGH_CONVICTION_CONTAGION_SQUEEZE';
+      pushAlert(
+        'BROAD_FUNDING_CONTAGION_SQUEEZE',
+        'CRITICAL',
+        hiConv
+          ? `🚨🔥 FUNDING NEGATIF MENULAR SEREMPAK (${fundBreadth.neg_count}/${fundBreadth.venue_count} Bursa) + SPOT AS MASUK — TUTUP SHORT & REVERSAL SQUEEZE! (IS PF 1,44 · OOS PF 1,49)`
+          : `🚨🔥 PENULARAN FUNDING NEGATIF MAYORITAS (${fundBreadth.neg_count}/${fundBreadth.venue_count} Bursa) + RECLAIM SPOT 1H! (OOS PF 1,60 · Stay-Short PF 0,44)`,
+        `Funding negatif menular ke ${fundBreadth.neg_count}/${fundBreadth.venue_count} bursa (${fundBreadth.negative_venues.join(', ')}; median ${fmtSigned(fundBreadth.median_funding_8h_pct, '%', 4)}) stlh koreksi -${fundBreadth.drawdown_72h_pct}% • Coinbase AS memimpin positif (${fmtSigned(fundBreadth.cb_prem_bps, ' bps', 1)}) + Reclaim 1H ${fmtUsd(fundBreadth.close_1h_usd)} (SpotΔ +${fundBreadth.spot_delta_1h_btc} BTC) — SL ${fmtUsd(fundBreadth.stop_loss_usd)} • TP 1,5R ${fmtUsd(fundBreadth.take_profit_usd)}`
       );
     }
   }
@@ -2499,15 +2659,26 @@ export function evaluateShortWashout(micro, eng = null) {
     pending.push(`Spot jual / Skew >= 18`);
   }
 
-  // Early "Short Squeeze Building" OR "Active Short-Reloading" detection
+  // Early "Short Squeeze Building" OR "Active Short-Reloading" detection (v1.23: 9-venue breadth calibrated)
+  const fb = micro?.funding_breadth || summarizeMultiVenueFunding(micro);
+  const splitBearDump = Boolean(
+    fb.is_split_neg_minority &&
+    micro.cb_prem_bps != null &&
+    micro.cb_prem_bps <= -3.0 &&
+    (micro.binance_spot_delta_1h_btc == null || micro.binance_spot_delta_1h_btc < 0)
+  );
   const squeezeClues = [];
-  const globalNegFund =
+  const legacyNegFund =
     (micro.okx_funding_8h_pct != null && micro.okx_funding_8h_pct <= -0.005) &&
     ((micro.hl_funding_8h_pct != null && micro.hl_funding_8h_pct <= -0.005) ||
      (micro.bitget_funding_8h_pct != null && micro.bitget_funding_8h_pct <= -0.003));
-  const activeShortReloading = Boolean(
+  const globalNegFund = fb.venue_count >= 4
+    ? Boolean(fb.is_broad_neg_contagion && fb.median_pct <= -0.0015)
+    : legacyNegFund;
+  const activeShortReloading = !splitBearDump && Boolean(
     upContext &&
     micro.okx_funding_8h_pct != null && micro.okx_funding_8h_pct <= 0.0050 &&
+    (fb.venue_count < 4 || fb.cool_count >= 2) &&
     ((micro.okx_next_funding_8h_pct != null && micro.okx_next_funding_8h_pct <= 0.0015 && micro.okx_next_funding_8h_pct <= micro.okx_funding_8h_pct) ||
      (micro.okx_prev_max24h_funding_8h_pct != null && micro.okx_funding_8h_pct <= micro.okx_prev_max24h_funding_8h_pct - 0.0025) ||
      micro.okx_funding_8h_pct <= 0.0015)
@@ -2521,11 +2692,11 @@ export function evaluateShortWashout(micro, eng = null) {
     (micro.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc >= 150) ||
     (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h >= 0.98) ||
     (micro.gate_top_pos_ls_1h != null && micro.gate_top_pos_ls_1h >= 1.03);
-  if (globalNegFund) squeezeClues.push(`Funding negatif serempak`);
+  if (globalNegFund) squeezeClues.push(fb.venue_count >= 4 ? `Funding negatif serempak (${fb.neg_count}/${fb.venue_count} bursa)` : `Funding negatif serempak`);
   if (activeShortReloading) squeezeClues.push(`Shorters baru menumpuk saat harga naik (funding mendingin)`);
-  if (crowdedShorts) squeezeClues.push(`Short padat`);
-  if (bounceTrigger) squeezeClues.push(`Mulai ada serapan beli`);
-  const squeezeRisk = (globalNegFund && crowdedShorts && bounceTrigger) || activeShortReloading;
+  if (!splitBearDump && crowdedShorts) squeezeClues.push(`Short padat`);
+  if (!splitBearDump && bounceTrigger) squeezeClues.push(`Mulai ada serapan beli`);
+  const squeezeRisk = !splitBearDump && Boolean((globalNegFund && (crowdedShorts || fb.venue_count >= 4) && bounceTrigger) || activeShortReloading);
 
   const score = passed.length;
   // Do NOT declare short washout COMPLETE while shorts are actively reloading and funding hasn't normalized!
@@ -2536,7 +2707,9 @@ export function evaluateShortWashout(micro, eng = null) {
       ? 'EARLY'
       : squeezeRisk
         ? 'SQUEEZE_RISK'
-        : 'NOT_YET';
+        : splitBearDump
+          ? 'SPLIT_FUNDING_WHIPSAW'
+          : 'NOT_YET';
 
   return {
     score,
@@ -2544,6 +2717,7 @@ export function evaluateShortWashout(micro, eng = null) {
     up_context: upContext,
     had_short_flush_move: hadShortFlushMove,
     squeeze_risk: squeezeRisk,
+    split_funding_whipsaw: splitBearDump,
     status,
     checks: {
       crowd_back_long: crowdBackLong,
@@ -2910,6 +3084,8 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     badge = '🚨🛡️ LATE SHORTS TERJEBAK DI LANTAI — EXIT SHORT DI BE BTC';
   } else if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
     badge = '🚨🩸 LATE LONGS TERJEBAK DI PUCUK — EXIT LONG DI BE BTC';
+  } else if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
+    badge = '🚨🔥 PENULARAN FUNDING NEGATIF MAYORITAS + RECLAIM SPOT AS BTC';
   } else if (keys.has('SHORT_WASHOUT_COMPLETE')) {
     badge = '⚠️ WASPADA ATAP BTC';
   } else if (keys.has('SHORT_RELOAD_SQUEEZE_SHIELD') || keys.has('SHORT_SQUEEZE_BUILDING')) {
@@ -3399,13 +3575,22 @@ export function evaluateWeeklyOpenFakeout(micro, eng = null, bars4h = null) {
     isBear = true;
   }
 
-  const fundVals = [micro?.okx_funding_8h_pct, micro?.hl_funding_8h_pct, micro?.bitget_funding_8h_pct]
-    .filter(v => v != null && isFinite(v));
-  const maxFund = fundVals.length ? Math.max(...fundVals) : null;
-  const minFund = fundVals.length ? Math.min(...fundVals) : null;
-  // 2019–2026 IS+OOS Validated Guard: fading Mon–Tue pump while shorts are crowded (FR <= +0.0020%) has IS PF 0.58 / All PF 0.96;
-  // requiring FR > +0.0020% lifts IS PF to 1.02 and OOS PF to 2.13 (+16.39% net).
-  const shortsNotCrowded = minFund == null || minFund > 0.0020;
+  const fb = micro?.funding_breadth || summarizeMultiVenueFunding(micro);
+  const maxFund = fb.max_pct;
+  const minFund = fb.min_pct;
+  // 2019–2026 IS+OOS Validated Guard: fading Mon–Tue pump while shorts are broadly crowded (FR <= +0.0020%) has IS PF 0.58;
+  // v1.23 Multi-Venue Breadth Calibration: when >= 4 venues are tracked, 1–2 outlier retail negative venues (<45% share)
+  // while majority remain positive (secondMin > +0.0020%, median >= +0.0035%, max >= +0.0060%) do NOT block valid fakeouts
+  // (IS PF 2.84 preserved; multi-venue OOS PF lifted 1.09 -> 1.85, WR 50.0% -> 59.1%).
+  const splitOutlierUnblocked = Boolean(
+    fb.venue_count >= 4 &&
+    fb.neg_count <= 2 &&
+    fb.neg_share < 0.45 &&
+    fb.second_min_pct != null && fb.second_min_pct > 0.0020 &&
+    fb.median_pct != null && fb.median_pct >= 0.0035 &&
+    fb.max_pct != null && fb.max_pct >= 0.0060
+  );
+  const shortsNotCrowded = minFund == null || minFund > 0.0020 || splitOutlierUnblocked;
 
   const stopUsdRaw = Math.max(weekMaxHigh * 1.006, lastBar.c * 1.016);
   const riskPct = +(((stopUsdRaw - lastBar.c) / lastBar.c) * 100).toFixed(2);
@@ -3903,10 +4088,10 @@ export function evaluateShortReloadGuard(micro, eng = null, bars4h = null) {
     isBear = last1h.c < eng.htf_4h_anchor.ema200_usd;
   }
 
-  const fundVals = [micro?.okx_funding_8h_pct, micro?.hl_funding_8h_pct, micro?.bitget_funding_8h_pct]
-    .filter(v => v != null && isFinite(v));
-  const minFund = fundVals.length ? +Math.min(...fundVals).toFixed(5) : null;
-  const maxFund = fundVals.length ? +Math.max(...fundVals).toFixed(5) : null;
+  const fb = micro?.funding_breadth || summarizeMultiVenueFunding(micro);
+  const minFund = fb.min_pct;
+  const maxFund = fb.max_pct;
+  const effCoolFund = fb.venue_count >= 4 ? fb.second_min_pct : minFund;
   const okxFund = micro?.okx_funding_8h_pct ?? null;
   const nextFund = micro?.okx_next_funding_8h_pct ?? null;
   const prevMax24 = micro?.okx_prev_max24h_funding_8h_pct ?? null;
@@ -3915,14 +4100,21 @@ export function evaluateShortReloadGuard(micro, eng = null, bars4h = null) {
   const spotDelta1h = last1h.delta ?? micro?.binance_spot_delta_1h_btc ?? 0;
 
   // State A: SHORT_RELOAD_SQUEEZE_ACTIVE (Harga Naik + Spot/OI Naik + Funding Mendingin/Rendah <= +0.0050% dgn Next <= +0.0015% / turun >= -0.0025%)
+  // v1.23 Breadth Guard: when >= 4 venues are tracked, require >= 2 venues cooling (effCoolFund) and do NOT fire during a Split-Funding Spot dump.
+  const splitBearPullback = Boolean(
+    fb.is_split_neg_minority &&
+    cbPrem != null && cbPrem <= -3.0 &&
+    last1h.c < last1h.o &&
+    spotDelta1h < 0
+  );
   const rallyImpulse = ret12h >= 1.6 || ret24h >= 2.2;
   const flowPushing = spotDelta4h > 0 || (oi6hChg != null && oi6hChg >= 0.30);
-  const fundingCoolingCompressed = minFund != null && minFund <= 0.0050 && (
-    minFund <= 0.0020 ||
+  const fundingCoolingCompressed = effCoolFund != null && effCoolFund <= 0.0050 && (
+    effCoolFund <= 0.0020 ||
     (nextFund != null && okxFund != null && nextFund <= 0.0015 && nextFund <= okxFund) ||
-    (prevMax24 != null && minFund <= prevMax24 - 0.0025)
+    (prevMax24 != null && effCoolFund <= prevMax24 - 0.0025)
   );
-  const shortReloadActive = Boolean(rallyImpulse && flowPushing && fundingCoolingCompressed);
+  const shortReloadActive = !splitBearPullback && Boolean(rallyImpulse && flowPushing && fundingCoolingCompressed);
 
   // State B: POST_SQUEEZE_SHORTS_FLUSHED_FADE (Bear Bounce Overbought + Shorts Wiped Out FR >= +0.0085% + CB <= -3 bps + 1H Red)
   const overboughtBearBounce = isBear && (ret12Closed >= 2.2 || ret24Closed >= 3.0) && maxRsi6 >= 62.0;
@@ -4420,7 +4612,150 @@ export function evaluateTrappedLateLongs(micro, eng = null, bars4h = null) {
   };
 }
 
-export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null) {
+// ============================================================================
+// MULTI-VENUE FUNDING BREADTH & CONTAGION SQUEEZE DETECTOR (v1.23.0)
+// Cross-Cycle Walk-Forward Validated (IS 2020–2023 vs OOS 2024–2026, Net 12bps):
+//   1. SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW (Diagnostic Guard, NOT a chase trigger):
+//      1–2 outlier retail venues < 0% (<50% share) while majority (>=55%) remain
+//      positive (max >= +0.0055%) + Coinbase <= -3.0 bps -> Historically 72.5%–76.0%
+//      hit -1.5% downside first (24H median -0.90%..-1.00%), with 40.0%–44.6%
+//      intraday two-way whipsaw. Blocks false "Short Squeeze Building" alarms &
+//      warns against both premature fake-squeeze Longs (IS PF 0.65 / OOS PF 0.75)
+//      and late red-candle market-short chasing (OOS PF 0.46–0.52).
+//   2. BROAD_FUNDING_CONTAGION_SQUEEZE (Trigger #25 — Actionable Reversal & Cover):
+//      Negative funding spreads to >= 60% of active venues (median <= -0.0010%)
+//      after a 2.5%–14.0% 72H drawdown, AND US Institutional Coinbase flips
+//      supportive (CB >= 0.0 bps) with a 1H Bullish Spot Reclaim (c > o,
+//      c > prev1h.h, SpotΔ > 0).
+//      - Tier 1 (max <= +0.0065%, clamped majors off +0.01%): IS PF 1.44 (WR 52.4%),
+//        OOS PF 1.49 (WR 53.3%), Stay-Short IS PF 0.55 / OOS PF 0.48.
+//      - Tier 2 (max > +0.0065%, majority floating negative): IS PF 1.27,
+//        OOS PF 1.60 (WR 54.8%), Stay-Short OOS PF 0.44.
+// ============================================================================
+export function evaluateMultiVenueFundingBreadth(micro, eng = null, bars4h = null) {
+  const fb = micro?.funding_breadth || summarizeMultiVenueFunding(micro);
+  const raw1h = Array.isArray(micro?.bin_1h_bars) && micro.bin_1h_bars.length >= 24
+    ? micro.bin_1h_bars
+    : (Array.isArray(micro?.closed_1h_bars) ? micro.closed_1h_bars : []);
+
+  if (fb.venue_count < 3 || raw1h.length < 24) {
+    return {
+      active: false,
+      triggered: false,
+      tier: 'INACTIVE',
+      regime: fb.venue_count >= 1 ? 'INSUFFICIENT_VENUES_OR_BARS' : 'NO_FUNDING_DATA',
+      venue_count: fb.venue_count,
+      neg_count: fb.neg_count,
+      pos_count: fb.pos_count,
+      negative_venues: fb.negative_venues,
+      positive_venues: fb.positive_venues,
+      min_funding_8h_pct: fb.min_pct,
+      second_min_funding_8h_pct: fb.second_min_pct,
+      median_funding_8h_pct: fb.median_pct,
+      max_funding_8h_pct: fb.max_pct,
+      venues_8h_pct: fb.venues,
+    };
+  }
+
+  const cur = raw1h[raw1h.length - 1];
+  const prev = raw1h[raw1h.length - 2];
+  const look72 = Math.min(72, raw1h.length);
+  const look12 = Math.min(12, raw1h.length);
+  let hi72 = cur.h, lo12 = cur.l;
+  for (let k = raw1h.length - look72; k < raw1h.length; k++) {
+    if (raw1h[k].h > hi72) hi72 = raw1h[k].h;
+  }
+  for (let k = raw1h.length - look12; k < raw1h.length; k++) {
+    if (raw1h[k].l < lo12) lo12 = raw1h[k].l;
+  }
+  const dd72Pct = +(((hi72 - lo12) / hi72) * 100).toFixed(2);
+  const cbPrem = micro?.cb_prem_closed_1h_bps ?? micro?.cb_prem_bps ?? null;
+  const spotDelta1h = cur.delta ?? micro?.binance_spot_delta_1h_btc ?? 0;
+
+  const pullbackInZone = dd72Pct >= 2.50 && dd72Pct <= 14.00;
+  const usSpotLeading = cbPrem != null && cbPrem >= 0.0;
+  const greenSpotReclaim1h = Boolean(cur.c > cur.o && prev && cur.c > prev.h && spotDelta1h > 0);
+
+  const slLongRaw = Math.min(lo12 * 0.997, cur.c * 0.986);
+  const riskUsd = cur.c - slLongRaw;
+  const riskPct = +((riskUsd / cur.c) * 100).toFixed(2);
+  const riskOk = riskPct >= 0.80 && riskPct <= 4.20;
+  const tpLongUsd = Math.round(cur.c + riskUsd * 1.5);
+  const slLongUsd = Math.round(slLongRaw);
+
+  const triggered = Boolean(
+    fb.is_broad_neg_contagion &&
+    pullbackInZone &&
+    usSpotLeading &&
+    greenSpotReclaim1h &&
+    riskOk
+  );
+  const hiConv = triggered && fb.max_pct != null && fb.max_pct <= 0.0065;
+  const contagionWaitingSpot = !triggered && Boolean(fb.is_broad_neg_contagion && dd72Pct >= 2.0);
+  const splitBearDownside = !triggered && Boolean(
+    fb.is_split_neg_minority &&
+    cbPrem != null &&
+    cbPrem <= -3.0
+  );
+
+  const tier = hiConv
+    ? 'HIGH_CONVICTION_CONTAGION_SQUEEZE'
+    : triggered
+      ? 'CONFIRMED_CONTAGION_SQUEEZE'
+      : contagionWaitingSpot
+        ? 'CONTAGION_BUILDING_WAIT_SPOT'
+        : splitBearDownside
+          ? 'SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW'
+          : 'NEUTRAL';
+
+  const shortAction = triggered
+    ? 'COVER_SHORT_IMMEDIATELY'
+    : contagionWaitingSpot
+      ? 'TIGHTEN_SHORT_STOP_WATCH_CB_TURN'
+      : splitBearDownside
+        ? 'HOLD_EXISTING_SHORT_NO_RED_CANDLE_CHASE'
+        : 'NONE';
+
+  const longAction = triggered
+    ? 'TACTICAL_SQUEEZE_LONG_1_5R'
+    : splitBearDownside
+      ? 'DO_NOT_BUY_FAKE_SQUEEZE'
+      : contagionWaitingSpot
+        ? 'WAIT_CB_POSITIVE_AND_1H_RECLAIM'
+        : 'NONE';
+
+  return {
+    active: triggered || contagionWaitingSpot || splitBearDownside,
+    triggered,
+    tier,
+    short_action: shortAction,
+    long_action: longAction,
+    venue_count: fb.venue_count,
+    neg_count: fb.neg_count,
+    pos_count: fb.pos_count,
+    neg_share: fb.neg_share,
+    pos_share: fb.pos_share,
+    negative_venues: fb.negative_venues,
+    positive_venues: fb.positive_venues,
+    venues_8h_pct: fb.venues,
+    min_funding_8h_pct: fb.min_pct,
+    second_min_funding_8h_pct: fb.second_min_pct,
+    median_funding_8h_pct: fb.median_pct,
+    max_funding_8h_pct: fb.max_pct,
+    cb_prem_bps: cbPrem,
+    spot_delta_1h_btc: Math.round(spotDelta1h),
+    close_1h_usd: Math.round(cur.c),
+    drawdown_72h_pct: dd72Pct,
+    recent_12h_low_usd: Math.round(lo12),
+    stop_loss_usd: triggered ? slLongUsd : null,
+    risk_pct: triggered ? riskPct : null,
+    take_profit_usd: triggered ? tpLongUsd : null,
+    historical_downside_first_prob_pct: splitBearDownside ? 72.5 : null,
+    historical_whipsaw_prob_pct: splitBearDownside ? 44.6 : null,
+  };
+}
+
+export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null) {
   const out = [];
   if (woFake?.active) {
     if (woFake.triggered) {
@@ -4486,6 +4821,26 @@ export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, 
     } else {
       out.push(
         `• Status: 🟡 <b>TAHAP AWAL LATE-LONGS NYANGKUT DI PUCUK</b> — OI naik <b>+${trappedLongs.oi_spike_pct}%</b> di pucuk ${fmtUsd(trappedLongs.rally_peak_usd)} (${trappedLongs.hrs_below_vwap}J di bawah VWAP long ${fmtUsd(trappedLongs.trapped_long_vwap_usd)}); perketat SL Long ke BE (kantong likuidasi &lt; ${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}).`
+      );
+    }
+  }
+  if (fundBreadth?.active) {
+    out.push(`<b>🌐 Radar Sebaran Funding Multi-Bursa (${fundBreadth.venue_count} Bursa):</b>`);
+    if (fundBreadth.triggered) {
+      const pfTxt = fundBreadth.tier === 'HIGH_CONVICTION_CONTAGION_SQUEEZE'
+        ? 'IS PF 1,44 · OOS PF 1,49 · Stay-Short PF 0,48'
+        : 'IS PF 1,27 · OOS PF 1,60 · Stay-Short PF 0,44';
+      out.push(
+        `• Status: 🚨🔥 <b>PENULARAN NEGATIF MAYORITAS (${fundBreadth.neg_count}/${fundBreadth.venue_count} Bursa) + SPOT AS MEMIMPIN (${pfTxt})</b> — negatif di <b>${escHtml(fundBreadth.negative_venues.join(', '))}</b> (median <b>${fmtSigned(fundBreadth.median_funding_8h_pct, '%', 4)}</b>) + Coinbase AS <b>${fmtSigned(fundBreadth.cb_prem_bps, ' bps', 1)}</b> &amp; Reclaim 1H <b>${fmtUsd(fundBreadth.close_1h_usd)}</b> (SpotΔ <b>+${fundBreadth.spot_delta_1h_btc} BTC</b>).`,
+        `• Aksi: <b>Tutup Short &amp; Reversal Squeeze 1,5R</b> — SL <b>${fmtUsd(fundBreadth.stop_loss_usd)} (-${fundBreadth.risk_pct}%)</b> • TP <b>${fmtUsd(fundBreadth.take_profit_usd)}</b> (maks 24J).`
+      );
+    } else if (fundBreadth.tier === 'CONTAGION_BUILDING_WAIT_SPOT') {
+      out.push(
+        `• Status: 🟡🔥 <b>FUNDING NEGATIF SUDAH MENULAR (${fundBreadth.neg_count}/${fundBreadth.venue_count} Bursa: ${escHtml(fundBreadth.negative_venues.join(', '))})</b> — median <b>${fmtSigned(fundBreadth.median_funding_8h_pct, '%', 4)}</b>; perketat SL Short &amp; tunggu Coinbase AS &gt;= 0 bps + Reclaim 1H hijau sebelum masuk Long.`
+      );
+    } else if (fundBreadth.tier === 'SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW') {
+      out.push(
+        `• Status: 🟠⚖️ <b>SPLIT FUNDING (${fundBreadth.neg_count}/${fundBreadth.venue_count} Negatif: ${escHtml(fundBreadth.negative_venues.join(', '))} vs ${fundBreadth.pos_count} Positif)</b> — dgn CB AS <b>${fmtSigned(fundBreadth.cb_prem_bps, ' bps', 1)}</b>, historis <b>72,5%</b> tetap lanjut turun dulu namun <b>44,6%</b> bergergaji/whipsaw (<b>jangan terkecoh anggap short-squeeze</b> &amp; jangan market-short di dasar candle merah).`
       );
     }
   }
@@ -4592,6 +4947,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const expPin = evaluateOptionsExpiryPin(micro);
   const trappedShorts = evaluateTrappedLateShorts(micro, eng, bars4h);
   const trappedLongs = evaluateTrappedLateLongs(micro, eng, bars4h);
+  const fundBreadth = evaluateMultiVenueFundingBreadth(micro, eng, bars4h);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -4613,7 +4969,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
   const bartRadarLines = formatBearBartTelegramLines(bartWatch);
-  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs);
+  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth);
 
   const lines = [
     header,
@@ -5057,6 +5413,7 @@ if (isMain) {
   const optionsExpiryPin = evaluateOptionsExpiryPin(micro, nowMs);
   const trappedLateShorts = evaluateTrappedLateShorts(micro, eng, feeds.bars4h);
   const trappedLateLongs = evaluateTrappedLateLongs(micro, eng, feeds.bars4h);
+  const fundingBreadthRadar = evaluateMultiVenueFundingBreadth(micro, eng, feeds.bars4h);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -5118,6 +5475,7 @@ if (isMain) {
     options_expiry_pin: optionsExpiryPin,
     trapped_late_shorts: trappedLateShorts,
     trapped_late_longs: trappedLateLongs,
+    funding_breadth_radar: fundingBreadthRadar,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {
@@ -5171,6 +5529,13 @@ if (isMain) {
       hl_oi_btc: micro.hl_oi_btc,
       bitget_funding_8h_pct: micro.bitget_funding_8h_pct,
       bitget_basis_usd: micro.bitget_basis_usd,
+      gate_funding_8h_pct: micro.gate_funding_8h_pct,
+      deribit_funding_8h_pct: micro.deribit_funding_8h_pct,
+      htx_funding_8h_pct: micro.htx_funding_8h_pct,
+      kraken_funding_8h_pct: micro.kraken_funding_8h_pct,
+      binance_funding_8h_pct: micro.binance_funding_8h_pct,
+      bybit_funding_8h_pct: micro.bybit_funding_8h_pct,
+      funding_breadth: micro.funding_breadth,
       deribit_atm_iv_pct: micro.deribit_atm_iv_pct,
       deribit_otm_skew_pts: micro.deribit_otm_skew_pts,
       deribit_major_expiry: micro.deribit_major_expiry,

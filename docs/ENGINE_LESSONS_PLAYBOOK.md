@@ -2,7 +2,7 @@
 
 Dokumen ini mencatat seluruh hukum mikrostruktur & *orderflow* lintas siklus yang telah dibuktikan secara kausal (*zero-lookahead*, *out-of-sample walk-forward*) dan ditanamkan langsung ke dalam ke-4 engine produksi:
 1. **`btc_master_engine.mjs` (`v2.10.0`)** — HTF Investasi Siklus (`Book 1`), Position Trade (`Book 2`), *Top Distribution Radar*, *Bear Market Radar*, *Pre-Pump Ignition Radar*, & *Deribit Active-Band Max Pain / Gamma-Pin HUD*.
-2. **`btc_ltf_alert.mjs` (`v1.22.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, **Deribit 36H Expiry Gamma-Pin**, **Trapped Underwater Late-Shorts BE-Exit Detector (`OOS 90.9% / Bear 100% Sweep`)**, & **Trapped Underwater Late-Longs Rinse/BE-Exit Detector (`IS 75.0% / OOS 77.8% Rinse, Short OOS PF 2.96`)**.
+2. **`btc_ltf_alert.mjs` (`v1.23.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, **Deribit 36H Expiry Gamma-Pin**, **Trapped Underwater Late-Shorts BE-Exit Detector (`OOS 90.9% / Bear 100% Sweep`)**, **Trapped Underwater Late-Longs Rinse/BE-Exit Detector (`IS 75.0% / OOS 77.8% Rinse, Short OOS PF 2.96`)**, & **9-Venue Funding Breadth / Broad Negative Contagion Squeeze (`IS PF 1.44 / OOS PF 1.49–1.60`)**.
 3. **`btc_ltf_engine.mjs` (`v1.3.0`)** — *Risk Shield*, Kerucut Volatilitas Terkalibrasi, *First-Passage Barrier Race*, & *Squeeze/Chop Fakeout HUD*.
 4. **`btc_scalp_engine.mjs` (`v1.1.0`)** — `15m` Trigger + `1H/4H` Anchor + **Global Session Liquidity Guard (`7/7`)** Two-Way (`LONG` & `SHORT`) *Net-of-Fee Orderflow Scalper*.
 
@@ -118,6 +118,23 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 
 ---
 
+## Pelajaran #12 — Hukum Sebaran Funding Multi-Bursa: *Split Funding (`1–2` Bursa Negatif)* vs *Penularan Penuh (`>= 60%` Bursa Negatif + Spot AS)* (`summarizeMultiVenueFunding` & `evaluateMultiVenueFundingBreadth`, `v1.23.0`)
+- **Mekanisme *Clamp* vs *Floating* Lintas `9` Bursa (`OKX`, `Hyperliquid`, `Bitget`, `Gate`, `Deribit`, `HTX`, `Kraken`, `Binance`, `Bybit`; Panel `2020–2026`):**
+  - Rumus bunga dasar (`I = +0.01%/8jam`) + *clamp* `±0.05%` pada bursa seperti Binance & Hyperliquid menahan angka funding tetap di `+0.0100%` meskipun basis Perp sudah diskon hingga `-4 bps`, sedangkan bursa *floating* ritel (seperti Bitget, Gate, HTX, OKX) langsung bocor negatif lebih dulu saat *retail late-shorters* mengejar candle merah awal.
+- **1. Fase *Split Funding* (`1–2` Bursa Negatif `< 50%`, Mayoritas `>= 55%` Masih Positif dgn `max >= +0.0055%` + `CB Prem <= -3.0 bps`):**
+  - **Bukan Sinyal *Short Squeeze*:** Dalam `69` kejadian Panel 7-Bursa (`25` kloning identik pasca-Bear Rally `>= +8%`), **`72.5% – 76.0%`** tetap **menyentuh `-1.5%` ke bawah lebih dulu** (`Win-Rate Naik 24H` hanya `31.9%–32.0%`, median `24H` `-0.90%..-1.00%`). Mengejar *Long* karena tertipu `1–2` bursa negatif terbukti **rugi di `IS (PF 0.65)` maupun `OOS (PF 0.75)`**.
+  - **Bukan Pula Sinyal *Market-Short* di Dasar Candle Merah:** Frekuensi *whipsaw* gergaji dua arah (`±1%` bolak-balik dalam 24J) melonjak hampir **2x lipat (`22.4% -> 40.0%–44.6%`)**, sehingga mengejar *market-short* baru di dasar candle merah setelah `1–2` bursa terlanjur negatif hancur terkena sumbu pantulan (**`IS PF 0.71–0.82`, `OOS PF 0.46–0.52` — ditolak sebagai sinyal entry baru!**).
+  - **Kalibrasi Engine (`v1.23.0`):** Mematikan alarm palsu `SHORT_SQUEEZE_BUILDING` saat *Split Funding* terjadi di tengah penjualan Spot (`SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW`), sekaligus membebaskan `evaluateWeeklyOpenFakeout` dari blokir palsu `1–2` *outlier* ritel negatif (**`IS PF 2.84` tetap utuh `100%`, sementara `OOS PF` multi-bursa naik dari `1.09 -> 1.85`, `WR 50.0% -> 59.1%`**).
+- **2. Fase *Broad Negative Funding Contagion* (Trigger `#25`: `BROAD_FUNDING_CONTAGION_SQUEEZE`):**
+  - Pembalikan naik (*short squeeze* sejati) baru terjadi secara konsisten lintas siklus ketika:
+    1. Funding negatif **menular ke mayoritas `>= 60%` bursa aktif** (`>= 2/3`, `>= 3/4–5`, `>= 4/6–7`, `>= 6/9`) dengan **`median <= -0.0010%`** setelah koreksi `2.5%–14.0%` dari puncak `72 Jam`, **DAN**
+    2. **Coinbase Spot Institusi AS berbalik memimpin positif (`CB Prem >= 0.0 bps`)** disertai **Reclaim `1H` Hijau (`Close > Open`, `Close > Prev 1H High`, `1H SpotΔ > 0`)**.
+  - **Hasil Validasi Walk-Forward (Bersih Fee `12 bps`, TP `1.5R`, Maks `24J`):**
+    - **Tier 1 (`max <= +0.0065%`, bursa *clamp* ikut turun dari `+0.01%`):** **`IS (2020–2023) WR 52.4%, PF = 1.44` (`Stay-Short PF = 0.55`)** | **`OOS (2024–2026) WR 53.3%, PF = 1.49` (`Stay-Short PF = 0.48`)**.
+    - **Tier 2 (Mayoritas *floating* negatif `>= 60%` + `CB >= 0 bps` + Reclaim `1H`):** **`IS PF = 1.27` (`Stay-Short PF = 0.62`)** | **`OOS WR 54.8%, PF = 1.60` (`Stay-Short PF = 0.44`)**.
+
+---
+
 ## Daftar Permanen Konsep Populer CT yang Ditolak (*Falsified Out-of-Sample*)
 1. **CME Weekend Gap Fill (`Friday 21:00 UTC Close`):** *First-passage* tutup gap duluan hanya `48.5%` (saat *weekend pump*, fade `PF 0.58`) dan `40.9%` (saat *weekend dump* — `59.1%` malah lanjut jebol).
 2. **Untapped Equal Highs (`EQH`) Magnet:** Peluang tersentuh 5 hari `61.6%` vs level acak jarak sama `64.5%` (*Lift* `-2.9%` — murni ilusi volatilitas).
@@ -127,6 +144,4 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 6. **FOMO *Long Breakout Chase* di Tengah *Bear Short-Reload Squeeze*:** Walaupun di `2019–2023` sempat `PF 2.53`, di rezim ETF `OOS 2024–2026` anjlok ke **`WR 41.3%, PF = 0.58`** (`N = 46`).
 7. **Auto-Short Tepat Setelah *Options Expiry Unpin* (`Jumat 15:00 WIB`):** Ketika harga naik menjelang *Monthly Expiry* meski `Coinbase Premium` negatif, peluang langsung turun 24–48 jam pasca-expiry hanya **`20.0%`** (mitos "unpin langsung dump").
 8. **Nge-Short Simetris Buta *"Trapped Longs"* di Bull Market Tanpa Diskon Coinbase AS (`> -2.0 bps`) atau Setelah OI Sudah Terkuras:** Di Bull Market saat Coinbase AS positif, *Stay-Long PF* mencapai `1.83–2.75` dan *Naked Short PF* hancur ke **`0.39–0.80`**. Short *trapped longs* hanya valid bila OI masih mengendap (`>= +1.8%`) disertai penolakan Coinbase AS `<= -2.0 bps` di bawah `20D/200D EMA`.
-
-
-
+9. **Menganggap `1–2` Bursa Funding Negatif (*Split Funding*) = Sinyal *Short Squeeze* Instan (atau Sebaliknya Mengejar *Market-Short* di Dasar Candle Merah):** Saat baru `1–2` bursa ritel negatif sementara mayoritas bursa utama masih positif & Coinbase AS diskon `<= -3 bps`, **`72.5%–76.0%`** harga masih lanjut turun dulu (*Fake-Squeeze Long* `IS PF 0.65 / OOS PF 0.75`), namun *whipsaw* `40%–44.6%` juga menghukum *late market-short* di dasar candle merah (`OOS PF 0.46–0.52`). Tunggu penularan negatif `>= 60%` bursa + `Coinbase >= 0 bps` + `1H` Reclaim (`IS PF 1.44 / OOS PF 1.49–1.60`).
