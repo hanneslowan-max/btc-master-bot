@@ -33,6 +33,7 @@ import {
   evaluateSpotBuyingReturn,
   evaluateShortReloadGuard,
   evaluateOptionsExpiryPin,
+  evaluateTrappedLateShorts,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -1860,6 +1861,77 @@ test('LTF Alert v1.20.0: Short-Reload Squeeze Shield, Post-Squeeze Exhaustion Fa
   const hudHtml = formatLiquidityMicroRadarLines(woBlocked, null, null, srgActive, expHud).join('\n');
   assert.ok(hudHtml.includes('JANGAN SHORT DULU') && hudHtml.includes('Mega Expiry Tahunan 25DEC26'));
 });
+
+test('LTF Alert v1.21.0: Trapped Underwater Late-Shorts at Drop Lows (Astronomer Dec 23 BE-Exit Detector & Negative Control)', () => {
+  const H1 = 3600000;
+  const T0 = Date.UTC(2026, 11, 20, 22, 0, 0);
+  const bars = [];
+  const perpMap = new Map();
+
+  // Build 80 closed 1H bars reproducing the Dec 22-23, 2026 archetype:
+  // - Bars 0..55: prior base around $45,000 -> impulse to $49,500 -> pullback settling at $47,480 (bar 68 = locHi $47,500)
+  // - Bars 69..73: drop from $47,500 into trough $46,130 (Higher-Low above $45,000) WHILE Coin-OI spikes +4.8% (65,000 -> 68,150 BTC) with negative PerpΔ
+  // - Bars 74..79: reclaim to $47,070 (> trapped VWAP ~$46,700) for 6 consecutive hours, green-candle OI flush + positive 3H SpotΔ!
+  for (let k = 0; k < 80; k++) {
+    const t = T0 + k * H1;
+    let o = 45200, h = 45400, l = 44950, c = 45250, delta = 25, oi = 65000, perpD = 40;
+    if (k >= 45 && k <= 52) {
+      o = 46000 + (k - 45) * 450; c = o + 380; h = c + 120; l = o - 80;
+      if (k === 50) h = 49588;
+    } else if (k >= 53 && k <= 68) {
+      o = 47300; h = k === 68 ? 47500 : 47420; l = 47120; c = 47340; oi = 65100;
+    } else if (k >= 69 && k <= 73) {
+      // Aggressive Perp selling into the lows adding +3,100 BTC Coin-OI!
+      const step = k - 68; // 1..5
+      o = 47340 - (step - 1) * 230;
+      c = 47340 - step * 210;
+      l = k === 73 ? 46133 : c - 90;
+      h = o + 40;
+      delta = -140;
+      oi = 65100 + step * 620; // climbs to 68,200 (+4.76%)
+      perpD = -650;
+    } else if (k >= 74 && k <= 79) {
+      // Reclaim & 6h hold above trapped VWAP (~$46,700) + green candle OI punishment + positive 3H SpotΔ
+      o = k === 74 ? 46680 : 46960 + (k - 75) * 22;
+      c = k === 74 ? 46950 : o + 35; // small green candles reaching ~$47,083
+      l = o - 35;
+      h = Math.min(47360, c + 65); // has NOT yet swept $47,500
+      delta = k >= 77 ? 110 : 20;
+      oi = k === 79 ? 67550 : (k === 75 ? 67800 : 68250); // green candle OI punishment (-dOI on green bar)!
+      perpD = k === 78 ? -420 : 120;
+    }
+    bars.push({ t, o, h, l, c, v: 1100, delta });
+    perpMap.set(t, { oi_btc: oi, perp_delta_btc: perpD });
+  }
+
+  const microTrap = {
+    bin_1h_bars: bars,
+    perp_oi_1h_map: perpMap,
+    perp_oi_source: 'BYBIT_LINEAR_BTC',
+    perp_delta_source: 'BINANCE_PERP_BTC',
+    okx_funding_8h_pct: 0.0100, // clamped at +0.0100% — previously blind to funding-only detectors!
+  };
+  const res = evaluateTrappedLateShorts(microTrap);
+  assert.equal(res.triggered, true);
+  assert.equal(res.tier, 'HIGH_CONVICTION_TRAP');
+  assert.equal(res.short_action, 'EXIT_SHORT_AT_BE_AND_PULL_NEARBY_LIMITS');
+  assert.equal(res.immediate_liq_pocket_usd, 47500);
+  assert.equal(res.collateral_cascade_pocket_usd, 49650);
+  assert.ok(res.trapped_short_vwap_usd >= 46400 && res.trapped_short_vwap_usd <= 46950);
+  assert.ok(res.hrs_above_vwap >= 4 && res.short_oi_bars >= 4);
+
+  const trapHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, res).join('\n');
+  assert.ok(trapHtml.includes('EXIT SHORT DI BE') && trapHtml.includes('$47,500'));
+
+  // Negative Control: Long liquidation drop where OI DECREASED during the drop (no late shorts trapped!)
+  const liqMap = new Map();
+  for (const [t, v] of perpMap.entries()) {
+    liqMap.set(t, { oi_btc: 65000, perp_delta_btc: v.perp_delta_btc });
+  }
+  const resNoOi = evaluateTrappedLateShorts({ ...microTrap, perp_oi_1h_map: liqMap });
+  assert.equal(resNoOi.triggered, false);
+});
+
 
 
 

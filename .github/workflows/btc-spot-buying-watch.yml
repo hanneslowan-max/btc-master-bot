@@ -92,7 +92,7 @@ jobs:
           INIT_SRG=$(jq -r '.short_reload_guard.stage // "NEUTRAL"' <<< "$INIT_OUT" 2>/dev/null || echo "NEUTRAL")
           INIT_EXP=$(jq -r 'if .options_expiry_pin.pin_window_active then "\(.options_expiry_pin.expiry_code) (\(.options_expiry_pin.hours_to_expiry)J, MaxPain Aktif $\(.options_expiry_pin.active_band_max_pain_usd // "?"))" else "Tidak aktif" end' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
 
-          send "📡 <b>Pantau Real-Time ORDERFLOW &amp; SQUEEZE AKTIF (v1.20.0)</b>
+          send "📡 <b>Pantau Real-Time ORDERFLOW &amp; SQUEEZE AKTIF (v1.21.0)</b>
           Harga sekarang: <b>\$${INIT_PX:-?}</b> • Cek tiap <b>$((INTERVAL/60)) menit</b> s/d <b>$(wib "$END") WIB</b>.
 
           <b>📊 Jeroan Live Saat Ini:</b>
@@ -102,8 +102,9 @@ jobs:
 
           <b>🔔 Kamu langsung dikabari begitu salah satu menyala:</b>
           1️⃣ <b>Live Spot Surge / Close 1H Spot Buying Valid:</b> SpotΔ &gt;= +${INIT_REQ} BTC + Coinbase AS pulih/positif
-          2️⃣ <b>Shorters Selesai Diabisin (Post-Squeeze Exhaustion 1H):</b> Funding lompat &gt;= +0,0085% + CB tetap minus + 1H patah merah (OOS WR 71,4%, PF 2,61)
-          3️⃣ <b>Serapan Bawah Valid:</b> Pangkal Bart diserap AS 4/4, Wave-2 HL Sweep 1H (PF 2,58), atau Scalp 15m A+ (7/7)"
+          2️⃣ <b>Jebakan Late-Shorts di Lantai (Astronomer BE-Exit):</b> OI loncat di dasar + nyangkut &gt;= 4J di bawah VWAP (OOS 90,9% sapu atas!)
+          3️⃣ <b>Shorters Selesai Diabisin (Post-Squeeze Exhaustion 1H):</b> Funding lompat &gt;= +0,0085% + CB tetap minus + 1H patah merah (OOS WR 71,4%, PF 2,61)
+          4️⃣ <b>Serapan Bawah Valid:</b> Pangkal Bart diserap AS 4/4, Wave-2 HL Sweep 1H (PF 2,58), atau Scalp 15m A+ (7/7)"
 
           while [ "$(date +%s)" -lt "$END" ]; do
             NOW=$(date +%s)
@@ -130,11 +131,13 @@ jobs:
             BART_SCORE=$(jq -r '.bear_pump_bart_watch.absorption_score // 0' <<< "$OUT" 2>/dev/null || echo "0")
             SRG_STAGE=$(jq -r '.short_reload_guard.stage // "NEUTRAL"' <<< "$OUT" 2>/dev/null || echo "NEUTRAL")
             SRG_BAR=$(jq -r '.decision_timestamp_utc // ""' <<< "$OUT" 2>/dev/null || true)
+            TLS_TRIG=$(jq -r '.trapped_late_shorts.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
+            TLS_BAR=$(jq -r '.trapped_late_shorts.bar_close_utc // ""' <<< "$OUT" 2>/dev/null || true)
 
             SC_SIG=$(jq -r '.signal // ""' <<< "$SC_OUT" 2>/dev/null || true)
             SC_BAR=$(jq -r '.decision_timestamp_utc // ""' <<< "$SC_OUT" 2>/dev/null || true)
 
-            echo "$(date -u +%FT%TZ) px=${PX:-?} sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} sb_live=${SB_LIVE} sb_trig=${SB_TRIG} bart=${BART_STAGE}(${BART_SCORE}/4) scalp=${SC_SIG}"
+            echo "$(date -u +%FT%TZ) px=${PX:-?} sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} tls=${TLS_TRIG} sb_live=${SB_LIVE} sb_trig=${SB_TRIG} bart=${BART_STAGE}(${BART_SCORE}/4) scalp=${SC_SIG}"
 
             if [ -n "$PX" ]; then
               LAST_PX="$PX"
@@ -192,6 +195,20 @@ jobs:
           • Invalidation &gt; <b>\$${SRG_SL}</b> • Target ayunan balik: <b>\$${SRG_TP}</b>"
             fi
 
+            # 2C) Confirmed Trapped Underwater Late-Shorts at Drop Lows (Astronomer Short Exit-BE Detector — OOS 90.9% Sweep, Bear 100%)
+            if [ "$TLS_TRIG" = "true" ] && [ -n "$TLS_BAR" ] && [[ ! "$TLS_BAR" < "$START_UTC" ]] && [ "${TRAP_SHORTS_SENT:-}" != "$TLS_BAR" ]; then
+              TRAP_SHORTS_SENT="$TLS_BAR"
+              TLS_OI=$(jq -r '.trapped_late_shorts.oi_spike_14h_pct // "?"' <<< "$OUT")
+              TLS_LO=$(jq -r '.trapped_late_shorts.trough_low_usd // "?"' <<< "$OUT")
+              TLS_VWAP=$(jq -r '.trapped_late_shorts.trapped_short_vwap_usd // "?"' <<< "$OUT")
+              TLS_HRS=$(jq -r '.trapped_late_shorts.hrs_above_vwap // "?"' <<< "$OUT")
+              TLS_LIQ=$(jq -r '.trapped_late_shorts.immediate_liq_pocket_usd // "?"' <<< "$OUT")
+              send "🚨🛡️ <b>LATE SHORTS TERJEBAK DI LANTAI — EXIT SHORT DI BE &amp; CABUT LIMIT DEKAT! (OOS 90,9% Sapu Atas)</b>
+          Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB)
+          • Coin-OI loncat <b>+${TLS_OI}%</b> saat turun ke <b>\$${TLS_LO}</b>, dan kini sudah <b>${TLS_HRS} jam</b> nyangkut di bawah harga (VWAP short <b>\$${TLS_VWAP}</b>) dgn serapan Spot positif!
+          • Kantong likuidasi dekat: <b>&gt; \$${TLS_LIQ}</b> — jangan tahan Short dekat harga sekarang!"
+            fi
+
             # 3) Confirmed Intra-Range Wave-2 Higher-Low Sweep + Spot Absorption (PF 2.58)
             if [ "$W2_TRIG" = "true" ] && [ -n "$W2_BAR" ] && [[ ! "$W2_BAR" < "$START_UTC" ]] && [ "$W2_SENT" != "$W2_BAR" ]; then
               W2_SENT="$W2_BAR"
@@ -226,4 +243,4 @@ jobs:
 
           send "⏹️ <b>Sesi Pantau Real-Time Orderflow selesai</b> ($(wib "$(date +%s)") WIB)
           • Harga terakhir: <b>\$${LAST_PX:-?}</b> (Rentang sesi: \$${LOW_PX:-?} – \$${HIGH_PX:-?})
-          • Pemantauan jam-jaman tetap lanjut otomatis 24/7 lewat bot <b>btc-ltf-1h-alert (v1.20.0)</b> &amp; <b>btc-scalp-15m-alert (v1.1.0)</b>."
+          • Pemantauan jam-jaman tetap lanjut otomatis 24/7 lewat bot <b>btc-ltf-1h-alert (v1.21.0)</b> &amp; <b>btc-scalp-15m-alert (v1.1.0)</b>."

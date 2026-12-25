@@ -2,7 +2,7 @@
 
 Dokumen ini mencatat seluruh hukum mikrostruktur & *orderflow* lintas siklus yang telah dibuktikan secara kausal (*zero-lookahead*, *out-of-sample walk-forward*) dan ditanamkan langsung ke dalam ke-4 engine produksi:
 1. **`btc_master_engine.mjs` (`v2.10.0`)** — HTF Investasi Siklus (`Book 1`), Position Trade (`Book 2`), *Top Distribution Radar*, *Bear Market Radar*, *Pre-Pump Ignition Radar*, & *Deribit Active-Band Max Pain / Gamma-Pin HUD*.
-2. **`btc_ltf_alert.mjs` (`v1.20.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, & **Deribit 36H Expiry Gamma-Pin**.
+2. **`btc_ltf_alert.mjs` (`v1.21.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, **Deribit 36H Expiry Gamma-Pin**, & **Trapped Underwater Late-Shorts BE-Exit Detector (`OOS 90.9% / Bear 100% Sweep`)**.
 3. **`btc_ltf_engine.mjs` (`v1.3.0`)** — *Risk Shield*, Kerucut Volatilitas Terkalibrasi, *First-Passage Barrier Race*, & *Squeeze/Chop Fakeout HUD*.
 4. **`btc_scalp_engine.mjs` (`v1.1.0`)** — `15m` Trigger + `1H/4H` Anchor + **Global Session Liquidity Guard (`7/7`)** Two-Way (`LONG` & `SHORT`) *Net-of-Fee Orderflow Scalper*.
 
@@ -86,6 +86,20 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 
 ---
 
+## Pelajaran #10 — Hukum *Trapped Underwater Late-Shorts at Drop Lows* / Detektor *Short Exit-BE* Pra-Pump (`evaluateTrappedLateShorts`, `v1.21.0`)
+- **Mengapa Funding Saja Buta Sebelum Pump (`Blind Spot` Rumus Clamp `+0.0100%`):**
+  - Rumus *Funding Rate* bursa (`F = Premium + clamp(0.01% - Premium, -0.05%, +0.05%)`) mengunci *funding* tetap di **`+0.0100%`** selama *perp premium* berada di antara `-40 bps` s/d `+50 bps`. Akibatnya, ratusan juta dolar *late shorts* bisa masuk menyerbu dasar koreksi (`$46.1k–$46.9k` pada `23 Des 2026`) **tanpa menggeser *funding* dari `+0.0100%`**, dan sebelum harga mulai memantul `>= +1.6%/12H`!
+- **Bukti Empiris (`56,900+` bar `1H` Coin-OI + Perp Taker Delta + Spot Delta, `2020–2026`, IS `2020–2023` vs OOS `2024–2026`):**
+  - Ketika terjadi koreksi lokal `2.0%–8.5%` yang masih bertahan **Higher-Low** di atas dasar `72 jam` sebelumnya, lalu:
+    1. **Coin-OI melonjak `>= +3.0%` ke dalam lembah koreksi** disertai **`>= 3–4` candle `1H` di mana *Perp Taker* agresif jualan sambil menambah OI (`PerpΔ < 0` & `ΔOI > 0`)**,
+    2. Harga memantul `>= +1.0%` dari titik terendah dan **bertahan `>= 4 jam` berturut-turut di atas `OI-Weighted Short Entry VWAP`** (*shorters* resmi nyangkut di bawah air / *time-based trap*),
+    3. Muncul hukuman awal pada candle hijau kecil (`Close > Open` dengan `ΔOI < 0` atau bantingan `PerpΔ` gagal menembus VWAP) yang ditopang **`3H SpotΔ > 0`**:
+  - **Hasil Out-of-Sample (`2024–2026`):**
+    - **`90.9%` (`10/11` OOS; `100.0%` `6/6` di OOS Bear Market; `70.7%` di IS `2020–2023`)** menyapu naik ke kantong likuidasi di atas puncak pra-drop (`immediate_liq_pocket_usd`, misal `$47,497` pada `23 Des 2026 22:00 UTC` saat `@astronomer_zero` *exit* BE di `$47,069`) **sebelum** menembus dasar lembah!
+    - Menahan posisi *Short* melawan sinyal ini menghancurkan *expectancy* (**`OOS Stay-Short WR 18.2%, PF = 0.28`; `OOS Bear WR 0%, PF = 0.00`**) -> **Wajib *Exit Short di Breakeven (BE)* & cabut *limit short* dekat di atasnya**, sementara *Intraday Long* ketat ke kantong likuidasi juga positif di kedua rezim (**`IS PF 1.21`, `OOS WR 63.6%–81.8%, PF 1.33–1.75`**).
+
+---
+
 ## Daftar Permanen Konsep Populer CT yang Ditolak (*Falsified Out-of-Sample*)
 1. **CME Weekend Gap Fill (`Friday 21:00 UTC Close`):** *First-passage* tutup gap duluan hanya `48.5%` (saat *weekend pump*, fade `PF 0.58`) dan `40.9%` (saat *weekend dump* — `59.1%` malah lanjut jebol).
 2. **Untapped Equal Highs (`EQH`) Magnet:** Peluang tersentuh 5 hari `61.6%` vs level acak jarak sama `64.5%` (*Lift* `-2.9%` — murni ilusi volatilitas).
@@ -94,5 +108,6 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 5. **Geser SL Cepat ke *Breakeven* `@ +1.0%` / *Stagnation Cut `2.5h`* pada `15m Scalp`:** Memangkas profit bersih dari `+16.7%` ke `+6.9%–9.7%`.
 6. **FOMO *Long Breakout Chase* di Tengah *Bear Short-Reload Squeeze*:** Walaupun di `2019–2023` sempat `PF 2.53`, di rezim ETF `OOS 2024–2026` anjlok ke **`WR 41.3%, PF = 0.58`** (`N = 46`).
 7. **Auto-Short Tepat Setelah *Options Expiry Unpin* (`Jumat 15:00 WIB`):** Ketika harga naik menjelang *Monthly Expiry* meski `Coinbase Premium` negatif, peluang langsung turun 24–48 jam pasca-expiry hanya **`20.0%`** (mitos "unpin langsung dump").
+
 
 
