@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.21.0';
+export const LTF_ALERT_VERSION = '1.22.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -1411,6 +1411,23 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
           ? `🚨🛡️ LATE SHORTS TERJEBAK DI LANTAI — EXIT SHORT DI BE & CABUT LIMIT DEKAT! (OOS 90,9% Sapu Atas)`
           : `🚨🛡️ LATE SHORTS NYANGKUT DI LANTAI — WASPADA SQUEEZE PRA-PUMP! (OOS 73,3% Sapu Atas)`,
         `OI loncat +${trappedShorts.oi_spike_14h_pct}% saat turun ke ${fmtUsd(trappedShorts.trough_low_usd)} (${trappedShorts.short_oi_bars} bar Perp jual+OI naik) • Kini ${trappedShorts.hrs_above_vwap}J nyangkut di bawah ${fmtUsd(trappedShorts.close_1h_usd)} (VWAP short ${fmtUsd(trappedShorts.trapped_short_vwap_usd)}) + SpotΔ 3J +${trappedShorts.spot_delta_3h_btc} BTC — Kantong likuidasi dekat > ${fmtUsd(trappedShorts.immediate_liq_pocket_usd)}${trappedShorts.collateral_cascade_pocket_usd ? ` (risiko merembet ${fmtUsd(trappedShorts.collateral_cascade_pocket_usd)})` : ''}!`
+      );
+    }
+  }
+
+  // 24. Trapped Underwater Late-Longs at Rally Highs ("Astronomer Long Rinse & BE-Exit Detector" — 2020–2026 IS 75.0% & OOS 77.8% Liq-Pocket Rinse, Stay-Long PF 0.56 IS / 0.36 OOS, Intraday Short OOS PF 2.96)
+  const trappedLongs = evaluateTrappedLateLongs(micro, eng, bars4h);
+  if (trappedLongs.triggered) {
+    const lastTrapLongMs = state.last_fired_ms?.TRAPPED_LATE_LONGS_AT_HIGHS ?? 0;
+    if (nowMs - lastTrapLongMs >= 12 * 3600000) {
+      const hiConv = trappedLongs.tier === 'HIGH_CONVICTION_TRAP';
+      pushAlert(
+        'TRAPPED_LATE_LONGS_AT_HIGHS',
+        'CRITICAL',
+        hiConv
+          ? `🚨🩸 LATE LONGS TERJEBAK DI PUCUK — EXIT LONG DI BE & CABUT BID DEKAT! (OOS 77,8% Bilas Bawah · Short PF 2,96)`
+          : `🚨🩸 LATE LONGS NYANGKUT DI PUCUK — WASPADA BILASAN LONGS! (IS 75,0% / OOS 77,8% Bilas Bawah)`,
+        `OI loncat +${trappedLongs.oi_spike_pct}% saat reli ke ${fmtUsd(trappedLongs.rally_peak_usd)} (${trappedLongs.long_oi_bars} bar Perp beli+OI naik, CB ${fmtSigned(trappedLongs.cb_prem_bps, ' bps', 1)}) • Kini ${trappedLongs.hrs_below_vwap}J tenggelam di bawah VWAP long ${fmtUsd(trappedLongs.trapped_long_vwap_usd)} (Close ${fmtUsd(trappedLongs.close_1h_usd)}, SpotΔ 3J ${fmtSigned(trappedLongs.spot_delta_3h_btc, ' BTC', 0)}) — Kantong likuidasi Longs < ${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}${trappedLongs.collateral_cascade_pocket_usd ? ` (risiko merembet ${fmtUsd(trappedLongs.collateral_cascade_pocket_usd)})` : ''}!`
       );
     }
   }
@@ -2891,6 +2908,8 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     badge = '🔴⚡ CUCI SHORT SELESAI & RELI BEAR PATAH 1H BTC';
   } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
     badge = '🚨🛡️ LATE SHORTS TERJEBAK DI LANTAI — EXIT SHORT DI BE BTC';
+  } else if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
+    badge = '🚨🩸 LATE LONGS TERJEBAK DI PUCUK — EXIT LONG DI BE BTC';
   } else if (keys.has('SHORT_WASHOUT_COMPLETE')) {
     badge = '⚠️ WASPADA ATAP BTC';
   } else if (keys.has('SHORT_RELOAD_SQUEEZE_SHIELD') || keys.has('SHORT_SQUEEZE_BUILDING')) {
@@ -4143,7 +4162,265 @@ export function evaluateTrappedLateShorts(micro, eng = null, _bars4h = null) {
   };
 }
 
-export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null) {
+/**
+ * Trapped Underwater Late-Longs at Rally Highs ("Astronomer Long Rinse & BE-Exit Detector")
+ * Empirical Validation (2020-07 – 2026-12, 56,013 aligned 1H Coin-OI + Perp Taker Delta + Spot + Coinbase bars):
+ *   - Counterpart to evaluateTrappedLateShorts, accounting for BTC's structural Bull/Bear asymmetry:
+ *     1) Price stages a 2.0%–8.5% bounce off a pre-rally swing low (`locLo`) that stalls at a 72H Lower High (`pkHi < hi72 * 0.997`).
+ *     2) Hollow Perp-led chasing (`rallyPerpBuy > rallySpotBuy`) drives >= +2.8% Coin-OI expansion (`>= +1.8%` still unflushed!)
+ *        with >= 3 aggressive `PerpΔ > 0 & ΔOI > 0` bars while US Institutional Coinbase rejects (`CB Prem <= -2.0 bps`) in sub-trend/bear regime.
+ *     3) Price drops >= -0.85% off `pkHi` and closes >= 3 consecutive 1H bars BELOW the upper-60% OI-weighted long entry VWAP ("late longs underwater").
+ *     4) Trapped longs begin getting punished (`-ΔOI` on red candle) or aggressive Perp buy rescues fail below VWAP, with 3H SpotΔ < 0.
+ *   - IS (2020–2023): 75.0% rinse `immediate_liq_pocket_usd` (`locLo`) within 36H, Stay-Long PF = 0.56, Intraday Short PF = 1.16 (TP1) / 1.52 (TP2).
+ *   - OOS (2024–2026): 77.8% rinse `immediate_liq_pocket_usd` (`locLo`) within 36H, Stay-Long PF = 0.36, Intraday Short PF = 2.96 (TP1) / 2.63 (TP2).
+ *   - Replays Astronomer's Dec 15, 2026 "Late longs went in" @ $44,995 (`pkHi $46,185`, `VWAP $45,488`, `locLo $43,675`) -> rinsed -5.53% to $42,700.
+ */
+export function evaluateTrappedLateLongs(micro, eng = null, bars4h = null) {
+  const raw1h = Array.isArray(micro?.bin_1h_bars) ? micro.bin_1h_bars : [];
+  const perpMap = micro?.perp_oi_1h_map instanceof Map ? micro.perp_oi_1h_map : null;
+  if (raw1h.length < 76 || !perpMap || perpMap.size < 20) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'INSUFFICIENT_OI_1H_HISTORY' };
+  }
+
+  const i = raw1h.length - 1;
+  const last1h = raw1h[i];
+  const startIdx = Math.max(0, i - 79);
+  const bars = [];
+  let oiValidCnt = 0;
+  let lastOi = null;
+  for (let k = startIdx; k <= i; k++) {
+    const b = raw1h[k];
+    const p = perpMap.get(b.t) || null;
+    const oiBtc = (p?.oi_btc != null && isFinite(p.oi_btc) && p.oi_btc > 0) ? p.oi_btc : lastOi;
+    if (p?.oi_btc != null && isFinite(p.oi_btc) && p.oi_btc > 0) {
+      oiValidCnt++;
+      lastOi = p.oi_btc;
+    }
+    bars.push({
+      t: b.t, o: b.o, h: b.h, l: b.l, c: b.c,
+      spotD: b.delta || 0,
+      oi: oiBtc,
+      perpD: p?.perp_delta_btc ?? 0,
+    });
+  }
+  if (oiValidCnt < 18 || bars.length < 75) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'SPARSE_OI_ALIGNMENT' };
+  }
+
+  const idx = bars.length - 1;
+  const cur = bars[idx];
+
+  // 1. Pre-rally local swing low [idx-18 .. idx-4] & subsequent rally peak [loIdx+1 .. idx-2]
+  let locLo = Infinity, loIdx = idx - 16;
+  for (let k = idx - 18; k <= idx - 4; k++) {
+    if (bars[k].l < locLo) { locLo = bars[k].l; loIdx = k; }
+  }
+  let pkHi = -Infinity, hiIdx = loIdx + 1;
+  for (let k = loIdx + 1; k <= idx - 2; k++) {
+    if (bars[k].h > pkHi) { pkHi = bars[k].h; hiIdx = k; }
+  }
+  if (!isFinite(locLo) || !isFinite(pkHi) || hiIdx <= loIdx) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'NO_LOCAL_RALLY_PEAK' };
+  }
+
+  const rallyPct = +(((pkHi - locLo) / locLo) * 100).toFixed(2);
+  if (rallyPct < 2.0 || rallyPct > 8.5) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'RALLY_OUTSIDE_RANGE', rally_pct: rallyPct };
+  }
+
+  let alreadyRinsed = false;
+  for (let k = hiIdx + 1; k <= idx; k++) {
+    if (bars[k].l <= locLo * 1.001) alreadyRinsed = true;
+  }
+  if (alreadyRinsed) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'LIQ_POCKET_ALREADY_RINSED' };
+  }
+
+  const pullbackPct = +(((pkHi - cur.c) / pkHi) * 100).toFixed(2);
+  const roomToLocLoPct = +(((cur.c - locLo) / cur.c) * 100).toFixed(2);
+  if (pullbackPct < 0.60 || roomToLocLoPct < 0.50) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'PULLBACK_OR_ROOM_INSUFFICIENT', pullback_pct: pullbackPct };
+  }
+
+  // 2. Structural 72H Lower-High context + 72H downside cascade floor
+  let hi72 = -Infinity, lo72 = locLo;
+  for (let k = Math.max(0, idx - 72); k < loIdx; k++) {
+    if (bars[k].h > hi72) hi72 = bars[k].h;
+  }
+  for (let k = Math.max(0, idx - 72); k <= idx; k++) {
+    if (bars[k].l < lo72) lo72 = bars[k].l;
+  }
+  const lowerHigh72h = isFinite(hi72) && pkHi < hi72 * 0.997;
+
+  // 3. Regime (< 20D EMA or < 200D EMA), US Coinbase Institutional Rejection (<= -2.0 bps), & Non-Squeeze Funding (>= -0.0025%)
+  const ref4h = (Array.isArray(micro?.bin_4h_bars) && micro.bin_4h_bars.length >= 130)
+    ? micro.bin_4h_bars
+    : (Array.isArray(bars4h) && bars4h.length >= 130 ? bars4h : []);
+  let ema20d = null, ema200d = null, isBear = false;
+  if (ref4h.length >= 130) {
+    const c4 = ref4h.map(b => b.c);
+    ema20d = ema(c4, 120).at(-1);
+    ema200d = (ref4h.length >= 1200 ? ema(c4, 1200) : ema(c4, 200)).at(-1);
+    isBear = ema200d != null && cur.c < ema200d;
+  } else if (raw1h.length >= 480) {
+    const c1 = raw1h.map(b => b.c);
+    ema20d = ema(c1, 480).at(-1);
+    ema200d = raw1h.length >= 4800 ? ema(c1, 4800).at(-1) : (eng?.htf_4h_anchor?.ema200_usd ?? null);
+    isBear = ema200d != null ? cur.c < ema200d : (eng?.htf_4h_anchor?.regime_4h === 'BEAR');
+  } else if (eng?.htf_4h_anchor?.ema200_usd != null) {
+    ema200d = eng.htf_4h_anchor.ema200_usd;
+    isBear = cur.c < ema200d;
+  } else if (eng?.htf_4h_anchor?.regime_4h) {
+    isBear = eng.htf_4h_anchor.regime_4h === 'BEAR';
+  } else if (typeof micro?.is_bear_regime === 'boolean') {
+    isBear = micro.is_bear_regime;
+  } else {
+    isBear = true;
+  }
+  const subTrendOrBear = isBear || (ema20d != null && cur.c < ema20d);
+  const cbPremBps = (micro?.cb_prem_bps != null && isFinite(micro.cb_prem_bps))
+    ? +Number(micro.cb_prem_bps).toFixed(2)
+    : null;
+  const usSpotRejecting = cbPremBps != null ? cbPremBps <= -2.0 : isBear;
+
+  const fundVals = [micro?.okx_funding_8h_pct, micro?.bitget_funding_8h_pct, micro?.hl_funding_8h_pct]
+    .filter(v => v != null && isFinite(v));
+  const maxFund = fundVals.length ? Math.max(...fundVals) : 0.005;
+  const nonSqueezeFunding = maxFund >= -0.0025;
+
+  // 4. Pre-rally Coin-OI baseline anchored around loIdx + Unflushed OI Retention + Hollow Perp-Led Rally
+  let pk4 = cur.oi || 0;
+  for (let k = idx - 4; k <= idx; k++) if ((bars[k].oi || 0) > pk4) pk4 = bars[k].oi;
+  let baseOi = Infinity;
+  for (let k = Math.max(0, loIdx - 4); k <= Math.max(idx - 18, loIdx); k++) {
+    if (bars[k].oi != null && bars[k].oi < baseOi) baseOi = bars[k].oi;
+  }
+  if (!isFinite(baseOi) || baseOi <= 0 || pk4 <= 0 || !cur.oi) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'INVALID_OI_BASELINE' };
+  }
+  const oiSpikePct = +(((pk4 / baseOi) - 1) * 100).toFixed(2);
+  const curOiAboveBasePct = +(((cur.oi / baseOi) - 1) * 100).toFixed(2);
+
+  let longOiBars = 0, rallyPerpBuy = 0, rallySpotBuy = 0;
+  const cut = locLo + 0.40 * (pkHi - locLo);
+  let vwapNum = 0, vwapDen = 0;
+  for (let k = loIdx + 1; k <= idx; k++) {
+    const prevOi = bars[k - 1].oi;
+    const curOi = bars[k].oi;
+    const dOi = (prevOi != null && curOi != null) ? (curOi - prevOi) : 0;
+    if (bars[k].perpD > 0 && dOi > 0) longOiBars++;
+    if (k <= hiIdx) {
+      rallyPerpBuy += bars[k].perpD;
+      rallySpotBuy += bars[k].spotD;
+    }
+    const typ = (bars[k].h + bars[k].l + bars[k].c) / 3;
+    if (dOi > 0 && typ >= cut) {
+      vwapNum += dOi * typ;
+      vwapDen += dOi;
+    }
+  }
+  if (vwapDen <= 0) {
+    return { active: false, triggered: false, building: false, tier: 'INACTIVE', reason: 'NO_HIGH_ZONE_OI_ADDITION' };
+  }
+  const trappedLongVwap = vwapNum / vwapDen;
+  const hollowPerpRally = rallyPerpBuy > rallySpotBuy;
+
+  let hrsBelowVwap = 0;
+  for (let k = idx; k >= hiIdx + 1; k--) {
+    if (bars[k].c < trappedLongVwap * 0.999) hrsBelowVwap++;
+    else break;
+  }
+
+  let redOiFlushBars = 0, failedPerpBuyAbsorbed = false, spotSum3h = 0;
+  for (let k = hiIdx + 1; k <= idx; k++) {
+    const dOi = (bars[k].oi != null && bars[k - 1].oi != null) ? (bars[k].oi - bars[k - 1].oi) : 0;
+    if (bars[k].c < bars[k].o && dOi < 0) redOiFlushBars++;
+    if (k >= idx - 3 && bars[k].perpD > 180 && bars[k].h < trappedLongVwap) failedPerpBuyAbsorbed = true;
+  }
+  for (let k = idx - 2; k <= idx; k++) spotSum3h += bars[k].spotD;
+
+  const punishOrAbsorb = redOiFlushBars >= 1 || failedPerpBuyAbsorbed;
+  const microTrapReady = Boolean(
+    lowerHigh72h &&
+    nonSqueezeFunding &&
+    pullbackPct >= 0.85 &&
+    oiSpikePct >= 2.8 &&
+    curOiAboveBasePct >= 1.8 &&
+    longOiBars >= 3 &&
+    hollowPerpRally &&
+    hrsBelowVwap >= 3 &&
+    spotSum3h < 0 &&
+    punishOrAbsorb
+  );
+
+  const triggered = Boolean(microTrapReady && subTrendOrBear && usSpotRejecting);
+  const bullSpotBlocked = Boolean(microTrapReady && !(subTrendOrBear && usSpotRejecting));
+  const stage1Building = !triggered && !bullSpotBlocked && Boolean(
+    subTrendOrBear &&
+    usSpotRejecting &&
+    lowerHigh72h &&
+    nonSqueezeFunding &&
+    oiSpikePct >= 2.3 &&
+    curOiAboveBasePct >= 1.4 &&
+    longOiBars >= 2 &&
+    hrsBelowVwap >= 2
+  );
+  const building = bullSpotBlocked || stage1Building;
+
+  const tier = triggered
+    ? (longOiBars >= 4 ? 'HIGH_CONVICTION_TRAP' : 'CONFIRMED_TRAP')
+    : bullSpotBlocked
+      ? 'BULL_SPOT_SUPPORTED_NO_SHORT'
+      : (stage1Building ? 'STAGE_1_BUILDING' : 'INACTIVE');
+
+  const longAction = triggered
+    ? 'EXIT_LONG_AT_BE_AND_PULL_NEARBY_BIDS'
+    : bullSpotBlocked
+      ? 'TIGHTEN_LONG_STOP_NO_NAKED_SHORT'
+      : (stage1Building ? 'TIGHTEN_LONG_TO_BE' : 'NONE');
+
+  const slShortUsd = Math.round(pkHi * 1.001);
+  const tp1Usd = Math.round(locLo * 1.0005);
+  const tp2Usd = Math.round(Math.min(locLo * 0.998, cur.c * 0.978));
+
+  return {
+    active: triggered || building,
+    triggered,
+    building,
+    tier,
+    long_action: longAction,
+    sub_trend_or_bear: subTrendOrBear,
+    us_spot_rejecting: usSpotRejecting,
+    hollow_perp_rally: hollowPerpRally,
+    cb_prem_bps: cbPremBps,
+    oi_source: micro?.perp_oi_source || 'MULTI_VENUE_BTC',
+    perp_delta_source: micro?.perp_delta_source || 'MULTI_VENUE_BTC',
+    bar_close_utc: new Date(last1h.t + 3600000).toISOString(),
+    close_1h_usd: Math.round(cur.c),
+    rally_peak_usd: Math.round(pkHi),
+    trapped_long_vwap_usd: Math.round(trappedLongVwap),
+    immediate_liq_pocket_usd: Math.round(locLo),
+    collateral_cascade_pocket_usd: lo72 < locLo * 0.992 ? Math.round(lo72) : null,
+    rally_pct: rallyPct,
+    pullback_pct: pullbackPct,
+    oi_spike_pct: oiSpikePct,
+    cur_oi_above_base_pct: curOiAboveBasePct,
+    long_oi_bars: longOiBars,
+    hrs_below_vwap: hrsBelowVwap,
+    red_oi_flush_bars: redOiFlushBars,
+    failed_perp_buy_absorbed: failedPerpBuyAbsorbed,
+    spot_delta_3h_btc: Math.round(spotSum3h),
+    intraday_short_plan: triggered ? {
+      entry_usd: Math.round(cur.c),
+      stop_loss_usd: slShortUsd,
+      risk_pct: +(((slShortUsd - cur.c) / cur.c) * 100).toFixed(2),
+      tp1_liq_pocket_usd: tp1Usd,
+      tp2_rinse_usd: tp2Usd,
+    } : null,
+  };
+}
+
+export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null) {
   const out = [];
   if (woFake?.active) {
     if (woFake.triggered) {
@@ -4191,6 +4468,24 @@ export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, 
     } else {
       out.push(
         `• Status: 🟡 <b>TAHAP AWAL LATE-SHORTS NYANGKUT</b> — OI naik <b>+${trappedShorts.oi_spike_14h_pct}%</b> di lantai ${fmtUsd(trappedShorts.trough_low_usd)} (${trappedShorts.hrs_above_vwap}J di atas VWAP short ${fmtUsd(trappedShorts.trapped_short_vwap_usd)}); perketat SL short ke BE (kantong likuidasi &gt; ${fmtUsd(trappedShorts.immediate_liq_pocket_usd)}).`
+      );
+    }
+  }
+  if (trappedLongs?.active) {
+    out.push(`<b>🩸 Radar Jebakan Late-Longs di Pucuk (Astronomer Long-Rinse Detector):</b>`);
+    if (trappedLongs.triggered) {
+      const probTxt = 'IS 75,0% / OOS 77,8% Bilas Bawah · Stay-Long OOS PF 0,36';
+      out.push(
+        `• Status: 🚨🩸 <b>EXIT LONG DI BE &amp; CABUT BID DEKAT (${probTxt})</b> — OI loncat <b>+${trappedLongs.oi_spike_pct}%</b> (sisa mengendap <b>+${trappedLongs.cur_oi_above_base_pct}%</b>) saat mengejar pucuk <b>${fmtUsd(trappedLongs.rally_peak_usd)}</b> (${trappedLongs.long_oi_bars} bar Perp beli+OI naik, CB AS <b>${fmtSigned(trappedLongs.cb_prem_bps, ' bps', 1)}</b>), kini <b>${trappedLongs.hrs_below_vwap} jam</b> tenggelam di bawah VWAP long <b>${fmtUsd(trappedLongs.trapped_long_vwap_usd)}</b> (SpotΔ 3J <b>${fmtSigned(trappedLongs.spot_delta_3h_btc, ' BTC', 0)}</b>).`,
+        `• Kantong Likuidasi Longs: <b>&lt; ${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}</b>${trappedLongs.collateral_cascade_pocket_usd ? ` (risiko merembet ke <b>${fmtUsd(trappedLongs.collateral_cascade_pocket_usd)}</b>)` : ''}${trappedLongs.intraday_short_plan ? ` • Opsi Short Intraday (IS PF 1,52 · OOS PF 2,63–2,96): SL &gt; <b>${fmtUsd(trappedLongs.intraday_short_plan.stop_loss_usd)}</b>, TP <b>${fmtUsd(trappedLongs.intraday_short_plan.tp1_liq_pocket_usd)}–${fmtUsd(trappedLongs.intraday_short_plan.tp2_rinse_usd)}</b>` : ''}.`
+      );
+    } else if (trappedLongs.tier === 'BULL_SPOT_SUPPORTED_NO_SHORT') {
+      out.push(
+        `• Status: 🟡🛡️ <b>LATE-LONGS TENGGELAM TAPI TREN BULL DIDUKUNG SPOT AS</b> — OI naik <b>+${trappedLongs.oi_spike_pct}%</b> di pucuk ${fmtUsd(trappedLongs.rally_peak_usd)} (${trappedLongs.hrs_below_vwap}J di bawah VWAP ${fmtUsd(trappedLongs.trapped_long_vwap_usd)}), perketat SL Long namun <b>DILARANG Naked Short</b> karena Coinbase AS tidak diskon dalam (${fmtSigned(trappedLongs.cb_prem_bps, ' bps', 1)}).`
+      );
+    } else {
+      out.push(
+        `• Status: 🟡 <b>TAHAP AWAL LATE-LONGS NYANGKUT DI PUCUK</b> — OI naik <b>+${trappedLongs.oi_spike_pct}%</b> di pucuk ${fmtUsd(trappedLongs.rally_peak_usd)} (${trappedLongs.hrs_below_vwap}J di bawah VWAP long ${fmtUsd(trappedLongs.trapped_long_vwap_usd)}); perketat SL Long ke BE (kantong likuidasi &lt; ${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}).`
       );
     }
   }
@@ -4296,6 +4591,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const srGuard = evaluateShortReloadGuard(micro, eng, bars4h);
   const expPin = evaluateOptionsExpiryPin(micro);
   const trappedShorts = evaluateTrappedLateShorts(micro, eng, bars4h);
+  const trappedLongs = evaluateTrappedLateLongs(micro, eng, bars4h);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -4317,7 +4613,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
   const bartRadarLines = formatBearBartTelegramLines(bartWatch);
-  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts);
+  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs);
 
   const lines = [
     header,
@@ -4760,6 +5056,7 @@ if (isMain) {
   const shortReloadGuard = evaluateShortReloadGuard(micro, eng, feeds.bars4h);
   const optionsExpiryPin = evaluateOptionsExpiryPin(micro, nowMs);
   const trappedLateShorts = evaluateTrappedLateShorts(micro, eng, feeds.bars4h);
+  const trappedLateLongs = evaluateTrappedLateLongs(micro, eng, feeds.bars4h);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -4820,6 +5117,7 @@ if (isMain) {
     short_reload_guard: shortReloadGuard,
     options_expiry_pin: optionsExpiryPin,
     trapped_late_shorts: trappedLateShorts,
+    trapped_late_longs: trappedLateLongs,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {

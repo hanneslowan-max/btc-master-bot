@@ -34,6 +34,7 @@ import {
   evaluateShortReloadGuard,
   evaluateOptionsExpiryPin,
   evaluateTrappedLateShorts,
+  evaluateTrappedLateLongs,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -1931,6 +1932,94 @@ test('LTF Alert v1.21.0: Trapped Underwater Late-Shorts at Drop Lows (Astronomer
   const resNoOi = evaluateTrappedLateShorts({ ...microTrap, perp_oi_1h_map: liqMap });
   assert.equal(resNoOi.triggered, false);
 });
+
+test('evaluateTrappedLateLongs: Dec 15 late-longs trap, Bull Coinbase guard, and flat-OI negative control', () => {
+  const T0 = Date.UTC(2026, 11, 12, 8, 0, 0);
+  const H1 = 3600_000;
+  const bars = [];
+  const perpMap = new Map();
+
+  // Build 80 closed 1H bars reproducing the Dec 15, 2026 "Late longs went in -> $42.7k Longs rinsed" archetype:
+  // - Bars 0..55: prior 72H high at $48,200 (bar 20) & deep 72H low at $42,900 (bar 10)
+  // - Bars 56..68: drop settling into pre-rally swing low locLo = $43,675 (bar 68), OI = 68,800 BTC
+  // - Bars 69..74: Hollow Perp-led rally up to Lower-High pkHi = $46,185 (bar 74) with OI spiking +7.5% (68,800 -> 74,000 BTC) & PerpΔ >> SpotΔ
+  // - Bars 75..79: rollover to $44,995 (4 consecutive hours submerged < trapped Long VWAP ~$45,480) while OI remains bloated at 72,600 (+5.5%), red-candle OI flush + SpotΔ < 0!
+  for (let k = 0; k < 80; k++) {
+    const t = T0 + k * H1;
+    let o = 45600, h = 45800, l = 45350, c = 45550, delta = -20, oi = 69000, perpD = -40;
+    if (k === 10) {
+      l = 42900; c = 43300;
+    } else if (k === 20) {
+      h = 48200; c = 47800;
+    } else if (k >= 56 && k <= 68) {
+      o = 44600; h = 44750; l = k === 68 ? 43675 : 44250; c = k === 68 ? 43710 : 44450; oi = 68800;
+    } else if (k >= 69 && k <= 74) {
+      const step = k - 68; // 1..6
+      o = 43710 + (step - 1) * 390;
+      c = 43710 + step * 370;
+      h = k === 74 ? 46185 : c + 110;
+      l = Math.max(43680, o - 40);
+      delta = 90;       // modest spot
+      perpD = 1850;     // aggressive hollow Perp buying (rallyPerpBuy >> rallySpotBuy)
+      oi = 68800 + step * 870; // climbs to 74,020 (+7.59%)
+    } else if (k >= 75 && k <= 79) {
+      // Rollover below trapped Long VWAP (~$45,450): bar 75 transitions, bars 76..79 stay submerged (< VWAP) with bloated OI & red-candle OI punishment
+      o = k === 75 ? 45850 : 45160 - (k - 76) * 35;
+      c = k === 75 ? 45090 : o - 45; // red candles closing down to ~$45,010 / $44,995
+      h = k === 75 ? 45880 : o + 30;
+      l = Math.max(44650, c - 70);   // has NOT yet rinsed $43,675
+      delta = k >= 77 ? -190 : -60;
+      oi = k === 79 ? 72550 : (k === 77 ? 72700 : 73100); // still +5.45% above baseOi, with -dOI on red candles!
+      perpD = k === 78 ? 260 : -320; // bar 78 failed Perp buy rescue below VWAP!
+    }
+    bars.push({ t, o, h, l, c, v: 1200, delta });
+    perpMap.set(t, { oi_btc: oi, perp_delta_btc: perpD });
+  }
+
+  const microBearTrap = {
+    bin_1h_bars: bars,
+    perp_oi_1h_map: perpMap,
+    perp_oi_source: 'BYBIT_LINEAR_BTC',
+    perp_delta_source: 'BINANCE_PERP_BTC',
+    cb_prem_bps: -12.5,
+    okx_funding_8h_pct: -0.0011,
+    is_bear_regime: true,
+  };
+  const res = evaluateTrappedLateLongs(microBearTrap);
+  assert.equal(res.triggered, true);
+  assert.equal(res.tier, 'HIGH_CONVICTION_TRAP');
+  assert.equal(res.long_action, 'EXIT_LONG_AT_BE_AND_PULL_NEARBY_BIDS');
+  assert.equal(res.rally_peak_usd, 46185);
+  assert.equal(res.immediate_liq_pocket_usd, 43675);
+  assert.equal(res.collateral_cascade_pocket_usd, 42900);
+  assert.ok(res.trapped_long_vwap_usd >= 45150 && res.trapped_long_vwap_usd <= 45900);
+  assert.ok(res.hrs_below_vwap >= 3 && res.long_oi_bars >= 4);
+  assert.ok(res.intraday_short_plan && res.intraday_short_plan.stop_loss_usd === Math.round(46185 * 1.001));
+
+  const trapHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, null, res).join('\n');
+  assert.ok(trapHtml.includes('EXIT LONG DI BE') && trapHtml.includes('$43,675'));
+
+  // Bull + Positive Coinbase Asymmetry Guard: blocks naked short when US Spot supports a bull trend!
+  const resBullGuard = evaluateTrappedLateLongs({
+    ...microBearTrap,
+    cb_prem_bps: 3.8,
+    is_bear_regime: false,
+  });
+  assert.equal(resBullGuard.triggered, false);
+  assert.equal(resBullGuard.building, true);
+  assert.equal(resBullGuard.tier, 'BULL_SPOT_SUPPORTED_NO_SHORT');
+  assert.equal(resBullGuard.long_action, 'TIGHTEN_LONG_STOP_NO_NAKED_SHORT');
+  assert.equal(resBullGuard.intraday_short_plan, null);
+
+  // Negative Control: Short-covering bounce where OI stayed flat/dropped (no late longs trapped!)
+  const flatOiMap = new Map();
+  for (const [t, v] of perpMap.entries()) {
+    flatOiMap.set(t, { oi_btc: 68800, perp_delta_btc: v.perp_delta_btc });
+  }
+  const resNoOi = evaluateTrappedLateLongs({ ...microBearTrap, perp_oi_1h_map: flatOiMap });
+  assert.equal(resNoOi.triggered, false);
+});
+
 
 
 

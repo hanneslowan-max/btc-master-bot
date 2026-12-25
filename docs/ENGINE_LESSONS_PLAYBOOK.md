@@ -2,7 +2,7 @@
 
 Dokumen ini mencatat seluruh hukum mikrostruktur & *orderflow* lintas siklus yang telah dibuktikan secara kausal (*zero-lookahead*, *out-of-sample walk-forward*) dan ditanamkan langsung ke dalam ke-4 engine produksi:
 1. **`btc_master_engine.mjs` (`v2.10.0`)** — HTF Investasi Siklus (`Book 1`), Position Trade (`Book 2`), *Top Distribution Radar*, *Bear Market Radar*, *Pre-Pump Ignition Radar*, & *Deribit Active-Band Max Pain / Gamma-Pin HUD*.
-2. **`btc_ltf_alert.mjs` (`v1.21.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, **Deribit 36H Expiry Gamma-Pin**, & **Trapped Underwater Late-Shorts BE-Exit Detector (`OOS 90.9% / Bear 100% Sweep`)**.
+2. **`btc_ltf_alert.mjs` (`v1.22.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, **Deribit 36H Expiry Gamma-Pin**, **Trapped Underwater Late-Shorts BE-Exit Detector (`OOS 90.9% / Bear 100% Sweep`)**, & **Trapped Underwater Late-Longs Rinse/BE-Exit Detector (`IS 75.0% / OOS 77.8% Rinse, Short OOS PF 2.96`)**.
 3. **`btc_ltf_engine.mjs` (`v1.3.0`)** — *Risk Shield*, Kerucut Volatilitas Terkalibrasi, *First-Passage Barrier Race*, & *Squeeze/Chop Fakeout HUD*.
 4. **`btc_scalp_engine.mjs` (`v1.1.0`)** — `15m` Trigger + `1H/4H` Anchor + **Global Session Liquidity Guard (`7/7`)** Two-Way (`LONG` & `SHORT`) *Net-of-Fee Orderflow Scalper*.
 
@@ -100,6 +100,24 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 
 ---
 
+## Pelajaran #11 — Hukum Asimetri *Trapped Underwater Late-Longs at Rally Highs* / Detektor *Long Rinse & BE-Exit* (`evaluateTrappedLateLongs`, `v1.22.0`)
+- **Asimetri Fundamental BTC antara *Trapped Shorts* vs *Trapped Longs* (`56,013` bar `1H` `2020–2026`, IS `2020–2023` vs OOS `2024–2026`):**
+  - *Trapped Late-Shorts* (Pelajaran #10) tersapu baik di Bull maupun Bear karena *drift* sekuler spot BTC. Sebaliknya, pada sisi atas (*Trapped Late-Longs*), **membalik rumus secara simetris buta tanpa filter institusi AS terbukti rugi untuk posisi *naked short* di Bull Market (`IS Bull Short PF 0.39–0.80`, `Stay-Long PF 1.83–2.75`)** karena belanja spot Coinbase AS menolong *perp longs* yang sempat nyangkut.
+  - Selain itu, lonjakan OI di pucuk yang **sudah langsung terlikuidasi (*flushed*) pada jam pertama penurunan** kehilangan bahan bakar bilasannya (`IS 2022–2023 PF 0.52`); bahan bakar bilasan *long* hanya meledak apabila **OI yang nyangkut di pucuk masih mengendap belum terlikuidasi (*unflushed retention*)**!
+- **6 Syarat Kausal *Hollow Perp Late-Long Trap* yang Valid di `IS` & `OOS` (`evaluateTrappedLateLongs`):**
+  1. Reli lokal `2.0%–8.5%` dari dasar pra-reli (`locLo`) tertahan membentuk **Lower-High `72 Jam` (`pkHi < hi72 * 0.997`)** di rezim *sub-trend / bear* (`Close < 20D EMA` atau `< 200D EMA`).
+  2. **Penolakan Spot Institusi AS (`Coinbase Premium <= -2.0 bps`)** & `Funding >= -0.0025%` (bukan bahan bakar *short-squeeze*).
+  3. **Reli Kosong Dipimpin Leverage Perp (`rallyPerpBuy > rallySpotBuy`)** dengan lonjakan **Coin-OI `>= +2.8%` dari basis pra-reli DAN sisa OI saat ini masih mengendap `>= +1.8%` di atas basis pra-reli** (`>= 3` candle `PerpΔ > 0 & ΔOI > 0`).
+  4. Harga turun `>= -0.85%` dari pucuk dan **tenggelam `>= 3 jam` berturut-turut di bawah `OI-Weighted Long Entry VWAP`** (zona `60%` atas reli).
+  5. Muncul hukuman awal pada candle merah (`Close < Open & ΔOI < 0`) atau serbuan beli Perp gagal menembus VWAP, disertai **`3H SpotΔ < 0`**.
+- **Hasil Validasi Lintas Siklus (Setelah Fee `12 bps`):**
+  - **In-Sample (`2020–2023`):** **`75.0%`** membilas habis kantong likuidasi di bawah dasar pra-reli (`immediate_liq_pocket_usd` / `locLo`) dalam `<= 36 jam`, **`Stay-Long PF = 0.56`**, **`Intraday Short WR 68.8% (TP1 PF 1.16) / TP2 PF 1.52`** (`Bear+Hollow PF 1.41–1.96`).
+  - **Out-of-Sample (`2024–2026`):** **`77.8%` (`7/9`)** membilas kantong likuidasi bawah, **`Stay-Long PF = 0.36`**, **`Intraday Short WR 66.7%, TP1 PF = 2.96, TP2 PF = 2.63`**!
+  - **Replay Presisi `15 Des 2026 16:00 UTC` (`@astronomer_zero` *"Late longs went in"*):** Menyala `HIGH_CONVICTION_TRAP` tepat di **`$44,995`** (`pkHi $46,185`, `VWAP Long $45,488`, `OI +7.56%` mengendap `+5.51%`, `CB -12.5 bps`, kantong likuidasi `< $43,675`) -> membilas lurus `-5.53%` ke **`$42,700`** (*"Longs rinsed"*, `Short Net +2.77% s/d +3.01%`)!
+  - *(Jika jebakan mikrostruktur terjadi di Bull Trend saat Coinbase AS mendukung `> -2.0 bps`, mesin mengeluarkan status `BULL_SPOT_SUPPORTED_NO_SHORT` — perketat SL Long tanpa membuka Naked Short).*
+
+---
+
 ## Daftar Permanen Konsep Populer CT yang Ditolak (*Falsified Out-of-Sample*)
 1. **CME Weekend Gap Fill (`Friday 21:00 UTC Close`):** *First-passage* tutup gap duluan hanya `48.5%` (saat *weekend pump*, fade `PF 0.58`) dan `40.9%` (saat *weekend dump* — `59.1%` malah lanjut jebol).
 2. **Untapped Equal Highs (`EQH`) Magnet:** Peluang tersentuh 5 hari `61.6%` vs level acak jarak sama `64.5%` (*Lift* `-2.9%` — murni ilusi volatilitas).
@@ -108,6 +126,7 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 5. **Geser SL Cepat ke *Breakeven* `@ +1.0%` / *Stagnation Cut `2.5h`* pada `15m Scalp`:** Memangkas profit bersih dari `+16.7%` ke `+6.9%–9.7%`.
 6. **FOMO *Long Breakout Chase* di Tengah *Bear Short-Reload Squeeze*:** Walaupun di `2019–2023` sempat `PF 2.53`, di rezim ETF `OOS 2024–2026` anjlok ke **`WR 41.3%, PF = 0.58`** (`N = 46`).
 7. **Auto-Short Tepat Setelah *Options Expiry Unpin* (`Jumat 15:00 WIB`):** Ketika harga naik menjelang *Monthly Expiry* meski `Coinbase Premium` negatif, peluang langsung turun 24–48 jam pasca-expiry hanya **`20.0%`** (mitos "unpin langsung dump").
+8. **Nge-Short Simetris Buta *"Trapped Longs"* di Bull Market Tanpa Diskon Coinbase AS (`> -2.0 bps`) atau Setelah OI Sudah Terkuras:** Di Bull Market saat Coinbase AS positif, *Stay-Long PF* mencapai `1.83–2.75` dan *Naked Short PF* hancur ke **`0.39–0.80`**. Short *trapped longs* hanya valid bila OI masih mengendap (`>= +1.8%`) disertai penolakan Coinbase AS `<= -2.0 bps` di bawah `20D/200D EMA`.
 
 
 

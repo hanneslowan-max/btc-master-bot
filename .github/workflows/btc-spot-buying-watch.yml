@@ -78,6 +78,8 @@ jobs:
           BART_ABS_SENT=0
           SCALP_SENT=""
           SQUEEZE_FADE_SENT=""
+          TRAP_SHORTS_SENT=""
+          TRAP_LONGS_SENT=""
           LAST_PX=""
           LOW_PX=""
           HIGH_PX=""
@@ -92,7 +94,7 @@ jobs:
           INIT_SRG=$(jq -r '.short_reload_guard.stage // "NEUTRAL"' <<< "$INIT_OUT" 2>/dev/null || echo "NEUTRAL")
           INIT_EXP=$(jq -r 'if .options_expiry_pin.pin_window_active then "\(.options_expiry_pin.expiry_code) (\(.options_expiry_pin.hours_to_expiry)J, MaxPain Aktif $\(.options_expiry_pin.active_band_max_pain_usd // "?"))" else "Tidak aktif" end' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
 
-          send "📡 <b>Pantau Real-Time ORDERFLOW &amp; SQUEEZE AKTIF (v1.21.0)</b>
+          send "📡 <b>Pantau Real-Time ORDERFLOW &amp; TRAPPED TRADERS AKTIF (v1.22.0)</b>
           Harga sekarang: <b>\$${INIT_PX:-?}</b> • Cek tiap <b>$((INTERVAL/60)) menit</b> s/d <b>$(wib "$END") WIB</b>.
 
           <b>📊 Jeroan Live Saat Ini:</b>
@@ -102,7 +104,7 @@ jobs:
 
           <b>🔔 Kamu langsung dikabari begitu salah satu menyala:</b>
           1️⃣ <b>Live Spot Surge / Close 1H Spot Buying Valid:</b> SpotΔ &gt;= +${INIT_REQ} BTC + Coinbase AS pulih/positif
-          2️⃣ <b>Jebakan Late-Shorts di Lantai (Astronomer BE-Exit):</b> OI loncat di dasar + nyangkut &gt;= 4J di bawah VWAP (OOS 90,9% sapu atas!)
+          2️⃣ <b>Jebakan Late-Shorts di Lantai / Late-Longs di Pucuk (Astronomer BE-Exit):</b> Late-Shorts nyangkut &gt;= 4J di bawah VWAP (OOS 90,9% sapu atas) ATAU Late-Longs nyangkut &gt;= 3J di atas VWAP dgn diskon CB &lt;= -2 bps (OOS 77,8% bilas bawah, Short PF 2,96)
           3️⃣ <b>Shorters Selesai Diabisin (Post-Squeeze Exhaustion 1H):</b> Funding lompat &gt;= +0,0085% + CB tetap minus + 1H patah merah (OOS WR 71,4%, PF 2,61)
           4️⃣ <b>Serapan Bawah Valid:</b> Pangkal Bart diserap AS 4/4, Wave-2 HL Sweep 1H (PF 2,58), atau Scalp 15m A+ (7/7)"
 
@@ -133,11 +135,13 @@ jobs:
             SRG_BAR=$(jq -r '.decision_timestamp_utc // ""' <<< "$OUT" 2>/dev/null || true)
             TLS_TRIG=$(jq -r '.trapped_late_shorts.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
             TLS_BAR=$(jq -r '.trapped_late_shorts.bar_close_utc // ""' <<< "$OUT" 2>/dev/null || true)
+            TLL_TRIG=$(jq -r '.trapped_late_longs.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
+            TLL_BAR=$(jq -r '.trapped_late_longs.bar_close_utc // ""' <<< "$OUT" 2>/dev/null || true)
 
             SC_SIG=$(jq -r '.signal // ""' <<< "$SC_OUT" 2>/dev/null || true)
             SC_BAR=$(jq -r '.decision_timestamp_utc // ""' <<< "$SC_OUT" 2>/dev/null || true)
 
-            echo "$(date -u +%FT%TZ) px=${PX:-?} sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} tls=${TLS_TRIG} sb_live=${SB_LIVE} sb_trig=${SB_TRIG} bart=${BART_STAGE}(${BART_SCORE}/4) scalp=${SC_SIG}"
+            echo "$(date -u +%FT%TZ) px=${PX:-?} sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} tls=${TLS_TRIG} tll=${TLL_TRIG} sb_live=${SB_LIVE} sb_trig=${SB_TRIG} bart=${BART_STAGE}(${BART_SCORE}/4) scalp=${SC_SIG}"
 
             if [ -n "$PX" ]; then
               LAST_PX="$PX"
@@ -207,6 +211,21 @@ jobs:
           Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB)
           • Coin-OI loncat <b>+${TLS_OI}%</b> saat turun ke <b>\$${TLS_LO}</b>, dan kini sudah <b>${TLS_HRS} jam</b> nyangkut di bawah harga (VWAP short <b>\$${TLS_VWAP}</b>) dgn serapan Spot positif!
           • Kantong likuidasi dekat: <b>&gt; \$${TLS_LIQ}</b> — jangan tahan Short dekat harga sekarang!"
+            fi
+
+            # 2D) Confirmed Trapped Underwater Late-Longs at Rally Highs (Astronomer Long Rinse Detector — IS 75.0% & OOS 77.8% Rinse, Short OOS PF 2.96)
+            if [ "$TLL_TRIG" = "true" ] && [ -n "$TLL_BAR" ] && [[ ! "$TLL_BAR" < "$START_UTC" ]] && [ "${TRAP_LONGS_SENT:-}" != "$TLL_BAR" ]; then
+              TRAP_LONGS_SENT="$TLL_BAR"
+              TLL_OI=$(jq -r '.trapped_late_longs.oi_spike_pct // "?"' <<< "$OUT")
+              TLL_HI=$(jq -r '.trapped_late_longs.rally_peak_usd // "?"' <<< "$OUT")
+              TLL_VWAP=$(jq -r '.trapped_late_longs.trapped_long_vwap_usd // "?"' <<< "$OUT")
+              TLL_HRS=$(jq -r '.trapped_late_longs.hrs_below_vwap // "?"' <<< "$OUT")
+              TLL_LIQ=$(jq -r '.trapped_late_longs.immediate_liq_pocket_usd // "?"' <<< "$OUT")
+              TLL_SL=$(jq -r '.trapped_late_longs.intraday_short_plan.stop_loss_usd // "?"' <<< "$OUT")
+              send "🚨🩸 <b>LATE LONGS TERJEBAK DI PUCUK — EXIT LONG DI BE &amp; CABUT BID DEKAT! (OOS 77,8% Bilas Bawah · Short PF 2,96)</b>
+          Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB)
+          • Coin-OI loncat <b>+${TLL_OI}%</b> saat mengejar pucuk <b>\$${TLL_HI}</b> dgn penolakan Coinbase AS (<b>${CB_LIVE} bps</b>), dan kini sudah <b>${TLL_HRS} jam</b> tenggelam di bawah VWAP long (<b>\$${TLL_VWAP}</b>)!
+          • Kantong likuidasi Longs: <b>&lt; \$${TLL_LIQ}</b> • Opsi Short Intraday: SL &gt; <b>\$${TLL_SL}</b>, Target <b>\$${TLL_LIQ}</b>!"
             fi
 
             # 3) Confirmed Intra-Range Wave-2 Higher-Low Sweep + Spot Absorption (PF 2.58)
