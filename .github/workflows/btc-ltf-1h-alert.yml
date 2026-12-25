@@ -5,12 +5,10 @@ name: btc-ltf-1h-alert
 # PUBLIC runner repo (unlimited free GitHub Actions minutes).
 # 100% isolated from btc-master-bot.yml (read-only permissions, separate concurrency).
 # Only pushes to Telegram when a structural trigger fires or on manual dispatch.
+# NOTE: Automated 15m/1H execution (:01, :16, :31, :46) is now consolidated inside
+# btc-spot-buying-watch.yml (Unified 1-Shot Pulse Watcher) so 1H LTF, 15m Scalp,
+# and Live Spot Surge run together in a single ~22s container with zero duplicate runs.
 on:
-  # Off-peak minute (:17) to avoid GitHub's :00-:05 global cron congestion.
-  # For guaranteed exact 1H timing, optionally trigger POST /dispatches from cron-job.org
-  # with {"ref":"main","inputs":{"force_notify":false}}.
-  schedule:
-    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       force_notify:
@@ -21,17 +19,16 @@ on:
       target_up:
         description: 'Target atas barrier race (USD)'
         required: false
-        default: '50000'
+        default: '52200'
         type: string
       target_dn:
         description: 'Target bawah barrier race (USD)'
         required: false
-        default: '44000'
+        default: '47200'
         type: string
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: btc-ltf-1h-alert
@@ -41,57 +38,28 @@ jobs:
   ltf-1h-check:
     runs-on: ubuntu-latest
     steps:
-      - name: Check 24/7 5m Daemon (Skip Duplicate or Self-Heal Watchdog)
-        id: guard
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          PAUSED: ${{ vars.PAUSE_24X7_WATCHER || 'false' }}
-        run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "run_fallback=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          ACTIVE=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/btc-spot-buying-watch.yml/runs?per_page=10" \
-            --jq '[.workflow_runs[] | select(.status == "in_progress")] | length' 2>/dev/null || echo "0")
-          if [ "${ACTIVE:-0}" -gt 0 ]; then
-            echo "24/7 5m daemon is actively running (${ACTIVE}) — skipping duplicate scheduled 1H poll."
-            echo "run_fallback=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "24/7 5m daemon not running — running 1H fallback check & re-igniting daemon!"
-            echo "run_fallback=true" >> "$GITHUB_OUTPUT"
-            if [ "$PAUSED" != "true" ]; then
-              gh workflow run btc-spot-buying-watch.yml --ref main \
-                -f hours=5.7 -f interval_min=5 -f announce_session=false -f force_restart=false || true
-            fi
-          fi
-
       - uses: actions/checkout@v4
-        if: steps.guard.outputs.run_fallback == 'true'
 
       - uses: actions/setup-node@v4
-        if: steps.guard.outputs.run_fallback == 'true'
         with:
           node-version: '20'
 
       - name: Restore anti-spam cooldown state
-        if: steps.guard.outputs.run_fallback == 'true'
         uses: actions/cache/restore@v4
         with:
           path: ltf_alert_state.json
           key: ltf-alert-state-${{ github.run_id }}
           restore-keys: |
-            btc-24x7-daemon-state-
+            btc-pulse-state-
             ltf-alert-state-
 
       - name: Run BTC 1H LTF Alert Engine v1.22.0 (All 24 Triggers)
-        if: steps.guard.outputs.run_fallback == 'true'
         id: ltf_alert
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_FORCE: ${{ inputs.force_notify }}
-          LTF_TARGET_UP: ${{ inputs.target_up || vars.LTF_TARGET_UP || '50000' }}
-          LTF_TARGET_DN: ${{ inputs.target_dn || vars.LTF_TARGET_DN || '44000' }}
+          LTF_TARGET_UP: ${{ inputs.target_up || vars.LTF_TARGET_UP || '52200' }}
+          LTF_TARGET_DN: ${{ inputs.target_dn || vars.LTF_TARGET_DN || '47200' }}
           LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS || '' }}
           LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS || '6' }}
         run: |
@@ -105,7 +73,6 @@ jobs:
           echo "should_alert=${SHOULD_ALERT}" >> "$GITHUB_OUTPUT"
           echo "alert_count=${ALERT_COUNT}" >> "$GITHUB_OUTPUT"
 
-          # Write readable summary to GitHub Actions Step Summary
           {
             echo "## BTC 1H LTF Hourly Check (v$(jq -r '.version' ltf_alert_out.json))"
             echo "- **Bar:** $(jq -r '.decision_timestamp_wib' ltf_alert_out.json)"
@@ -120,7 +87,7 @@ jobs:
 
       - name: Save updated cooldown state
         uses: actions/cache/save@v4
-        if: success() && steps.guard.outputs.run_fallback == 'true'
+        if: success()
         with:
           path: ltf_alert_state.json
           key: ltf-alert-state-${{ github.run_id }}

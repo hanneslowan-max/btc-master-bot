@@ -1,52 +1,28 @@
 name: btc-spot-buying-watch
 
 # ============================================================================
-# PERMANENT 24/7 REAL-TIME ORDERFLOW, TRAPPED-TRADERS & SCALP DAEMON (v2.0)
+# UNIFIED 1-SHOT PULSE WATCHER (15m Scalp + 1H LTF 24-Trigger + Live Spot Surge)
 # ============================================================================
-# Mengapa daemon 24/7 ini dibutuhkan:
-#   Cron gratis GitHub Actions (`schedule`) sering delay/skip 3–5 jam saat jam
-#   sibuk global. Repo ini PUBLIC (menit Linux GitHub Actions 100% gratis &
-#   unlimited), sehingga daemon ini menjaga loop aktif 5-menit secara permanen:
-#     1) Setiap ~5.7 jam (sebelum batas 6 jam runner GitHub), shift aktif
-#        menyimpan seluruh state anti-duplikat (`ltf_alert_state.json`,
-#        `scalp_alert_state.json`, `watch_daemon_state.json`) ke cache lalu
-#        OTOMATIS me-relay tongkat estafet ke shift 5.7 jam berikutnya.
-#     2) Dilengkapi `schedule` watchdog tiap 2 jam: jika rantai relay pernah
-#        terputus karena maintenance GitHub, watchdog otomatis menyalakannya
-#        kembali tanpa perlu sesi chat Antigravity.
-#     3) ZERO-SPAM (`announce_session=false` default): tidak mengirim banner
-#        "Sesi dimulai / selesai" tiap 5.7 jam. Telegram HANYA berbunyi saat
-#        sinyal valid pecah (24 Trigger 1H LTF v1.22.0, 15m Scalp A+ 7/7 v1.1.0,
-#        Live Intra-1H Spot Buying Surge, atau Bart Origin 4/4 Absorption).
-#     4) Emergency Off-Switch: set repo variable `PAUSE_24X7_WATCHER=true` di
-#        GitHub Settings -> Variables kapan saja untuk menghentikan estafet.
+# Mode Aman Seumur Hidup (0% Risiko Limit / Flag Fair-Use GitHub):
+#   - Setiap dipanggil, VM hanya menyala ~22 detik (1x cek gabungan seluruh
+#     engine), menyimpan state anti-duplikat ke cache, lalu LANGSUNG MATI BERSIH.
+#   - TANPA `sleep` loop 6 jam & TANPA `self-relay` berantai (hemat ~97% menit
+#     VM: dari 43.200 mnt/bln turun menjadi ~1.200 mnt/bln di repo Public = $0).
+#   - Jadwal presisi luar (bebas delay): tembak dari cron-job.org tiap 15 menit
+#     pada menit `:01, :16, :31, :46` menggunakan payload `{"ref":"main"}`.
+#   - Tetap dilengkapi fallback `schedule` bawaan GitHub jika pemicu luar mati.
 # ============================================================================
 
 on:
   schedule:
-    - cron: '23 */2 * * *'
+    - cron: '1,16,31,46 * * * *'
   workflow_dispatch:
     inputs:
-      hours:
-        description: 'Durasi shift ini (jam, maks 5.7 agar sempat simpan state & auto-relay)'
+      force_notify:
+        description: 'Kirim ringkasan status saat ini ke Telegram walau belum ada sinyal pecah?'
         required: false
-        default: '5.7'
-        type: string
-      interval_min:
-        description: 'Jeda cek real-time (menit)'
-        required: false
-        default: '5'
-        type: string
-      announce_session:
-        description: 'Kirim kartu status pembuka ke Telegram? (false = mode 24/7 hening bebas spam)'
-        required: false
-        default: 'false'
-        type: string
-      force_restart:
-        description: 'Gantikan shift yang sedang berjalan sekarang?'
-        required: false
-        default: 'false'
-        type: string
+        default: false
+        type: boolean
       watch_levels:
         description: 'Opsional level pantau bawah tambahan (USD, pisah koma; kosong = pakai vars.WATCH_LEVELS)'
         required: false
@@ -55,52 +31,15 @@ on:
 
 permissions:
   contents: read
-  actions: write
+
+concurrency:
+  group: btc-unified-pulse-watch
+  cancel-in-progress: false
 
 jobs:
-  watchdog:
+  pulse-check:
     runs-on: ubuntu-latest
-    outputs:
-      should_start: ${{ steps.check.outputs.should_start }}
-    steps:
-      - name: Check active 24/7 daemon shift
-        id: check
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          RUN_ID: ${{ github.run_id }}
-          FORCE_RESTART: ${{ inputs.force_restart || 'false' }}
-          PAUSED: ${{ vars.PAUSE_24X7_WATCHER || 'false' }}
-        run: |
-          if [ "$PAUSED" = "true" ]; then
-            echo "PAUSE_24X7_WATCHER=true — standing down."
-            echo "should_start=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "workflow_dispatch (auto-relay baton or manual run) — proceeding to concurrency-locked watch-loop."
-            echo "should_start=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          ACTIVE=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/btc-spot-buying-watch.yml/runs?per_page=15" \
-            --jq "[.workflow_runs[] | select((.id | tostring) != \"${RUN_ID}\" and (.status == \"in_progress\" or .status == \"queued\" or .status == \"waiting\" or .status == \"pending\"))] | length" 2>/dev/null || echo "0")
-          echo "Other active/queued daemon shifts: ${ACTIVE}"
-          if [ "${ACTIVE:-0}" -gt 0 ]; then
-            echo "Daemon shift already running — scheduled watchdog exiting cleanly in 2s."
-            echo "should_start=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "No active daemon shift detected — scheduled watchdog booting fresh 24/7 shift!"
-            echo "should_start=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  watch-loop:
-    needs: watchdog
-    if: needs.watchdog.outputs.should_start == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 356
-    concurrency:
-      group: btc-spot-buying-watch-daemon
-      cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && inputs.force_restart == 'true' }}
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
 
@@ -108,41 +47,39 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Restore 24/7 anti-duplicate daemon state
+      - name: Restore unified anti-duplicate state
         uses: actions/cache/restore@v4
         with:
           path: |
             ltf_alert_state.json
             scalp_alert_state.json
             watch_daemon_state.json
-          key: btc-24x7-daemon-state-${{ github.run_id }}
+          key: btc-pulse-state-${{ github.run_id }}
           restore-keys: |
+            btc-pulse-state-
             btc-24x7-daemon-state-
             ltf-alert-state-
 
-      - name: Run 5-Minute Real-Time Orderflow, LTF 1H (24 Triggers) & 15m Scalp Daemon
+      - name: Run Unified 1-Shot Orderflow, LTF 1H (v1.22.0) & 15m Scalp (v1.1.0) Pulse
         shell: bash
         env:
           TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT_ID }}
-          HOURS: ${{ inputs.hours || '5.7' }}
-          INTERVAL_MIN: ${{ inputs.interval_min || '5' }}
-          ANNOUNCE: ${{ inputs.announce_session || 'false' }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_NOTIFY: ${{ inputs.force_notify || false }}
           WATCH_LEVELS: ${{ inputs.watch_levels || vars.WATCH_LEVELS || '' }}
-          LTF_TARGET_UP: ${{ vars.LTF_TARGET_UP || '50000' }}
-          LTF_TARGET_DN: ${{ vars.LTF_TARGET_DN || '44000' }}
+          LTF_TARGET_UP: ${{ vars.LTF_TARGET_UP || '52200' }}
+          LTF_TARGET_DN: ${{ vars.LTF_TARGET_DN || '47200' }}
           LTF_WATCH_LEVELS: ${{ vars.LTF_WATCH_LEVELS || '' }}
           LTF_COOLDOWN_HOURS: ${{ vars.LTF_COOLDOWN_HOURS || '6' }}
           SCALP_COOLDOWN_HOURS: ${{ vars.SCALP_COOLDOWN_HOURS || '4' }}
-          PAUSED: ${{ vars.PAUSE_24X7_WATCHER || 'false' }}
         run: |
           set -u
-          if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
-            echo "::error::TG_BOT_TOKEN / TG_CHAT_ID secrets missing"
-            exit 1
-          fi
-
           send() {
+            if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
+              echo "::warning::TG_BOT_TOKEN / TG_CHAT_ID belum diset — lewati kirim Telegram."
+              return 0
+            fi
             curl -fsS --max-time 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
               --data-urlencode "chat_id=${TG_CHAT}" \
               --data-urlencode "parse_mode=HTML" \
@@ -151,149 +88,109 @@ jobs:
           }
           wib() { TZ=Asia/Jakarta date -d "@$1" +'%H:%M'; }
 
-          HOURS=$(awk -v h="${HOURS:-5.7}" 'BEGIN{ if (h>5.7) h=5.7; if (h<0.01) h=0.01; print h }')
-          INTERVAL=$(awk -v m="${INTERVAL_MIN:-5}" 'BEGIN{ if (m<1) m=1; print int(m*60) }')
-          START=$(date +%s)
-          END=$(awk -v s="$START" -v h="$HOURS" 'BEGIN{ print int(s + h*3600) }')
-
-          # Load persisted intra-hour daemon state across shifts
+          NOW=$(date +%s)
           if [ ! -f watch_daemon_state.json ]; then
             echo '{"live_spot_last_ts":0,"bart_abs_last_origin":"","hit_levels":{}}' > watch_daemon_state.json
           fi
           LIVE_LAST=$(jq -r '.live_spot_last_ts // 0' watch_daemon_state.json 2>/dev/null || echo "0")
           BART_ORIGIN_SENT=$(jq -r '.bart_abs_last_origin // ""' watch_daemon_state.json 2>/dev/null || true)
 
-          IFS=',' read -r -a LV <<< "${WATCH_LEVELS:-}"
-
-          # Seed state on first-ever boot so an existing old bar isn't re-blasted if ltf_alert_state.json didn't exist yet
-          if [ ! -f ltf_alert_state.json ]; then
-            timeout 240 node btc_ltf_alert.mjs --json --state-file=ltf_alert_state.json >/dev/null 2>&1 || true
-          fi
-          if [ ! -f scalp_alert_state.json ]; then
-            timeout 120 node btc_scalp_engine.mjs --json --state-file=scalp_alert_state.json >/dev/null 2>&1 || true
+          FORCE_FLAG=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_NOTIFY" = "true" ]; then
+            FORCE_FLAG="--force"
           fi
 
-          if [ "$ANNOUNCE" = "true" ]; then
-            INIT_OUT=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || echo "{}")
-            INIT_VER=$(jq -r '.version // "1.22.0"' <<< "$INIT_OUT" 2>/dev/null || echo "1.22.0")
-            INIT_PX=$(jq -r '.live_spot_usd // empty' <<< "$INIT_OUT" 2>/dev/null || true)
-            INIT_CB=$(jq -r '.microstructure.cb_prem_bps // "n/a"' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
-            INIT_SD1=$(jq -r '.microstructure.binance_spot_delta_1h_btc // "n/a"' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
-            INIT_SDL=$(jq -r '.microstructure.binance_spot_delta_live_1h_btc // "n/a"' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
-            INIT_REQ=$(jq -r '.spot_buying_return.req_live_spot_btc // 200' <<< "$INIT_OUT" 2>/dev/null || echo "200")
-            INIT_SRG=$(jq -r '.short_reload_guard.stage // "NEUTRAL"' <<< "$INIT_OUT" 2>/dev/null || echo "NEUTRAL")
-            INIT_EXP=$(jq -r 'if .options_expiry_pin.pin_window_active then "\(.options_expiry_pin.expiry_code) (\(.options_expiry_pin.hours_to_expiry)J, MaxPain Aktif $\(.options_expiry_pin.active_band_max_pain_usd // "?"))" else "Tidak aktif" end' <<< "$INIT_OUT" 2>/dev/null || echo "n/a")
+          # 1) Full 24-Trigger 1H/8H/12H LTF Alert Engine (v1.22.0)
+          OUT=$(timeout 180 node btc_ltf_alert.mjs ${FORCE_FLAG} --json --state-file=ltf_alert_state.json 2>/dev/null || echo "{}")
+          # 2) Full 15m 7/7 Two-Way Scalp Engine (v1.1.0)
+          SC_OUT=$(timeout 100 node btc_scalp_engine.mjs --json --state-file=scalp_alert_state.json 2>/dev/null || echo "{}")
 
-            send "♾️📡 <b>WATCHER ORDERFLOW PERMANEN 24/7 AKTIF (v${INIT_VER} · Mode Hening Bebas Spam)</b>
-          Harga sekarang: <b>\$${INIT_PX:-?}</b> • Cek tiap <b>$((INTERVAL/60)) menit</b> otomatis 24/7 (auto-relay tiap 5,7 jam + watchdog 2 jam).
+          PX=$(jq -r '.live_spot_usd // empty' <<< "$OUT" 2>/dev/null || true)
+          CB_LIVE=$(jq -r '.microstructure.cb_prem_bps // "n/a"' <<< "$OUT" 2>/dev/null || echo "n/a")
+          CB_IMP24=$(jq -r '.microstructure.cb_prem_improve24h_bps // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          SD_CLOSE=$(jq -r '.microstructure.binance_spot_delta_1h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          SD_LIVE=$(jq -r '.microstructure.binance_spot_delta_live_1h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          FUND=$(jq -r '.microstructure.okx_funding_8h_pct // "n/a"' <<< "$OUT" 2>/dev/null || echo "n/a")
 
-          <b>📊 Jeroan Live Saat Ini:</b>
-          • SpotΔ Binance: Close 1H <b>${INIT_SD1} BTC</b> | Live jam ini <b>${INIT_SDL} BTC</b> <i>(ambang surge &gt;= +${INIT_REQ} BTC)</i>
-          • Coinbase Premium AS: <b>${INIT_CB} bps</b>
-          • Radar Short-Reload: <b>${INIT_SRG}</b> • Gamma-Pin Deribit: <b>${INIT_EXP}</b>
+          LTF_SHOULD=$(jq -r '.should_alert // false' <<< "$OUT" 2>/dev/null || echo "false")
+          LTF_CNT=$(jq -r '.alert_count // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          SB_LIVE=$(jq -r '.spot_buying_return.live_building // false' <<< "$OUT" 2>/dev/null || echo "false")
+          SB_TRIG=$(jq -r '.spot_buying_return.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
+          SB_REQ=$(jq -r '.spot_buying_return.req_live_spot_btc // 200' <<< "$OUT" 2>/dev/null || echo "200")
+          BART_STAGE=$(jq -r '.bear_pump_bart_watch.stage // ""' <<< "$OUT" 2>/dev/null || true)
+          BART_SCORE=$(jq -r '.bear_pump_bart_watch.absorption_score // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          BART_ORIG=$(jq -r '.bear_pump_bart_watch.origin_low_usd // ""' <<< "$OUT" 2>/dev/null || true)
+          SRG_STAGE=$(jq -r '.short_reload_guard.stage // "NEUTRAL"' <<< "$OUT" 2>/dev/null || echo "NEUTRAL")
+          TLS_TRIG=$(jq -r '.trapped_late_shorts.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
+          TLL_TRIG=$(jq -r '.trapped_late_longs.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
 
-          <b>🔔 Telegram HANYA berbunyi saat sinyal valid menyala (tanpa spam ganti shift):</b>
-          1️⃣ <b>Seluruh 24 Trigger LTF 1H/8H/12H (&lt;= 5 mnt dr close):</b> Swing Bottom Bull/Bear, Clue Top 12H, Trapped Late-Shorts (OOS 90,9%), Trapped Late-Longs (OOS 77,8% · Short PF 2,96), Post-Squeeze Fade (PF 2,61), Spot Buying Valid, Wave-2 HL Sweep (PF 2,58), Weekly Open Fakeout, &amp; Expiry Pin
-          2️⃣ <b>Live Intra-1H Spot Buying Surge:</b> Deteksi dini tengah jam saat SpotΔ &gt;= +${INIT_REQ} BTC + Coinbase AS pulih
-          3️⃣ <b>Scalp Engine 15m A+ (7/7):</b> LONG_LIQ_SNAP &amp; SHORT_OFFSHORE_FADE (&lt;= 5 mnt dr close 15m)"
+          SC_SHOULD=$(jq -r '.should_alert // false' <<< "$SC_OUT" 2>/dev/null || echo "false")
+          SC_SIG=$(jq -r '.signal // ""' <<< "$SC_OUT" 2>/dev/null || true)
+
+          echo "$(date -u +%FT%TZ) [1-SHOT PULSE] px=${PX:-?} ltf=${LTF_SHOULD}(${LTF_CNT}) scalp=${SC_SHOULD}(${SC_SIG}) sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} tls=${TLS_TRIG} tll=${TLL_TRIG} sb_live=${SB_LIVE} bart=${BART_STAGE}(${BART_SCORE}/4)"
+
+          # A) Closed-1H LTF Alert Push (All 24 Triggers or Manual force_notify)
+          if [ "$LTF_SHOULD" = "true" ]; then
+            LTF_HTML=$(jq -r '.telegram_html // empty' <<< "$OUT" 2>/dev/null || true)
+            [ -n "$LTF_HTML" ] && send "$LTF_HTML"
           fi
 
-          while [ "$(date +%s)" -lt "$END" ]; do
-            if [ "${PAUSED}" = "true" ]; then
-              echo "PAUSE_24X7_WATCHER=true — exiting loop cleanly."
-              break
-            fi
-            NOW=$(date +%s)
+          # B) Closed-15m 7/7 A+ Scalp Engine Push
+          if [ "$SC_SHOULD" = "true" ]; then
+            SC_HTML=$(jq -r '.telegram_html // empty' <<< "$SC_OUT" 2>/dev/null || true)
+            [ -n "$SC_HTML" ] && send "$SC_HTML"
+          fi
 
-            # 1) Evaluate full 24-trigger 1H/8H/12H LTF Alert Engine with persistent state-file
-            OUT=$(timeout 240 node btc_ltf_alert.mjs --json --state-file=ltf_alert_state.json 2>/dev/null || echo "{}")
-            # 2) Evaluate 15m 7/7 Scalp Engine with persistent state-file
-            SC_OUT=$(timeout 120 node btc_scalp_engine.mjs --json --state-file=scalp_alert_state.json 2>/dev/null || echo "{}")
-
-            PX=$(jq -r '.live_spot_usd // empty' <<< "$OUT" 2>/dev/null || true)
-            CB_LIVE=$(jq -r '.microstructure.cb_prem_bps // "n/a"' <<< "$OUT" 2>/dev/null || echo "n/a")
-            CB_IMP24=$(jq -r '.microstructure.cb_prem_improve24h_bps // 0' <<< "$OUT" 2>/dev/null || echo "0")
-            SD_CLOSE=$(jq -r '.microstructure.binance_spot_delta_1h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
-            SD_LIVE=$(jq -r '.microstructure.binance_spot_delta_live_1h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
-            FUND=$(jq -r '.microstructure.okx_funding_8h_pct // "n/a"' <<< "$OUT" 2>/dev/null || echo "n/a")
-
-            LTF_SHOULD=$(jq -r '.should_alert // false' <<< "$OUT" 2>/dev/null || echo "false")
-            LTF_CNT=$(jq -r '.alert_count // 0' <<< "$OUT" 2>/dev/null || echo "0")
-            SB_LIVE=$(jq -r '.spot_buying_return.live_building // false' <<< "$OUT" 2>/dev/null || echo "false")
-            SB_TRIG=$(jq -r '.spot_buying_return.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
-            SB_REQ=$(jq -r '.spot_buying_return.req_live_spot_btc // 200' <<< "$OUT" 2>/dev/null || echo "200")
-            BART_STAGE=$(jq -r '.bear_pump_bart_watch.stage // ""' <<< "$OUT" 2>/dev/null || true)
-            BART_SCORE=$(jq -r '.bear_pump_bart_watch.absorption_score // 0' <<< "$OUT" 2>/dev/null || echo "0")
-            BART_ORIG=$(jq -r '.bear_pump_bart_watch.origin_low_usd // ""' <<< "$OUT" 2>/dev/null || true)
-            SRG_STAGE=$(jq -r '.short_reload_guard.stage // "NEUTRAL"' <<< "$OUT" 2>/dev/null || echo "NEUTRAL")
-            TLS_TRIG=$(jq -r '.trapped_late_shorts.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
-            TLL_TRIG=$(jq -r '.trapped_late_longs.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
-
-            SC_SHOULD=$(jq -r '.should_alert // false' <<< "$SC_OUT" 2>/dev/null || echo "false")
-            SC_SIG=$(jq -r '.signal // ""' <<< "$SC_OUT" 2>/dev/null || true)
-
-            echo "$(date -u +%FT%TZ) px=${PX:-?} ltf_alert=${LTF_SHOULD}(${LTF_CNT}) scalp_alert=${SC_SHOULD}(${SC_SIG}) sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} tls=${TLS_TRIG} tll=${TLL_TRIG} sb_live=${SB_LIVE} bart=${BART_STAGE}(${BART_SCORE}/4)"
-
-            # A) Full Closed-1H LTF Alert Push (Covers ALL 24 Triggers incl. Trapped Longs #24, Trapped Shorts #23, Clue Top 12H, Swing Bottom 8H, Spot Buying, Post-Squeeze Fade, W2 Sweep, Weekly Open, Expiry Pin)
-            if [ "$LTF_SHOULD" = "true" ]; then
-              LTF_HTML=$(jq -r '.telegram_html // empty' <<< "$OUT" 2>/dev/null || true)
-              [ -n "$LTF_HTML" ] && send "$LTF_HTML"
-            fi
-
-            # B) Full Closed-15m 7/7 A+ Scalp Engine Push
-            if [ "$SC_SHOULD" = "true" ]; then
-              SC_HTML=$(jq -r '.telegram_html // empty' <<< "$SC_OUT" 2>/dev/null || true)
-              [ -n "$SC_HTML" ] && send "$SC_HTML"
-            fi
-
-            # C) Early Intra-1H Live Spot Buying Surge (75m cooldown persisted across shifts)
-            if [ "$SB_LIVE" = "true" ] && [ $((NOW - LIVE_LAST)) -ge 4500 ]; then
-              LIVE_LAST=$NOW
-              jq --argjson ts "$LIVE_LAST" '.live_spot_last_ts = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
-              send "⚡💵 <b>DETEKSI DINI: LIVE SPOT BUYING MASUK!</b> (<b>\$${PX:-?}</b> · $(wib "$NOW") WIB)
+          # C) Early Intra-1H Live Spot Buying Surge (75m cooldown)
+          if [ "$SB_LIVE" = "true" ] && [ $((NOW - LIVE_LAST)) -ge 4500 ]; then
+            jq --argjson ts "$NOW" '.live_spot_last_ts = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
+            send "⚡💵 <b>DETEKSI DINI: LIVE SPOT BUYING MASUK!</b> (<b>\$${PX:-?}</b> · $(wib "$NOW") WIB)
           • Binance SpotΔ Live Jam Ini: <b>+${SD_LIVE} BTC</b> <i>(melewati ambang +${SB_REQ} BTC!)</i>
           • Coinbase Premium AS: <b>${CB_LIVE} bps</b> <i>(pulih +${CB_IMP24} bps dr dasar 24J — institusi AS mulai belanja!)</i>
           • Funding Perp: <b>${FUND}%</b>
           👉 <i>Pantau penutupan candle jam ini untuk konfirmasi penuh anti-fakeout.</i>"
-            fi
+          fi
 
-            # D) Bear-Bart Origin Retest 4/4 US Absorption (1x per distinct Bart origin price)
-            if [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ] && [ -n "$BART_ORIG" ] && [ "$BART_ORIGIN_SENT" != "$BART_ORIG" ]; then
-              BART_ORIGIN_SENT="$BART_ORIG"
-              jq --arg orig "$BART_ORIGIN_SENT" '.bart_abs_last_origin = $orig' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
-              send "🟢🛡️ <b>PANGKAL PUMP DISERAP AS (4/4 LULUS — Pola 30 Jun / 13 Jul 2022)!</b>
+          # D) Bear-Bart Origin Retest 4/4 US Absorption (1x per distinct Bart origin)
+          if [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ] && [ -n "$BART_ORIG" ] && [ "$BART_ORIGIN_SENT" != "$BART_ORIG" ]; then
+            jq --arg orig "$BART_ORIG" '.bart_abs_last_origin = $orig' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
+            send "🟢🛡️ <b>PANGKAL PUMP DISERAP AS (4/4 LULUS — Pola 30 Jun / 13 Jul 2022)!</b>
           Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB) — Zona pangkal \$${BART_ORIG} bertahan + Coinbase AS membaik (${CB_LIVE} bps) + SpotΔ hijau (+${SD_CLOSE} BTC) + Funding dingin!
           👉 <i>Potensi kuat reli gelombang ke-2 dari pangkal.</i>"
-            fi
+          fi
 
-            # E) Optional user-configured watch_levels checkpoints (persisted 24h cooldown per level)
-            if [ -n "$PX" ] && [ "${#LV[@]}" -gt 0 ]; then
-              for raw_l in "${LV[@]}"; do
-                l=$(echo "$raw_l" | tr -cd '0-9.')
-                [ -z "$l" ] && continue
-                LAST_HIT=$(jq -r --arg lv "$l" '.hit_levels[$lv] // 0' watch_daemon_state.json 2>/dev/null || echo "0")
-                if [ $((NOW - LAST_HIT)) -ge 86400 ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<=b)}'; then
-                  jq --arg lv "$l" --argjson ts "$NOW" '.hit_levels[$lv] = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
-                  SPOT_STAT="🔴 <b>Spot Buying BELUM masuk</b> (masih jualan/pasif — jangan tangkap pisau dulu)"
-                  if [ "$SB_LIVE" = "true" ] || [ "$SB_TRIG" = "true" ] || [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ]; then
-                    SPOT_STAT="🟢 <b>ADA TANDA SERAPAN SPOT MASUK!</b>"
-                  elif awk -v s="${SD_LIVE:-0}" -v c="${CB_LIVE:--20}" 'BEGIN{exit !(s>80 && c>=-7.5)}'; then
-                    SPOT_STAT="🟡 <b>Mulai ada tadahan awal</b> (tunggu konfirmasi penuh close candle)"
-                  fi
-                  send "📍 <b>Checkpoint Level Pantau: BTC menyentuh &lt;= \$${l}</b> (kini <b>\$${PX}</b> · $(wib "$NOW") WIB)
+          # E) Optional custom watch_levels checkpoints (24h cooldown per level)
+          IFS=',' read -r -a LV <<< "${WATCH_LEVELS:-}"
+          if [ -n "$PX" ] && [ "${#LV[@]}" -gt 0 ]; then
+            for raw_l in "${LV[@]}"; do
+              l=$(echo "$raw_l" | tr -cd '0-9.')
+              [ -z "$l" ] && continue
+              LAST_HIT=$(jq -r --arg lv "$l" '.hit_levels[$lv] // 0' watch_daemon_state.json 2>/dev/null || echo "0")
+              if [ $((NOW - LAST_HIT)) -ge 86400 ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<=b)}'; then
+                jq --arg lv "$l" --argjson ts "$NOW" '.hit_levels[$lv] = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
+                SPOT_STAT="🔴 <b>Spot Buying BELUM masuk</b> (masih jualan/pasif — jangan tangkap pisau dulu)"
+                if [ "$SB_LIVE" = "true" ] || [ "$SB_TRIG" = "true" ] || [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ]; then
+                  SPOT_STAT="🟢 <b>ADA TANDA SERAPAN SPOT MASUK!</b>"
+                elif awk -v s="${SD_LIVE:-0}" -v c="${CB_LIVE:--20}" 'BEGIN{exit !(s>80 && c>=-7.5)}'; then
+                  SPOT_STAT="🟡 <b>Mulai ada tadahan awal</b> (tunggu konfirmasi penuh close candle)"
+                fi
+                send "📍 <b>Checkpoint Level Pantau: BTC menyentuh &lt;= \$${l}</b> (kini <b>\$${PX}</b> · $(wib "$NOW") WIB)
           • SpotΔ Live 1H: <b>${SD_LIVE} BTC</b> (Close 1H: ${SD_CLOSE} BTC)
           • Coinbase Premium AS: <b>${CB_LIVE} bps</b> (pulih 24H: +${CB_IMP24} bps) • Jeroan Serap Bart: <b>${BART_SCORE}/4</b>
           • Status: ${SPOT_STAT}"
-                fi
-              done
-            fi
+              fi
+            done
+          fi
 
-            REM=$((END - $(date +%s)))
-            [ "$REM" -le 0 ] && break
-            sleep $(( REM < INTERVAL ? REM : INTERVAL ))
-          done
+          # Step summary for easy inspection in GitHub Actions UI
+          {
+            echo "## BTC Unified 1-Shot Pulse (LTF v$(jq -r '.version // "1.22.0"' <<< "$OUT"))"
+            echo "- **Live / Closed 1H:** \$$PX / \$$(jq -r '.closed_1h_usd // "?"' <<< "$OUT")"
+            echo "- **1H Alerts:** ${LTF_CNT} (\`should_alert=${LTF_SHOULD}\`) | **15m Scalp:** \`${SC_SIG}\` (\`should_alert=${SC_SHOULD}\`)"
+            echo "- **Micro:** SpotΔ Live \`${SD_LIVE} BTC\` (1H \`${SD_CLOSE} BTC\`) | CB Prem \`${CB_LIVE} bps\` | Short-Reload \`${SRG_STAGE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save 24/7 anti-duplicate daemon state
+      - name: Save unified anti-duplicate state
         if: always()
         uses: actions/cache/save@v4
         with:
@@ -301,28 +198,4 @@ jobs:
             ltf_alert_state.json
             scalp_alert_state.json
             watch_daemon_state.json
-          key: btc-24x7-daemon-state-${{ github.run_id }}
-
-      - name: Auto-Relay Next 5.7h Shift (Self-Sustaining 24/7 Baton)
-        if: always() && !cancelled()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PAUSED: ${{ vars.PAUSE_24X7_WATCHER || 'false' }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          if [ "$PAUSED" = "true" ]; then
-            echo "PAUSE_24X7_WATCHER=true — skipping auto-relay."
-            exit 0
-          fi
-          QUEUED=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/btc-spot-buying-watch.yml/runs?per_page=10" \
-            --jq "[.workflow_runs[] | select((.id | tostring) != \"${RUN_ID}\" and (.status == \"in_progress\" or .status == \"queued\" or .status == \"waiting\" or .status == \"pending\"))] | length" 2>/dev/null || echo "0")
-          if [ "${QUEUED:-0}" -gt 0 ]; then
-            echo "Another shift is already active/queued (${QUEUED}) — handoff complete."
-            exit 0
-          fi
-          echo "Dispatching next silent 5.7h daemon shift..."
-          gh workflow run btc-spot-buying-watch.yml --ref main \
-            -f hours=5.7 \
-            -f interval_min=5 \
-            -f announce_session=false \
-            -f force_restart=false || echo "::warning::Self-dispatch returned non-zero; 2h schedule watchdog will re-ignite automatically."
+          key: btc-pulse-state-${{ github.run_id }}
