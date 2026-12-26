@@ -78,15 +78,15 @@ jobs:
           INIT_OUT=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || true)
           INIT_MODE=$(jq -r '.bottoming_process.swing_engine_mode // "BEAR_SWING_MODE"' <<< "$INIT_OUT" 2>/dev/null || echo "BEAR_SWING_MODE")
           INIT_PX=$(jq -r '.live_spot_usd // empty' <<< "$INIT_OUT" 2>/dev/null || true)
-          INIT_MODE_TXT=$( [ "$INIT_MODE" = "BEAR_SWING_MODE" ] && echo "🐻 BEAR SWING (7–14 Hari Mean-Reversion)" || echo "🐂 BULL SWING (14–30 Hari Trend-Riding)" )
+          INIT_MODE_TXT=$( [ "$INIT_MODE" = "BEAR_SWING_MODE" ] && echo "🐻 Musim Turun (Cari Pantulan 1–2 Minggu)" || echo "🐂 Musim Naik (Simpan Ikut Tren 2–4 Minggu)" )
 
-          send "🛎️ <b>Pantau Swing Bottom BTC AKTIF (v1.16.1)</b>
-          Rezim otomatis: <b>${INIT_MODE_TXT}</b>$( [ -n "$INIT_PX" ] && printf ' • Harga %s' "$(k "$INIT_PX")" || true )
-          Cek tiap $((INTERVAL/60)) menit sampai jam <b>$(wib "$END") WIB</b>.
+          send "🛎️ <b>Pantau Lantai Murah BTC AKTIF</b>
+          Musim pasar: <b>${INIT_MODE_TXT}</b>$( [ -n "$INIT_PX" ] && printf ' • Harga %s' "$(k "$INIT_PX")" || true )
+          Dicek otomatis tiap $((INTERVAL/60)) menit sampai jam <b>$(wib "$END") WIB</b>.
           Kamu akan dikabari kalau:
           • harga jebol ke bawah: $(for l in "${LV[@]}"; do printf '%s ' "$(k "$l")"; done)
-          • tanda awal dasar mulai muncul (live intra-8H)
-          • Swing Bottom TERKONFIRMASI pada close 8H baru (lengkap Entry, Stop-Loss &amp; TP)"
+          • tanda awal pembeli menadah di lantai mulai muncul
+          • sinyal Beli Swing sudah sah pada penutupan 8 jam (lengkap harga masuk, batas rugi &amp; target untung)"
 
           while [ "$(date +%s)" -lt "$END" ]; do
             OUT=$(timeout 240 node btc_ltf_alert.mjs --json --dry-run 2>/dev/null || true)
@@ -97,7 +97,7 @@ jobs:
             PX=$(jq -r '.live_spot_usd // empty' <<< "$OUT" 2>/dev/null || true)
             NOW=$(date +%s)
             [ -n "$MODE" ] && LAST_MODE="$MODE"
-            MODE_TXT=$( [ "$MODE" = "BEAR_SWING_MODE" ] && echo "🐻 BEAR SWING (7–14D)" || echo "🐂 BULL SWING (14–30D)" )
+            MODE_TXT=$( [ "$MODE" = "BEAR_SWING_MODE" ] && echo "🐻 Musim Turun (1–2 Minggu)" || echo "🐂 Musim Naik (2–4 Minggu)" )
             # Only treat CONFIRMED_* as fresh if its 8H bar closed at/after START_UTC; otherwise track LIVE_STAGE!
             STAGE="$LIVE_STAGE"
             FRESH_CONF=0
@@ -116,9 +116,9 @@ jobs:
                 if [ -z "${HIT[$l]:-}" ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<b)}'; then
                   HIT[$l]=1
                   MISS_TOP=$(jq -r '(.bottoming_process.missing // [])[:2] | join("; ")' <<< "$OUT" 2>/dev/null || true)
-                  send "🔻 <b>BTC jebol ke bawah $(k "$l")</b>
-          Harga sekarang $(k "$PX") (jam $(wib "$NOW") WIB) • Mode: <b>${MODE_TXT}</b>.
-          Status dasar: $( [ "$STAGE" = STAGE_2_BUILDING ] && echo '🟡 tanda awal dasar mulai muncul, belum lengkap' || echo '🔴 masih rawan pisau jatuh')${MISS_TOP:+ — menunggu: ${MISS_TOP}}."
+                  send "🔻 <b>BTC menyentuh ke bawah $(k "$l")</b>
+          Harga sekarang $(k "$PX") (jam $(wib "$NOW") WIB) • Musim: <b>${MODE_TXT}</b>.
+          Kondisi lantai: $( [ "$STAGE" = STAGE_2_BUILDING ] && echo '🟡 tanda awal pembeli mulai muncul, tapi belum sah' || echo '🔴 masih jatuh, jangan buru-buru beli dulu')${MISS_TOP:+ — kurang: ${MISS_TOP}}."
                 fi
               done
             fi
@@ -128,17 +128,17 @@ jobs:
               OK=$(jq -r '(.bottoming_process.live_preview_checks // {}) as $c |
                           (.bottoming_process.passed // []) as $p |
                           (if ($p | length) > 0 then ($p[:3] | map("• ✅ " + .)) else
-                            [ (if $c.perp_flush then "• ✅ Funding futures sudah negatif bersih" else empty end),
-                              (if $c.cb_improved then "• ✅ Jualan institusi AS mulai mereda / balik masuk" else empty end),
-                              (if $c.had_panic_or_wave2 then "• ✅ Klimaks kapitulasi / Wave-2 Spring terdeteksi" else empty end),
-                              (if $c.absorb_turn then "• ✅ Ada serapan beli spot yang menahan" else empty end) ]
+                            [ (if $c.perp_flush then "• ✅ Spekulan utang sudah bersih" else empty end),
+                              (if $c.cb_improved then "• ✅ Jualan investor Amerika mulai mereda / balik beli" else empty end),
+                              (if $c.had_panic_or_wave2 then "• ✅ Panik jual sudah memuncak & lantai kedua bertahan" else empty end),
+                              (if $c.absorb_turn then "• ✅ Pembeli tunai mulai menadah" else empty end) ]
                           end) | join("\n")' <<< "$OUT")
               WAIT_TXT=$(jq -r '(.bottoming_process.missing // [])[:2] | map("• ⏳ " + .) | join("\n")' <<< "$OUT" 2>/dev/null || true)
-              send "🟡 <b>Tanda awal SWING BOTTOM muncul (${MODE_TXT})</b>
+              send "🟡 <b>Tanda awal LANTAI MURAH mulai terlihat (${MODE_TXT})</b>
           Harga $(k "$PX") (jam $(wib "$NOW") WIB), terendah sesi ini $(k "$LOW").
           ${OK}
           ${WAIT_TXT}
-          Belum tutup candle 8H konfirmasi — tunggu Higher-Low 4H &amp; sinyal close 8H terkunci."
+          Sabar dulu — tunggu penutupan candle 8 jam mengunci sinyal sah sebelum masuk."
             fi
 
             CONF_ID="${CONF_STAGE}:${BAR_UTC}"
@@ -146,12 +146,12 @@ jobs:
               CONF_SENT="$CONF_ID"
               PLAN_TXT=$(jq -r '.bottoming_process as $b | ($b.swing_plan // {}) as $sp |
                 if $b.swing_engine_mode == "BEAR_SWING_MODE" then
-                  "Mode: <b>🐻 BEAR SWING (7–14 Hari Mean-Reversion)</b>\n• Entry: ~<b>$" + (($sp.entry_usd // 0)|tostring) + "</b> | Stop-Loss: <b>$" + (($sp.stop_loss_usd // 0)|tostring) + " (-" + (($sp.risk_pct // 0)|tostring) + "%)</b>\n• Exit Bear: <b>TP Penuh +" + (($sp.take_profit_pct // 8.5)|tostring) + "% ($" + (($sp.take_profit_usd // 0)|tostring) + ")</b> ATAU close <b>4H RSI(14) &gt;= 65</b>"
+                  "Musim: <b>🐻 Musim Turun (Pantulan 1–2 Minggu)</b>\n• Harga Masuk: ~<b>$" + (($sp.entry_usd // 0)|tostring) + "</b> | Batas Rugi (SL): <b>$" + (($sp.stop_loss_usd // 0)|tostring) + " (-" + (($sp.risk_pct // 0)|tostring) + "%)</b>\n• Target Wajib Bungkus Untung: <b>+" + (($sp.take_profit_pct // 8.5)|tostring) + "% ($" + (($sp.take_profit_usd // 0)|tostring) + ")</b> (maksimal tahan 14 hari)"
                 else
-                  "Mode: <b>🐂 BULL SWING (14–30 Hari Trend-Riding)</b>\n• Entry: ~<b>$" + (($sp.entry_usd // 0)|tostring) + "</b> | Stop-Loss: <b>$" + (($sp.stop_loss_usd // 0)|tostring) + " (-" + (($sp.risk_pct // 0)|tostring) + "%)</b>\n• Exit Bull: Target awal 21D <b>$" + (($sp.initial_target_21d_high_usd // 0)|tostring) + "</b>, aktifkan trailing <b>4H Supertrend(10,3)</b> stlh profit &gt;= +7%"
+                  "Musim: <b>🐂 Musim Naik (Simpan 2–4 Minggu)</b>\n• Harga Masuk: ~<b>$" + (($sp.entry_usd // 0)|tostring) + "</b> | Batas Rugi (SL): <b>$" + (($sp.stop_loss_usd // 0)|tostring) + " (-" + (($sp.risk_pct // 0)|tostring) + "%)</b>\n• Target Awal: <b>$" + (($sp.initial_target_21d_high_usd // 0)|tostring) + "</b> (kalau sudah untung +7%, biarkan jalan sambil dikawal pengaman)"
                 end' <<< "$OUT" 2>/dev/null || true)
               FULL=$(timeout 240 node btc_ltf_alert.mjs --force --json --dry-run 2>/dev/null | jq -r '.telegram_html // empty' || true)
-              send "✅ <b>SWING BOTTOM BTC TERKONFIRMASI (Close 8H)</b> di $(k "$PX") (jam $(wib "$NOW") WIB)
+              send "✅ <b>SINYAL BELI SWING BTC SAH! (Tutup 8 Jam)</b> di $(k "$PX") (jam $(wib "$NOW") WIB)
           ${PLAN_TXT}
           Terendah sesi ini: $(k "$LOW")."
               [ -n "$FULL" ] && send "$FULL"

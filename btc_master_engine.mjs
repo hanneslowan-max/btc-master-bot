@@ -2533,9 +2533,22 @@ if (!opts.silent) {
 export function formatTelegramHtml(o) {
   const esc = s => String(s ?? 'n/a').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const usd = x => (x == null || Number.isNaN(+x)) ? 'n/a' : '$' + Math.round(+x).toLocaleString('en-US');
-  const sgn = (x, suf = '', d = 1) => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : ''}${(+x).toFixed(d)}${suf}`;
-  const mUsd = x => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : '-'}$${Math.round(Math.abs(+x)).toLocaleString('en-US')}M`;
-  const kBtc = x => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : ''}${(+x / 1000).toFixed(1)}k`;
+  const mUsd = x => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : '-'}$${Math.round(Math.abs(+x)).toLocaleString('en-US')} Juta`;
+  const kBtc = x => (x == null || Number.isNaN(+x)) ? 'n/a' : `${+x >= 0 ? '+' : ''}${(+x / 1000).toFixed(1)} ribu`;
+
+  const toWib4h = raw => {
+    if (!raw) return 'n/a';
+    const norm = String(raw).trim().replace(' ', 'T');
+    const ms = Date.parse(norm);
+    if (!Number.isFinite(ms)) return String(raw);
+    const d = new Date(ms + 7 * 3600 * 1000);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const dd = d.getUTCDate();
+    const mm = months[d.getUTCMonth()];
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    const mi = String(d.getUTCMinutes()).padStart(2, '0');
+    return `${dd} ${mm}, ${hh}:${mi} WIB`;
+  };
 
   const br = o.bear_market_radar;
   const tr = o.top_distribution_radar;
@@ -2548,140 +2561,152 @@ export function formatTelegramHtml(o) {
   const alloc = o.combined_allocation_usd;
   const trg = o.next_action_triggers_usd;
   const paxg = o.paxg_safe_haven;
-
-  // 1. Dynamic Header based on exact trigger reason
   const ll = ci.lower_low_risk_monitor;
-  let header = `📊 <b>DAILY BRIEF — BTC MASTER v${esc(o.version)}</b>`;
+
+  // 1. Judul Utama (langsung kebayang apa yang sedang terjadi)
+  let header = `📊 <b>LAPORAN HARIAN BTC (GAMBAR BESAR) — ${usd(b2.price)}</b>`;
   if (o.signal_change) {
-    header = `🚨 <b>SIGNAL FLIP — BTC MASTER v${esc(o.version)}</b>`;
+    header = `🚨 <b>WAKTUNYA UBAH ISI DOMPET BTC! — ${usd(b2.price)}</b>`;
   } else if (pp.hijau_flip) {
-    header = `🟢 <b>${esc(pp.regime)}-PRE-PUMP FLIP (${esc(pp.prev_light)} → ${esc(pp.light)})</b>`;
+    header = `🟢 <b>SINYAL SIAP MELEDAK NAIK (${pp.regime === 'BEAR' ? 'Pantulan Musim Turun' : 'Musim Naik'}) — ${usd(b2.price)}</b>`;
   } else if (ci.chasing_bounce_monitor?.just_triggered_4of4) {
-    header = `🚀 <b>REAL CHASING BREAKOUT 4/4 — v${esc(o.version)}</b>`;
+    header = `🚀 <b>KENAIKAN ASLI TERKONFIRMASI (4/4 Syarat Lulus!) — ${usd(b2.price)}</b>`;
   } else if (tr.changed) {
-    header = `⚠️ <b>${esc(tr.regime)}-TOP RADAR FLIP (${esc(tr.prev_light)} → ${esc(tr.light)})</b>`;
+    header = `⚠️ <b>ALARM WASPADA PUCUK BERUBAH (${esc(tr.prev_light)} → ${esc(tr.light)}) — ${usd(b2.price)}</b>`;
   } else if (br.changed) {
-    header = `📡 <b>BEAR RADAR FLIP (${esc(br.prev_light)} → ${esc(br.light)})</b>`;
+    header = `📡 <b>CUACA MUSIM TURUN BERUBAH (${esc(br.prev_light)} → ${esc(br.light)}) — ${usd(b2.price)}</b>`;
   } else if (ll?.high_risk_flip) {
-    header = `🔻 <b>RISIKO LOWER-LOW TINGGI (${ll.score_0_5}/5) — v${esc(o.version)}</b>`;
+    header = `🔻 <b>AWAS BAHAYA JEBOL LANTAI BAWAH NAIK (${ll.score_0_5}/5!) — ${usd(b2.price)}</b>`;
   }
 
-  // Human-readable Bahasa Indonesia labels
+  // Kamus bahasa sehari-hari (tanpa singkatan rumit)
   const invMap = {
-    DEEP_VALUE_EXTREME: 'Deep Value Ekstrem',
-    DEEP_VALUE_ACCUM: 'Deep Value Akumulasi',
-    ADAPTIVE_CYCLE_TOP_LOCK: 'Kunci Puncak Siklus',
-    BULL_EXPANSION: 'Bull Expansion',
-    BEAR_SHIELD: 'Bear Shield (Cash)',
+    DEEP_VALUE_EXTREME: 'Harga Diskon Super Murah (Waktunya Nabung Agresif)',
+    DEEP_VALUE_ACCUM: 'Zona Cicil Murah Jangka Panjang',
+    ADAPTIVE_CYCLE_TOP_LOCK: 'Harga Sudah di Pucuk Siklus (Amankan Sebagian Besar Untung!)',
+    BULL_EXPANSION: 'Ikut Tren Musim Naik',
+    BEAR_SHIELD: 'Berlindung di Uang Tunai (Musim Turun Belum Murah)',
   };
   const bearMap = {
-    CONFIRMED_BEAR: 'Bear Terkonfirmasi',
-    EARLY_BEAR_WARNING: 'Peringatan Bear Dini',
-    TOP_HEAT_WARNING: 'Zona Panas Puncak',
-    CAUTION_PULLBACK: 'Waspada Koreksi',
-    BULL_CLEAR: 'Bull Bersih',
+    CONFIRMED_BEAR: 'Resmi Musim Turun (Bear Market)',
+    EARLY_BEAR_WARNING: 'Mulai Muncul Tanda Awal Musim Turun',
+    TOP_HEAT_WARNING: 'Pasar Mulai Kepanasan di Atas',
+    CAUTION_PULLBACK: 'Hati-Hati Rawan Koreksi Turun',
+    BULL_CLEAR: 'Musim Naik Sehat (Bull Market)',
   };
   const topMap = {
-    OFF_BELOW_HIGH: 'Luar Zona Puncak',
-    BEAR_RELIEF_TOP_WARNING: 'Puncak Pantulan Bear!',
-    BULL_TOP_DISTRIBUTION_WARNING: 'Distribusi Puncak Bull!',
-    ELEVATED_TOP_RISK: 'Waspada Puncak',
-    CLEAR: 'Aman di Dekat High',
+    OFF_BELOW_HIGH: 'Aman — harga masih di bawah, bukan di area pucuk',
+    BEAR_RELIEF_TOP_WARNING: 'Awas! Pantulan musim turun sudah mentok atap, rawan dibanting balik',
+    BULL_TOP_DISTRIBUTION_WARNING: 'Bahaya! Pemain besar mulai jualan di pucuk musim naik',
+    ELEVATED_TOP_RISK: 'Waspada — harga mulai mendekati atap rawan koreksi',
+    CLEAR: 'Aman — dekat puncak tapi belum ada tanda bandar buang barang',
   };
   const ppMap = {
-    BEAR_PRE_PUMP_IGNITION: 'COIL PRA-PUMP SIAP!',
-    BULL_PRE_PUMP_IGNITION: 'BULL LAUNCHPAD SIAP!',
-    BEAR_COIL_WATCH: 'Siaga Coil',
-    BULL_LAUNCHPAD_WATCH: 'Siaga Launchpad',
-    OFF_NOT_READY: 'Belum Siap',
+    BEAR_PRE_PUMP_IGNITION: 'SIAP MELONJAK! Penjual sudah kering & harga siap memantul besar',
+    BULL_PRE_PUMP_IGNITION: 'SIAP TERBANG! Istirahat selesai, siap lanjut naik',
+    BEAR_COIL_WATCH: 'Mulai ngumpulin tenaga — pantau ketat',
+    BULL_LAUNCHPAD_WATCH: 'Mulai bersiap lanjut naik — pantau ketat',
+    OFF_NOT_READY: 'Belum siap terbang jauh',
   };
   const wyckMap = {
-    ACTIVE_ACCUMULATION: 'Akumulasi Aktif',
-    STEALTH_ABSORPTION: 'Serapan Diam-diam',
-    STEALTH_DISTRIBUTION: 'Distribusi Diam-diam',
-    NET_DISTRIBUTION: 'Distribusi Bersih',
-    NEUTRAL: 'Netral',
+    ACTIVE_ACCUMULATION: 'Bandar Lagi Aktif Borong',
+    STEALTH_ABSORPTION: 'Bandar Diam-Diam Menadah di Bawah',
+    STEALTH_DISTRIBUTION: 'Bandar Diam-Diam Jualan Cicil',
+    NET_DISTRIBUTION: 'Bandar Masih Lebih Banyak Jualan',
+    NEUTRAL: 'Netral / Seimbang',
   };
   const crMap = {
-    PEAK_VIX_CLIMAX: 'Peak VIX Climax',
-    EARLY_CREDIT_CRACK: ci.macro_credit_stress?.ndx_below_sma50 ? 'Early Credit+Tech Crack' : 'Early Credit Crack',
-    EQUITY_CAUTION: 'Waspada Saham/VIX',
-    RISK_ON_CALM: 'Risk-On Tenang',
-    UNAVAILABLE: 'n/a',
+    PEAK_VIX_CLIMAX: 'Kepanikan pasar saham AS sudah memuncak',
+    EARLY_CREDIT_CRACK: ci.macro_credit_stress?.ndx_below_sma50
+      ? 'Pasar utang & saham teknologi AS mulai retak (hati-hati)'
+      : 'Pasar utang perusahaan AS mulai agak tegang',
+    EQUITY_CAUTION: 'Pasar saham AS lagi goyang',
+    RISK_ON_CALM: 'Tenang & kondusif buat aset berisiko',
+    UNAVAILABLE: 'belum terbaca',
   };
   const wfMap = {
-    DOUBLE_DUMP_INFLOW: 'Double-Dump Inflow (Pisau Jatuh)',
-    INFLOW_SURGE: 'Deposit Bursa Tinggi',
-    US_SPOT_DISCOUNT: 'Diskon Coinbase (US Jualan)',
-    NET_DRAIN_ACCUM: 'Penarikan Bursa + Value',
-    NET_DRAIN_NON_VALUE: 'Penarikan Bursa',
-    NEUTRAL_MIXED: 'Netral',
+    DOUBLE_DUMP_INFLOW: 'Bahaya! Paus kirim banyak BTC ke bursa + Amerika jualan',
+    INFLOW_SURGE: 'Waspada, banyak BTC dikirim masuk ke bursa (siap dijual)',
+    US_SPOT_DISCOUNT: 'Investor besar Amerika lagi aktif jualan',
+    NET_DRAIN_ACCUM: 'Bagus! Banyak BTC ditarik keluar bursa buat disimpan',
+    NET_DRAIN_NON_VALUE: 'Banyak BTC ditarik dari bursa, tapi Amerika belum ikut beli',
+    NEUTRAL_MIXED: 'Campuran (belum kompak)',
   };
   const etfMap = {
-    HEAVY_OUTFLOW: 'Heavy Outflow',
-    MILD_OUTFLOW: 'Mild Outflow',
-    STRONG_INFLOW: 'Strong Inflow',
-    STABILIZING_INFLOW: 'Mulai Inflow',
-    NEUTRAL: 'Netral',
-    UNAVAILABLE: 'n/a',
+    HEAVY_OUTFLOW: 'Uang Keluar Deras (Investor AS Jualan Besar)',
+    MILD_OUTFLOW: 'Uang Keluar Tipis',
+    STRONG_INFLOW: 'Uang Masuk Deras (Investor AS Borong!)',
+    STABILIZING_INFLOW: 'Mulai Ada Uang Masuk Lagi',
+    NEUTRAL: 'Sepi / Netral',
+    UNAVAILABLE: 'belum terbaca',
   };
   const chMap = {
-    REAL_CHASING_BREAKOUT: 'REAL BREAKOUT',
-    TRANSITIONING: 'Transisi',
-    BEAR_TRAP_ZONE: 'Zona Bear-Trap',
-    TECH_BOUNCE_SHORT_COVERING: 'Tech Bounce / Short Cover',
-    BEAR_NO_CHASING: 'Bear Trend (No Chase)',
+    REAL_CHASING_BREAKOUT: 'Kenaikan Asli Didukung Uang Besar!',
+    TRANSITIONING: 'Mulai Berusaha Balik Arah Naik',
+    BEAR_TRAP_ZONE: 'Awas Zona Jebakan Naik Palsu',
+    TECH_BOUNCE_SHORT_COVERING: 'Cuma Pantulan Sementara / Tutup Short (Bukan Beli Asli)',
+    BEAR_NO_CHASING: 'Masih Tren Turun (Jangan Kejar Beli)',
   };
 
   const ppMissMap = {
-    'MVRV_Reset<=p60': 'MVRV belum reset',
-    'Base>=-10%_SMA50': 'Jauh di bawah SMA50',
-    'NoChase_14D<=+8%': 'Sudah naik >8% (14H)',
-    'NoSpotDump>=p15': 'Tekanan jual spot tinggi',
-    'VolDry<0.75x': 'Volume belum kering',
-    'BBW_Sqz<=p25': 'Belum BBW squeeze',
-    'SpotAbsorb/Macro/DeepVal': 'Serapan spot/makro',
-    'NotMVRVHot': 'MVRV masih panas',
-    'NoTopRed10d': 'Baru ada Top Merah',
-    'NoCreditCrack': 'Kredit makro retak',
-    'NoChase_7D<=+8%': 'Sudah naik >8% (7H)',
-    'SpotTkr>=p25': 'Spot buyer belum masuk',
-    'Shakeout_RSI20<=45': 'Belum shakeout RSI',
-    'Reclaim>SMA50&RSIup': 'Belum reclaim >SMA50',
-    'CalmBase_BBW<=p45': 'Volatilitas belum tenang',
+    'MVRV_Reset<=p60': 'harga belum cukup murah',
+    'Base>=-10%_SMA50': 'harga masih jatuh terlalu jauh di bawah tren 50 hari',
+    'NoChase_14D<=+8%': 'harga baru saja naik lumayan tinggi 2 minggu terakhir',
+    'NoSpotDump>=p15': 'penjual tunai masih terlalu galak',
+    'VolDry<0.75x': 'aksi jual-beli belum benar-benar sepi/tenang',
+    'BBW_Sqz<=p25': 'gerak harga masih liar, belum mengerucut tenang',
+    'SpotAbsorb/Macro/DeepVal': 'belum ada tanda borongan pembeli tunai',
+    'NotMVRVHot': 'harga sudah terlalu panas',
+    'NoTopRed10d': 'baru saja muncul sinyal bahaya pucuk',
+    'NoCreditCrack': 'kondisi pasar utang Amerika lagi tegang',
+    'NoChase_7D<=+8%': 'harga baru saja loncat tinggi seminggu ini',
+    'SpotTkr>=p25': 'pembeli uang tunai belum masuk',
+    'Shakeout_RSI20<=45': 'belum ada pembersihan penumpang panik',
+    'Reclaim>SMA50&RSIup': 'harga belum naik kembali ke atas garis tren 50 hari',
+    'CalmBase_BBW<=p45': 'gerak harga masih terlalu goyang',
   };
 
-  // Exposure summary (always sums cleanly to 100%)
+  // Ringkasan pembagian total modal (selalu pas 100%)
   const cap = o.capital_usd || 10000;
   const carryPct = +(((alloc.carry_sleeve_trade || 0) / cap) * 100).toFixed(1);
-  const expParts = [`${alloc.total_directional_crypto_pct}% Crypto`];
-  if (carryPct > 0) expParts.push(`${carryPct}% Carry`);
-  if (alloc.total_paxg_gold_pct > 0) expParts.push(`${alloc.total_paxg_gold_pct}% PAXG`);
-  if (alloc.total_cash_pct > 0 || expParts.length === 1) expParts.push(`${alloc.total_cash_pct}% Cash`);
+  const expParts = [`${alloc.total_directional_crypto_pct}% Bitcoin`];
+  if (carryPct > 0) expParts.push(`${carryPct}% Parkir Bunga Aman`);
+  if (alloc.total_paxg_gold_pct > 0) expParts.push(`${alloc.total_paxg_gold_pct}% Emas (PAXG)`);
+  if (alloc.total_cash_pct > 0 || expParts.length === 1) expParts.push(`${alloc.total_cash_pct}% Uang Tunai`);
 
-  // Portfolio lines
+  // 2. Baris Pembagian Uang (Investasi Jangka Panjang vs Trading Menengah)
   const invLbl = invMap[b1.regime] || b1.regime;
   const invLine = b1.target_btc_spot_pct > 0
-    ? `<b>${b1.target_btc_spot_pct}% Spot BTC (${usd(alloc.btc_spot_invest)})</b> · ${esc(invLbl)}`
-    : `<b>0% Cash (${usd(alloc.safe_cash_invest)})</b> · ${esc(invLbl)}`;
-  const invTag = b1.changed ? ' ⚡ <b>UBAH!</b>' : '';
+    ? `<b>Pegang ${b1.target_btc_spot_pct}% di Bitcoin (${usd(alloc.btc_spot_invest)})</b> — ${esc(invLbl)}`
+    : `<b>0% Bitcoin (Simpan Tunai ${usd(alloc.safe_cash_invest)})</b> — ${esc(invLbl)}`;
+  const invTag = b1.changed ? ' ⚡ <b>WAJIB UBAH SEKARANG!</b>' : '';
+  const valExplain = b1.mvrv != null
+    ? (b1.mvrv < 0.85
+        ? 'jauh di bawah modal rata-rata pasar, diskon super murah'
+        : b1.mvrv <= 1.05
+          ? 'dekat modal rata-rata semua pemilik BTC di dunia, mulai murah buat dicicil'
+          : b1.mvrv >= 2.2
+            ? 'sudah jauh di atas modal rata-rata pasar, mulai mahal/panas'
+            : 'di tengah-tengah, belum diskon murah')
+    : '';
 
   const trdWt = b2.blended_v2_weight_pct ?? 0;
-  const trdNoFomo = b2.e1b_nofomo_blocked ? ' · 🛑 No-FOMO' : '';
-  const g3LegTag = b2.leg_g3_available ? ` | G3 ${b2.leg_g3_active ? '15%' : '0%'}` : '';
+  const trdNoFomo = b2.e1b_nofomo_blocked ? ' (Rem Anti-FOMO aktif mencegah beli di pucuk)' : '';
   const trdLine = trdWt > 0
-    ? `<b>${trdWt}% LONG (${usd(alloc.btc_spot_trade)})</b> <i>(E1B ${b2.leg_e1b_pct}% | TV1 ${b2.leg_tv1_raw_pct}%${g3LegTag})${trdNoFomo}</i>`
-    : `<b>0% FLAT</b> <i>(E1B 0% | TV1 0%${g3LegTag})${trdNoFomo}</i>`;
-  const trdTag = b2.changed ? ' ⚡ <b>UBAH!</b>' : '';
+    ? `<b>Masuk Beli ${trdWt}% (${usd(alloc.btc_spot_trade)})</b> — arus tren menengah sedang mendukung naik.${esc(trdNoFomo)}`
+    : `<b>0% (Diam Dulu / Pegang Tunai)</b> — tren menengah belum aman buat trading.${esc(trdNoFomo)}`;
+  const trdTag = b2.changed ? ' ⚡ <b>WAJIB UBAH SEKARANG!</b>' : '';
 
-  let idleShort = 'USDT Cash';
-  if ((b2.idle_router || '').includes('FULLY_DEPLOYED')) idleShort = 'Full di Spot';
-  else if ((b2.idle_router || '').includes('HYBRID_PAXG')) idleShort = '50% PAXG + Carry/USDT';
-  else if ((b2.idle_router || '').includes('CARRY')) idleShort = `Funding Carry (${b2.idle_carry_pct}% @ 50% margin)`;
-  else idleShort = `Pure USDT (${b2.idle_pure_cash_pct}%)`;
-  const paxgShort = paxg?.ok ? ` · PAXG ${usd(paxg.price_usd)} (${paxg.eligible ? 'OK' : 'OFF'})` : '';
+  let idlePlain = 'Disimpan utuh di uang tunai (USDT).';
+  if ((b2.idle_router || '').includes('FULLY_DEPLOYED')) {
+    idlePlain = 'Semua uang trading sedang terpakai di Bitcoin.';
+  } else if ((b2.idle_router || '').includes('HYBRID_PAXG')) {
+    idlePlain = `Separuh diamankan ke Emas Digital PAXG (${usd(paxg?.price_usd)}), sisanya uang tunai/parkir bunga.`;
+  } else if ((b2.idle_router || '').includes('CARRY')) {
+    idlePlain = `Diparkir cari bunga aman (Funding Carry) sambil sabar nunggu sinyal beli${paxg?.ok ? ` · Emas PAXG ${usd(paxg.price_usd)} (${paxg.eligible ? 'Aktif' : 'Belum dipakai'})` : ''}.`;
+  }
 
-  // Radar lines
+  // 3. Baris 3 Radar Cuaca Pasar
   const bearNote = bearMap[br.status] || br.status;
   const topNote = topMap[tr.status] || tr.status;
   const ppNote = ppMap[pp.status] || pp.status;
@@ -2689,10 +2714,10 @@ export function formatTelegramHtml(o) {
     ? pp.missing_for_hijau.slice(0, 3).map(k => ppMissMap[k] || k)
     : [];
   const ppMiss = (pp.light !== 'HIJAU' && ppMissReadable.length)
-    ? `\n   <i>Kurang: ${esc(ppMissReadable.join(', '))}</i>`
-    : (pp.light === 'HIJAU' ? ` <i>(${esc(pp.active_path)})</i>` : '');
+    ? `\n   <i>Kenapa belum siap: ${esc(ppMissReadable.join(', '))}.</i>`
+    : '';
 
-  // 5-Pillar Dynamic Lower-Low Watch lines (shown whenever in bear / sub-SMA200 context)
+  // 4. Baris 5 Tanda Bahaya Jebol Lantai Bawah (Lower-Low Risk)
   const llDot = st => st === 'MERAH' ? '🔴' : st === 'KUNING' ? '🟡' : '🟢';
   const llBlock = [];
   if (ll?.active_bear_context && ll.pillars) {
@@ -2703,119 +2728,128 @@ export function formatTelegramHtml(o) {
     const p5 = ll.pillars.event_regime;
     const shelfLbl = usd(p2.support_shelf_usd ?? 46000);
     const low60Lbl = usd(p2.cycle_low_60d_usd ?? p2.bottom_dec5_usd);
-    const cpiTxt = p1.core_cpi_mom_pct != null ? `Core ${sgn(p1.core_cpi_mom_pct, '%', 2)} (${p1.cpi_month || '-'})` : 'CPI n/a';
-    const p1Txt = `${cpiTxt} · 10Y ${p1.us_10y_pct != null ? `${p1.us_10y_pct}%` : 'n/a'} · DXY ${p1.dxy ?? 'n/a'}`;
-    const p2Txt = p2.support_46k_broken
-      ? `JEBOL <${shelfLbl} (${usd(p2.price_usd)} → uji 60D Low ${low60Lbl})`
-      : (p2.status === 'KUNING' ? `${usd(p2.price_usd)} (< RP ${usd(p2.realized_price_usd)}, jaga ${shelfLbl})` : `Di atas RP ${usd(p2.realized_price_usd)}`);
-    const p3Txt = `ETF 5D ${mUsd(p3.etf_5d_m)} · CB ${sgn(p3.cb_bps, 'bps')} · Stab ${sgn(p3.stable_30d_pct, '%')}`;
-    const p4Txt = `OAS ${p4.hy_oas_pct != null ? `${p4.hy_oas_pct}%` : 'n/a'} · VIX ${p4.vix ?? 'n/a'} · MSTR ${p4.mstr_usd != null ? `$${p4.mstr_usd}` : 'n/a'}`;
-    const p5Txt = `${p5.next_event} · PP ${p5.prepump_light}`;
+
+    const p1Plain = `${p1.status === 'MERAH' ? 'Memberatkan Bitcoin' : p1.status === 'KUNING' ? 'Agak menekan' : 'Mendukung naik'} (bunga AS ${p1.us_10y_pct != null ? `${p1.us_10y_pct}%` : 'n/a'}, kekuatan dolar ${p1.dxy ?? 'n/a'})`;
+    const p2Plain = p2.support_46k_broken
+      ? `BAHAYA! Lantai ${shelfLbl} sudah jebol, harga (${usd(p2.price_usd)}) rawan menguji dasar ${low60Lbl}`
+      : (p2.status === 'KUNING'
+          ? `Harga (${usd(p2.price_usd)}) masih di bawah modal rata-rata pasar (${usd(p2.realized_price_usd)}), wajib jaga lantai ${shelfLbl}`
+          : `Masih aman di atas modal rata-rata pasar (${usd(p2.realized_price_usd)})`);
+    const usBuyerWord = p3.cb_bps == null ? 'belum terbaca' : p3.cb_bps <= -2 ? 'masih jualan' : p3.cb_bps >= 1 ? 'mulai beli' : 'netral';
+    const p3Plain = `${p3.status === 'MERAH' ? 'Uang keluar deras' : p3.status === 'KUNING' ? 'Masih lesu' : 'Uang masuk sehat'} (ETF 5 hari ${mUsd(p3.etf_5d_m)}, investor AS ${usBuyerWord})`;
+    const p4Plain = `${p4.status === 'MERAH' ? 'Lagi tegang / rawan goyang' : p4.status === 'KUNING' ? 'Perlu waspada' : 'Tenang & aman'}${p4.mstr_usd != null ? ` (saham MicroStrategy $${p4.mstr_usd})` : ''}`;
+    const p5Plain = `Jadwal The Fed berikutnya: ${p5.next_event} · Tanda siap terbang: ${p5.prepump_light === 'HIJAU' ? 'SUDAH ADA' : 'BELUM ADA'}`;
+
     llBlock.push(
       '',
-      `<b>━━━ 🔻 RISIKO LOWER-LOW (&lt;${low60Lbl}): ${ll.emoji} ${ll.score_0_5}/5 (${esc(ll.prob_band)}) ━━━</b>`,
-      `1. ${llDot(p1.status)} <b>CPI/Yield:</b> <i>${esc(p1Txt)}</i>`,
-      `2. ${llDot(p2.status)} <b>Struktur:</b> <i>${esc(p2Txt)}</i>`,
-      `3. ${llDot(p3.status)} <b>Arus Modal:</b> <i>${esc(p3Txt)}</i>`,
-      `4. ${llDot(p4.status)} <b>Kredit/MSTR:</b> <i>${esc(p4Txt)}</i>`,
-      `5. ${llDot(p5.status)} <b>Event/Base:</b> <i>${esc(p5Txt)}</i>`,
+      `<b>━━━ 🔻 BAHAYA JEBOL KE BAWAH ${low60Lbl}: ${ll.emoji} ${ll.score_0_5}/5 Tanda Bahaya (Peluang ${esc(ll.prob_band)}) ━━━</b>`,
+      `1. ${llDot(p1.status)} <b>Bunga &amp; Dolar AS:</b> <i>${esc(p1Plain)}</i>`,
+      `2. ${llDot(p2.status)} <b>Lantai Penahan Grafik:</b> <i>${esc(p2Plain)}</i>`,
+      `3. ${llDot(p3.status)} <b>Aliran Uang Besar AS:</b> <i>${esc(p3Plain)}</i>`,
+      `4. ${llDot(p4.status)} <b>Kesehatan Pasar Saham/Utang AS:</b> <i>${esc(p4Plain)}</i>`,
+      `5. ${llDot(p5.status)} <b>Jadwal Berita &amp; Pondasi:</b> <i>${esc(p5Plain)}</i>`,
     );
   }
 
-  // Flow & Sentiment lines
+  // 5. Siapa yang Lagi Beli & Jual + Suasana Ekonomi
   const ch = ci.chasing_bounce_monitor;
   const wf = ci.whale_flow_monitor;
   const etf = ci.us_spot_etf_flow;
   const cr = ci.macro_credit_stress;
   const fngVal = ci.fear_and_greed?.value;
+  const fngWord = fngVal == null ? '' : fngVal <= 24 ? ' (Sangat Ketakutan)' : fngVal <= 44 ? ' (Takut)' : fngVal <= 55 ? ' (Biasa Saja)' : fngVal <= 75 ? ' (Mulai Serakah)' : ' (Sangat Serakah)';
   const profPct = ci.onchain_supply_pl?.supply_in_profit_pct;
-  const sqzShort = (ci.short_squeeze_risk || '').startsWith('HIGH') ? 'TINGGI'
-    : (ci.short_squeeze_risk || '').startsWith('ELEVATED') ? 'MENINGKAT' : 'Rendah';
+  const sqzShort = (ci.short_squeeze_risk || '').startsWith('HIGH')
+    ? 'TINGGI (banyak shorter bisa kesapu naik)'
+    : (ci.short_squeeze_risk || '').startsWith('ELEVATED')
+      ? 'MENINGKAT (lumayan banyak yang pasang Short)'
+      : 'Rendah';
 
   const spotNet = ch?.microstructure?.okx_spot_net_btc;
-  const spotNetTxt = spotNet != null ? `${spotNet >= 0 ? '+' : '-'}${Math.round(Math.abs(spotNet)).toLocaleString('en-US')}` : 'n/a';
-  const chDetail = ch?.microstructure?.okx_oi_usd_b != null
-    ? `OI $${ch.microstructure.okx_oi_usd_b}B (${sgn(ch.microstructure.okx_oi_1d_pct, '%')}) | Spot ${spotNetTxt} BTC`
-    : `Skor ${ch?.score_0_4 ?? 0}/4`;
-  const wfDetail = `Ex7D ${kBtc(wf?.ex_chg_7d_btc)} | CB7D ${sgn(wf?.cb_prem_7d_bps, 'bps')}`;
-  const etfDetail = etf?.ok
-    ? `1D ${mUsd(etf.latest_total_m)} | 5D ${mUsd(etf.sum_5d_m)} | Streak ${etf.streak_days >= 0 ? `+${etf.streak_days}d` : `${etf.streak_days}d`}`
+  const spotNetTxt = spotNet != null
+    ? `${spotNet >= 0 ? 'beli bersih +' : 'jual bersih -'}${Math.round(Math.abs(spotNet)).toLocaleString('en-US')} BTC`
     : 'n/a';
+  const wfExtra = wf?.ex_chg_7d_btc != null
+    ? ` (${wf.ex_chg_7d_btc < 0 ? `${kBtc(Math.abs(wf.ex_chg_7d_btc)).replace('+', '')} BTC keluar bursa 7 hari ini` : `${kBtc(wf.ex_chg_7d_btc)} BTC masuk bursa 7 hari ini`}${wf.cb_prem_7d_bps != null && wf.cb_prem_7d_bps < -2 ? ', tapi investor AS masih jualan' : ''})`
+    : '';
+  const etfDetail = etf?.ok
+    ? `hari terakhir ${mUsd(etf.latest_total_m)} · total 5 hari ${mUsd(etf.sum_5d_m)}`
+    : 'belum terbaca';
 
-  // Macro & Derivatives lines
-  const macReg = (mac.regime || '').split(' ')[0] || 'n/a';
-  const g3 = mac.g3_global_cb_liquidity;
-  const g3SeasonShort = (g3?.g3_forward_season_45_60d || '').startsWith('EXPANSION') ? '🟢 Ekspansi'
-    : (g3?.g3_forward_season_45_60d || '').startsWith('CONTRACTION') ? '🔴 Kontraksi' : '⚪ n/a';
-  const g3TotTxt = g3?.g3_total_usd_b != null ? `$${(g3.g3_total_usd_b / 1000).toFixed(2)}T` : 'n/a';
-  const crFlags = [
-    `VIX ${cr?.vix != null ? cr.vix.toFixed(1) : 'n/a'}`,
-    cr?.hyg_ief_below_sma50 != null ? `HYG/IEF${cr.hyg_ief_below_sma50 ? '&lt;50D' : '&gt;50D'}` : null,
-    cr?.ndx_below_sma50 != null ? `NDX${cr.ndx_below_sma50 ? '&lt;50D' : '&gt;50D'}` : null,
-    cr?.hy_oas_pct != null ? `OAS ${cr.hy_oas_pct}%` : null,
-  ].filter(Boolean).join(' · ');
+  const macScore = mac.trinity_score_0_100;
+  const macPlain = macScore == null ? 'belum terbaca'
+    : macScore >= 60 ? `${macScore}/100 (Uang beredar mendukung naik)`
+    : macScore <= 40 ? `${macScore}/100 (Uang ketat, menekan harga)`
+    : `${macScore}/100 (Netral / biasa saja)`;
 
-  // Smart context-aware Invest trigger line
+  // 6. Patokan Harga Penting (Kapan Mesin Akan Bertindak?)
   let invTriggerLine;
   if (b1.regime === 'DEEP_VALUE_EXTREME') {
-    invTriggerLine = `• Invest 60% <i>(MVRV&lt;0.85)</i>: <b>✅ AKTIF</b> <i>(batas &lt;= ${usd(trg.invest_extreme_value_buy_60pct_usd)})</i>`;
+    invTriggerLine = `• <b>Tabungan BTC 60% (Diskon Super Murah):</b> <b>✅ SUDAH AKTIF</b> <i>(area &lt;= ${usd(trg.invest_extreme_value_buy_60pct_usd)})</i>`;
   } else if (b1.regime === 'DEEP_VALUE_ACCUM') {
-    invTriggerLine = `• Invest 60% <i>(MVRV&lt;0.85)</i>: <code>&lt;= ${usd(trg.invest_extreme_value_buy_60pct_usd)}</code>`;
+    invTriggerLine = `• <b>Tambah Tabungan BTC dari 45% → 60% (Diskon Super Murah):</b> kalau harga turun ke <code>&lt;= ${usd(trg.invest_extreme_value_buy_60pct_usd)}</code>`;
   } else if (b1.regime === 'BULL_EXPANSION') {
-    invTriggerLine = `• Invest Kunci Puncak 15%: <code>&gt;= ${usd(trg.invest_adaptive_top_lock_15pct_usd)}</code> <i>(MVRV ${b1.adaptive_top_mvrv_cutoff})</i>`;
+    invTriggerLine = `• <b>Jual Sebagian Tabungan di Pucuk (Sisakan 15%):</b> kalau harga melonjak ke <code>&gt;= ${usd(trg.invest_adaptive_top_lock_15pct_usd)}</code>`;
   } else {
-    invTriggerLine = `• Invest Beli 45% <i>(MVRV&lt;1.0)</i>: <code>&lt;= ${usd(trg.invest_deep_value_buy_45pct_usd)}</code>`;
+    invTriggerLine = `• <b>Mulai Cicil Tabungan BTC 45% (Harga Murah):</b> kalau harga turun ke <code>&lt;= ${usd(trg.invest_deep_value_buy_45pct_usd)}</code>`;
   }
 
   const bearStLine = br.components?.supertrend_1d_down_25pts
-    ? `• Bear Radar Turun <i>(1D ST)</i>: <code>&gt; ${usd(trg.bear_radar_1d_supertrend_flip_usd)}</code>`
-    : `• Waspada 1D ST Turun: <code>&lt; ${usd(trg.bear_radar_1d_supertrend_flip_usd)}</code>`;
+    ? `• <b>Tanda Awal Musim Turun Mulai Reda:</b> kalau harga harian sanggup tutup di atas <code>&gt; ${usd(trg.bear_radar_1d_supertrend_flip_usd)}</code>`
+    : `• <b>Batas Bahaya Tren Harian Patah Turun:</b> hati-hati kalau jatuh ke bawah <code>&lt; ${usd(trg.bear_radar_1d_supertrend_flip_usd)}</code>`;
+
+  // Pilih patokan masuk Buku Trade yang benar-benar berada di atas harga saat ini bila sedang 0% FLAT
+  const cand20 = trg.trade_tv1_first_step_20d_usd;
+  const cand40 = b2.tv1_reclaim_prices?.d40;
+  const candEma200 = trg.trade_4h_ema200_regime_usd;
+  let tradeTriggerLine;
+  if (trdWt > 0) {
+    tradeTriggerLine = `• <b>Batas Pengaman Uang Trading (Keluar ke Tunai):</b> kalau harga jatuh mematahkan garis pengaman <code>&lt; ${usd(b2.supertrend_line || candEma200)}</code>`;
+  } else {
+    const aboveCands = [cand20, cand40, candEma200].filter(v => v != null && Number.isFinite(+v) && +v > (b2.price || 0));
+    const nextHurdle = aboveCands.length ? Math.min(...aboveCands) : (candEma200 || cand20);
+    tradeTriggerLine = `• <b>Uang Trading Mulai Ikut Beli:</b> baru aktif kalau harga berbalik naik menembus <code>&gt; ${usd(nextHurdle)}</code>`;
+  }
+
   const sma200Line = b1.regime === 'BULL_EXPANSION'
-    ? `• Invest Bear Shield <i>(-3%)</i>: <code>&lt;= ${usd(b1.sma200_1d_usd ? b1.sma200_1d_usd * 0.97 : null)}</code>`
-    : `• Invest Bull Reclaim: <code>&gt;= ${usd(trg.invest_bull_reclaim_50pct_usd)}</code>`;
+    ? `• <b>Batas Darurat Masuk Musim Turun:</b> kalau harga harian jebol ke <code>&lt;= ${usd(b1.sma200_1d_usd ? b1.sma200_1d_usd * 0.97 : null)}</code>`
+    : `• <b>Resmi Kembali ke Musim Naik Besar (Bull Market):</b> kalau harga harian tembus <code>&gt;= ${usd(trg.invest_bull_reclaim_50pct_usd)}</code>`;
 
   const lines = [
     header,
-    `💰 <b>BTC ${usd(b2.price)}</b>  <i>(4H ${esc(b2.bar_close_utc)})</i>`,
-    `🎯 <b>Eksposur Total: ${esc(expParts.join(' · '))}</b>`,
+    `🕒 Update 4 Jam: <code>${esc(toWib4h(b2.bar_close_utc))}</code>`,
+    `🎯 <b>Isi Dompet yang Disarankan: ${esc(expParts.join(' · '))}</b>`,
     '',
-    '<b>━━━ 📌 AKSI PORTOFOLIO ━━━</b>',
-    `• <b>Invest:</b> ${invLine}${invTag}`,
-    `   <i>MVRV ${b1.mvrv} · Realized ${usd(b1.realized_price_usd)} · SMA200 ${usd(b1.sma200_1d_usd)}</i>`,
-    `• <b>Trade:</b> ${trdLine}${trdTag}`,
-    `• <b>Idle Cash:</b> ${esc(idleShort)}${esc(paxgShort)}`,
+    '<b>━━━ 📌 PEMBAGIAN UANGMU SEKARANG ━━━</b>',
+    `• <b>Tabungan Jangka Panjang:</b> ${invLine}${invTag}`,
+    `   <i>(Modal rata-rata pemilik BTC dunia: ${usd(b1.realized_price_usd)} · Batas musim naik: ${usd(b1.sma200_1d_usd)}${valExplain ? ` — harga sekarang ${esc(valExplain)}` : ''})</i>`,
+    `• <b>Uang Trading Menengah:</b> ${trdLine}${trdTag}`,
+    `• <b>Uang Tunai Nganggur:</b> ${esc(idlePlain)}`,
     '',
-    '<b>━━━ 📡 STATUS 3 RADAR ━━━</b>',
-    `• <b>Bear:</b> ${br.emoji} <b>${esc(br.light)}</b> (${br.score_0_100}/100) — ${esc(bearNote)}`,
-    `• <b>${esc(tr.regime)}-Top:</b> ${tr.emoji} <b>${esc(tr.light)}</b> (${tr.score_0_100}/100) — ${esc(topNote)}`,
-    `• <b>${esc(pp.regime)}-PrePump:</b> ${pp.emoji} <b>${esc(pp.light)}</b> (${pp.score_0_100}/100) — ${esc(ppNote)}${ppMiss}`,
+    '<b>━━━ 📡 3 RADAR CUACA PASAR BESAR ━━━</b>',
+    `• <b>Cuaca Tren Besar:</b> ${br.emoji} <b>${esc(bearNote)}</b> <i>(skor bahaya ${br.score_0_100}/100)</i>`,
+    `• <b>Radar Bahaya Pucuk:</b> ${tr.emoji} <b>${esc(topNote)}</b>`,
+    `• <b>Radar Siap Meledak Naik:</b> ${pp.emoji} <b>${esc(ppNote)}</b> <i>(${pp.score_0_100}/100)</i>${ppMiss}`,
     ...llBlock,
     '',
-    '<b>━━━ 🌊 ARUS MODAL &amp; SENTIMEN ━━━</b>',
-    `• <b>Chasing:</b> ${ch?.emoji ?? '⚪'} <b>${esc(chMap[ch?.status] || ch?.status)} (${ch?.score_0_4 ?? 0}/4)</b>`,
-    `   <i>${esc(chDetail)}</i>`,
-    `• <b>Whale:</b> ${wf?.emoji ?? '⚪'} <b>${esc(wfMap[wf?.status] || wf?.status)}</b> <i>(${esc(wfDetail)})</i>`,
-    `• <b>ETF US:</b> ${etf?.emoji ?? '⚪'} <b>${esc(etfMap[etf?.status] || etf?.status)}</b> <i>(${esc(etfDetail)})</i>`,
-    `• <b>Sentimen:</b> F&amp;G <b>${fngVal ?? 'n/a'}</b> · Profit <b>${profPct ?? 'n/a'}%</b> · Squeeze <b>${sqzShort}</b>`,
-    '',
-    '<b>━━━ 🌍 MAKRO &amp; DERIVATIF ━━━</b>',
-    `• <b>Trinity:</b> <b>${mac.trinity_score_0_100 ?? 'n/a'}/100</b> (${esc(macReg)})`,
-    `• <b>G3 CB Liq:</b> ${g3SeasonShort} <i>(${esc(g3TotTxt)} · Now ${sgn(g3?.g3_72d_osc_now_pct, '%', 2)} · Lead45 ${sgn(g3?.g3_lead45_active_osc_pct, '%', 2)})</i>`,
-    `• <b>Kredit:</b> ${cr?.emoji ?? '⚪'} <b>${esc(crMap[cr?.status] || cr?.status)}</b>`,
-    `   <i>${crFlags}</i>`,
-    `• <b>Opsi &amp; Fund:</b> DVOL ${opt.deribit_dvol_iv_pct ?? 'n/a'}% · Skew ${sgn(opt.deribit_otm_put_minus_call_skew_pts, '')} · Fund ${opt.okx_funding_14d_gross_pct ?? 'n/a'}%`,
+    '<b>━━━ 🌊 SIAPA YANG LAGI BELI &amp; JUAL? ━━━</b>',
+    `• <b>Sifat Gerakan Harga:</b> ${ch?.emoji ?? '⚪'} <b>${esc(chMap[ch?.status] || ch?.status)}</b> <i>(baru ${ch?.score_0_4 ?? 0}/4 syarat tren naik asli; Spot ${esc(spotNetTxt)})</i>`,
+    `• <b>Gerak-Gerik Paus Besar:</b> ${wf?.emoji ?? '⚪'} <b>${esc(wfMap[wf?.status] || wf?.status)}</b><i>${esc(wfExtra)}</i>`,
+    `• <b>Reksa Dana BTC Amerika (ETF):</b> ${etf?.emoji ?? '⚪'} <b>${esc(etfMap[etf?.status] || etf?.status)}</b> <i>(${esc(etfDetail)})</i>`,
+    `• <b>Perasaan Pasar &amp; Bandar:</b> Indeks Takut/Serakah <b>${fngVal ?? 'n/a'}/100${esc(fngWord)}</b> · Pemilik BTC yang masih untung <b>${profPct ?? 'n/a'}%</b> · Bandar: <b>${esc(wyckMap[opt.smart_money_phase] || opt.smart_money_phase)}</b>`,
+    `• <b>Risiko Shorter Kesapu Naik (Squeeze):</b> <b>${esc(sqzShort)}</b>`,
     ...(opt.deribit_major_expiry?.pin_window_36h_active
-      ? [`• <b>Gamma-Pin ${esc(opt.deribit_major_expiry.expiry_code)} (${opt.deribit_major_expiry.hours_to_expiry}J):</b> MaxPain Aktif <b>${usd(opt.deribit_major_expiry.active_band_max_pain_usd)}</b> · Put <b>${usd(opt.deribit_major_expiry.put_wall_below_usd)}</b> – Call <b>${usd(opt.deribit_major_expiry.call_wall_above_usd)}</b>`]
+      ? [`• <b>📌 Jatuh Tempo Opsi Besar (${opt.deribit_major_expiry.hours_to_expiry} Jam Lagi):</b> Harga cenderung ditahan di sekitar magnet <b>${usd(opt.deribit_major_expiry.active_band_max_pain_usd)}</b> (lantai <b>${usd(opt.deribit_major_expiry.put_wall_below_usd)}</b> – atap <b>${usd(opt.deribit_major_expiry.call_wall_above_usd)}</b>)`]
       : []),
-    `• <b>Wyckoff:</b> ${esc(wyckMap[opt.smart_money_phase] || opt.smart_money_phase)} (${opt.smart_money_score_0_100 ?? 'n/a'}/100)`,
+    `• <b>Kondisi Ekonomi Amerika &amp; Dunia:</b> Uang beredar <b>${esc(macPlain)}</b> · Pasar saham/utang AS: ${cr?.emoji ?? '⚪'} <b>${esc(crMap[cr?.status] || cr?.status)}</b>`,
     '',
-    '<b>━━━ 🎯 LEVEL PEMICU ━━━</b>',
+    '<b>━━━ 🎯 PATOKAN HARGA (KAPAN MESIN BERTINDAK?) ━━━</b>',
     invTriggerLine,
     bearStLine,
-    `• Trade TV-1 Masuk <i>(20D)</i>: <code>&gt; ${usd(trg.trade_tv1_first_step_20d_usd)}</code>`,
+    tradeTriggerLine,
     sma200Line,
     '',
-    '<i>L9 Forward-Paper · Bukan nasihat finansial</i>',
+    `<i>Laporan Otomatis BTC Master v${esc(o.version)} · Edukasi, bukan nasihat keuangan.</i>`,
   ];
   return lines.join('\n');
 }

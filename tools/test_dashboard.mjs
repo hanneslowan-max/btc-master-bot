@@ -43,6 +43,7 @@ import {
   formatLiquidityMicroRadarLines,
 } from '../btc_ltf_alert.mjs';
 import { evaluateScalpSetup, buildScalpTelegramHtml } from '../btc_scalp_engine.mjs';
+import { formatTelegramHtml } from '../btc_master_engine.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
 import { hourlyCloses, raceFirst, sigma4hBar, sigmaFromHud, stats24h, touchPct } from '../app/js/ltf_core.js';
@@ -2126,6 +2127,79 @@ test('multi-venue funding breadth v1.23: split-funding false-squeeze suppression
   const html = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, radarTrig).join('\n');
   assert.ok(html.includes('Mayoritas Bursa Kompak Taruhan Turun') && html.includes('Segera tutup posisi Short'));
 });
+
+test('HTF Master Daily Brief formatTelegramHtml: bahasa simpel bebas jargon, WIB otomatis, dan pemicu Trade cerdas di atas harga', () => {
+  const sampleOut = {
+    version: '2.10.0',
+    capital_usd: 10000,
+    signal_change: false,
+    bear_market_radar: { emoji: '🔴', light: 'MERAH', score_0_100: 75, status: 'CONFIRMED_BEAR', changed: false, components: { supertrend_1d_down_25pts: true } },
+    top_distribution_radar: { regime: 'BEAR', emoji: '🟢', light: 'AMAN', score_0_100: 0, status: 'OFF_BELOW_HIGH', changed: false },
+    pre_pump_ignition_radar: { regime: 'BEAR', emoji: '⚪', light: 'OFF', score_0_100: 35, status: 'OFF_NOT_READY', hijau_flip: false, missing_for_hijau: ['Base>=-10%_SMA50', 'VolDry<0.75x', 'BBW_Sqz<=p25'] },
+    book_1_invest_v2: { regime: 'DEEP_VALUE_ACCUM', changed: false, target_btc_spot_pct: 45, mvrv: 1.009, realized_price_usd: 49442, sma200_1d_usd: 68503 },
+    book_2_trade_v2: {
+      bar_close_utc: '2026-12-26 04:00Z',
+      price: 49026,
+      blended_v2_weight_pct: 0,
+      e1b_nofomo_blocked: false,
+      idle_router: 'CARRY_SLEEVE_ACTIVE',
+      idle_carry_pct: 100,
+      tv1_reclaim_prices: { d20: 43079, d40: 55200, d80: 64000 },
+    },
+    paxg_safe_haven: { ok: true, price_usd: 3614, eligible: false },
+    macro_liquidity_trinity: { trinity_score_0_100: 45.4, regime: 'NEUTRAL' },
+    options_and_smart_money_radar: { smart_money_phase: 'NET_DISTRIBUTION', smart_money_score_0_100: 25.7 },
+    confluence_intelligence: {
+      lower_low_risk_monitor: {
+        active_bear_context: true,
+        emoji: '🔴',
+        score_0_5: 4,
+        prob_band: '75–85%',
+        high_risk_flip: false,
+        pillars: {
+          cpi_yield: { status: 'MERAH', core_cpi_mom_pct: 0.24, cpi_month: 'Nov', us_10y_pct: 5.03, dxy: 106.1 },
+          structure: { status: 'KUNING', support_46k_broken: false, price_usd: 49026, realized_price_usd: 49442, support_shelf_usd: 45733, cycle_low_60d_usd: 40833 },
+          flows: { status: 'MERAH', etf_5d_m: -713, cb_bps: -8.8, stable_30d_pct: -1.0 },
+          credit_mstr: { status: 'MERAH', hy_oas_pct: 3.55, vix: 14.8, mstr_usd: 65.9 },
+          event_regime: { status: 'MERAH', next_event: 'FOMC 27 Jan (H-32)', prepump_light: 'OFF' },
+        },
+      },
+      chasing_bounce_monitor: { emoji: '🩹', status: 'TECH_BOUNCE_SHORT_COVERING', score_0_4: 1, microstructure: { okx_oi_usd_b: 2.38, okx_oi_1d_pct: -2.0, okx_spot_net_btc: -101 } },
+      whale_flow_monitor: { emoji: '⚪', status: 'NEUTRAL_MIXED', ex_chg_7d_btc: -123300, cb_prem_7d_bps: -9.4 },
+      us_spot_etf_flow: { ok: true, emoji: '🔴', status: 'HEAVY_OUTFLOW', latest_total_m: 0, sum_5d_m: -713, streak_days: 1 },
+      macro_credit_stress: { emoji: '🟠', status: 'EARLY_CREDIT_CRACK', ndx_below_sma50: false },
+      fear_and_greed: { value: 15 },
+      onchain_supply_pl: { supply_in_profit_pct: 54.5 },
+      short_squeeze_risk: 'ELEVATED',
+    },
+    combined_allocation_usd: {
+      btc_spot_invest: 2250,
+      btc_spot_trade: 0,
+      carry_sleeve_trade: 5000,
+      safe_cash_invest: 2750,
+      total_directional_crypto_pct: 22.5,
+      total_paxg_gold_pct: 0,
+      total_cash_pct: 27.5,
+    },
+    next_action_triggers_usd: {
+      invest_extreme_value_buy_60pct_usd: 42025,
+      invest_deep_value_buy_45pct_usd: 49442,
+      invest_bull_reclaim_50pct_usd: 70558,
+      bear_radar_1d_supertrend_flip_usd: 53244,
+      trade_tv1_first_step_20d_usd: 43079,
+      trade_4h_ema200_regime_usd: 53800,
+    },
+  };
+
+  const html = formatTelegramHtml(sampleOut);
+  assert.ok(!/undefined|NaN/.test(html), html);
+  assert.ok(html.includes('LAPORAN HARIAN BTC (GAMBAR BESAR) — $49,026'));
+  assert.ok(html.includes('26 Des, 11:00 WIB'));
+  assert.ok(html.includes('PEMBAGIAN UANGMU SEKARANG'));
+  assert.ok(html.includes('BAHAYA JEBOL KE BAWAH $40,833'));
+  assert.ok(html.includes('$53,800') && !html.includes('&gt; $43,079'), 'patokan masuk Trade harus memilih level di atas harga saat ini ($53,800), bukan $43,079 yang sudah dilewati');
+});
+
 
 
 
