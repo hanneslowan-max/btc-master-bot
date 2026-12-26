@@ -2,7 +2,7 @@
 
 Dokumen ini mencatat seluruh hukum mikrostruktur & *orderflow* lintas siklus yang telah dibuktikan secara kausal (*zero-lookahead*, *out-of-sample walk-forward*) dan ditanamkan langsung ke dalam ke-4 engine produksi:
 1. **`btc_master_engine.mjs` (`v2.10.0`)** — HTF Investasi Siklus (`Book 1`), Position Trade (`Book 2`), *Top Distribution Radar*, *Bear Market Radar*, *Pre-Pump Ignition Radar*, & *Deribit Active-Band Max Pain / Gamma-Pin HUD*.
-2. **`btc_ltf_alert.mjs` (`v1.23.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, **Deribit 36H Expiry Gamma-Pin**, **Trapped Underwater Late-Shorts BE-Exit Detector (`OOS 90.9% / Bear 100% Sweep`)**, **Trapped Underwater Late-Longs Rinse/BE-Exit Detector (`IS 75.0% / OOS 77.8% Rinse, Short OOS PF 2.96`)**, & **9-Venue Funding Breadth / Broad Negative Contagion Squeeze (`IS PF 1.44 / OOS PF 1.49–1.60`)**.
+2. **`btc_ltf_alert.mjs` (`v1.25.0`)** — Auto-Regime `8H` Swing Bottom (`BULL_SWING_MODE` vs `BEAR_SWING_MODE`), `12H` Local Top Radar, **Bear-Pump Bart + Origin-Retest Absorption**, **Mon–Tue `Weekly Open` Fakeout (`OOS PF 2.13`)**, **Intra-Range Wave-2 Higher-Low Sweep (`PF 2.58`)**, **Genuine Spot Buying Return**, **Short-Reloading Squeeze Shield & Post-Squeeze Exhaustion (`OOS PF 2.61`)**, **Deribit 36H Expiry Gamma-Pin**, **Trapped Underwater Late-Shorts BE-Exit Detector (`OOS 90.9% / Bear 100% Sweep`)**, **Trapped Underwater Late-Longs Rinse/BE-Exit Detector (`IS 75.0% / OOS 77.8% Rinse, Short OOS PF 2.96`)**, **9-Venue Funding Breadth / Broad Negative Contagion Squeeze (`IS PF 1.44 / OOS PF 1.49–1.60`)**, & **4H Bear Relief-Rally M-Top Breakdown + US Coinbase Divergence & `4H Supertrend` Bifurcation (`IS PF 3.08–5.04 / OOS PF 2.49–2.59`)**.
 3. **`btc_ltf_engine.mjs` (`v1.3.0`)** — *Risk Shield*, Kerucut Volatilitas Terkalibrasi, *First-Passage Barrier Race*, & *Squeeze/Chop Fakeout HUD*.
 4. **`btc_scalp_engine.mjs` (`v1.1.0`)** — `15m` Trigger + `1H/4H` Anchor + **Global Session Liquidity Guard (`7/7`)** Two-Way (`LONG` & `SHORT`) *Net-of-Fee Orderflow Scalper*.
 
@@ -135,6 +135,29 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 
 ---
 
+## Pelajaran #13 — Hukum *4H Bear Relief-Rally M-Top Breakdown + US Coinbase Divergence* & Bifurkasi `4H Supertrend` (`evaluateBearMTopRollover`, `v1.25.0`)
+- **Taksonomi Puncak Reli Bear Market (`23` Major Bear Relief-Rally Tops `>= +10%`, `2019–2026`, `18,218` Bar `4H`):**
+  - **`82.6%` (`19 dari 23`)** puncak pantulan di Bear Market (`2019: 2/2`, `2020: 1/2`, `2021: 1/1`, `2022: 10/13`, `2025: 1/1`, `2026: 4/4` termasuk `9–10 Des 2026 $51,100 -> $42,507`) **tidak jatuh berbentuk huruf V tunggal**, melainkan membentuk **Pola Huruf ”M” Lower-High `4H`**:
+    1. Reli `14 hari` `>= +10.0%` mencetak puncak lokal **`Peak 1`** (tertinggi dalam `4 hari`),
+    2. Koreksi awal `1.8%–7.0%` membentuk lantai leher (**`Neckline`**),
+    3. Pantulan kedua `>= +1.0%` gagal menembus `Peak 1` (**Lower-High `Peak 2`**, selisih `0.15%–4.0%` di bawah `Peak 1`),
+    4. Candle `4H` tutup jebol di bawah `Neckline` dengan penjualan Spot bersih (**`4H SpotΔ < 0`**).
+- **Filter Penentu Valid vs Jebakan (*US Institutional Coinbase Divergence*, `N = 49` Sinyal Kausal `4H`):**
+  - **Kontrol Falsifikasi (Grafik M-Top `4H` saat Institusi AS Masih Beli `CB Prem >= +0.5 bps`, `N = 30`):** **`56.7%` (`17/30`)** memantul naik kembali dan **MENYAPU `Peak 1`**! Nge-short pola huruf ”M” tanpa diskon Coinbase AS **terbukti merugi (`1.5R WR 40.0%, PF = 0.89`)** -> **diblokir otomatis (`BLOCKED_US_COINBASE_BUYING`)**.
+  - **Sinyal Tervalidasi (Grafik M-Top `4H` + Institusi AS Jualan `CB Prem <= -2.0 bps`, `N = 14`):**
+    - **`78.6%` (`11/14`)** turun minimal **`-4.0%`** lebih dulu dari harga jebol leher, dan **`83.3%` (`10/12`)** turun menguji lantai bawah lebih dulu sebelum ada percobaan menyapu `Peak 1`.
+    - **`71.4%` (`10/14`)** mengunci `Peak 1` sebagai puncak final `7 hari` (tidak pernah tersapu; median penurunan `7 hari` **`-7.19%`**).
+    - **Walk-Forward Short (Bersih Fee `12 bps`, Stop-Loss wajib di atas `Peak 1 + 0.2%`; SL sempit di atas `Peak 2` ditolak karena `PF 0.82` terkena retest leher):**
+      - **Full Sample (`2019–2026`):** `1.0R WR 78.6% (PF = 3.83)` | `1.5R WR 71.4% (PF = 2.90)`.
+      - **In-Sample (`2019–2023`):** `1.0R WR 87.5% (PF = 5.04)` | `1.5R WR 75.0% (PF = 3.08)`.
+      - **Out-of-Sample (`2024–2026`):** `1.0R WR 66.7% (PF = 2.49)` | `1.5R WR 66.7% (PF = 2.59)`.
+- **Hukum Bifurkasi di Lantai `4H Supertrend(10,3)` (*Rekonsiliasi Tesis ”No Shorting Below The Cheese” vs Kembaran `10 Des 2026`*):**
+  - Saat penurunan awal `-3%..-4%` dari jebolnya leher M-Top tiba di garis **`4H Supertrend(10,3)`** (sering berimpit dengan *S/R flip* puncak sebelumnya & *crowded negative funding* `>= 50%` bursa):
+    1. **Jika `4H Supertrend` BERTAHAN (`dir` tetap `UP`, tidak ada close `4H` di bawah garis, `N = 14`):** **`14 dari 14` (`100.0%`!)** memantul balik naik menyapu likuidasi di atas `Peak 1` (*”the cheese”*)! Oleh karena itu, **dilarang keras mengejar *late FOMO market-short* tepat di atas lantai `4H Supertrend`** (`AT_4H_ST_BIFURCATION_NO_LATE_SHORT`).
+    2. **Jika `4H Supertrend` PATAH (`4H Close` resmi menjebol garis sehingga `dir` berbalik `DOWN` sementara `CB Prem <= -2.0 bps`, `N = 25` total / `10 Des 2026` & `16 Jun 2026`):** Meskipun `67%–80%` bursa sedang *negative funding* (ramai FOMO short), **`72.0%` (`18/25`, dan `75%–80%` saat `CB <= -2 bps`) TIDAK PERNAH kembali menyapu `Peak 1`** dan langsung longsor (median **`-8.72%`**, contoh `10 Des 2026`: `$51.1k -> break 4H ST $46.4k -> $42.5k`) (`CONFIRMED_CASCADE_4H_ST_BROKEN`).
+
+---
+
 ## Daftar Permanen Konsep Populer CT yang Ditolak (*Falsified Out-of-Sample*)
 1. **CME Weekend Gap Fill (`Friday 21:00 UTC Close`):** *First-passage* tutup gap duluan hanya `48.5%` (saat *weekend pump*, fade `PF 0.58`) dan `40.9%` (saat *weekend dump* — `59.1%` malah lanjut jebol).
 2. **Untapped Equal Highs (`EQH`) Magnet:** Peluang tersentuh 5 hari `61.6%` vs level acak jarak sama `64.5%` (*Lift* `-2.9%` — murni ilusi volatilitas).
@@ -145,3 +168,5 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 7. **Auto-Short Tepat Setelah *Options Expiry Unpin* (`Jumat 15:00 WIB`):** Ketika harga naik menjelang *Monthly Expiry* meski `Coinbase Premium` negatif, peluang langsung turun 24–48 jam pasca-expiry hanya **`20.0%`** (mitos "unpin langsung dump").
 8. **Nge-Short Simetris Buta *"Trapped Longs"* di Bull Market Tanpa Diskon Coinbase AS (`> -2.0 bps`) atau Setelah OI Sudah Terkuras:** Di Bull Market saat Coinbase AS positif, *Stay-Long PF* mencapai `1.83–2.75` dan *Naked Short PF* hancur ke **`0.39–0.80`**. Short *trapped longs* hanya valid bila OI masih mengendap (`>= +1.8%`) disertai penolakan Coinbase AS `<= -2.0 bps` di bawah `20D/200D EMA`.
 9. **Menganggap `1–2` Bursa Funding Negatif (*Split Funding*) = Sinyal *Short Squeeze* Instan (atau Sebaliknya Mengejar *Market-Short* di Dasar Candle Merah):** Saat baru `1–2` bursa ritel negatif sementara mayoritas bursa utama masih positif & Coinbase AS diskon `<= -3 bps`, **`72.5%–76.0%`** harga masih lanjut turun dulu (*Fake-Squeeze Long* `IS PF 0.65 / OOS PF 0.75`), namun *whipsaw* `40%–44.6%` juga menghukum *late market-short* di dasar candle merah (`OOS PF 0.46–0.52`). Tunggu penularan negatif `>= 60%` bursa + `Coinbase >= 0 bps` + `1H` Reclaim (`IS PF 1.44 / OOS PF 1.49–1.60`).
+10. **Nge-Short Pola *Double-Top / M-Top* Murni dari Grafik Tanpa Cek Coinbase AS (`PF 0.89`), Memasang SL Ketat di Atas `Peak 2` (`PF 0.82`), atau Menganggap *FOMO-Shorting* di Bawah Pucuk Pasti `100%` Menyapu ”The Cheese” Meskipun `4H Supertrend` Sudah Jebol:** Tanpa penjualan Coinbase AS (`CB >= +0.5 bps`), `56.7%` pola M-Top gagal dan menyapu `Peak 1` (`PF 0.89`). Sebaliknya, klaim bahwa pucuk (*the cheese*) pasti selalu disapu selama ritel FOMO-short hanya berlaku **selama `4H Supertrend` bertahan (`14/14 = 100%` sapu `Peak 1`)**; begitu `4H Supertrend` jebol disertai penjualan Coinbase AS (`10 Des 2026`, `16 Jun 2026`), **`72%–80%` tidak pernah kembali ke pucuk** dan lanjut longsor median `-8.72%`.
+

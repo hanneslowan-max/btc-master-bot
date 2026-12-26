@@ -37,6 +37,7 @@ import {
   evaluateTrappedLateLongs,
   summarizeMultiVenueFunding,
   evaluateMultiVenueFundingBreadth,
+  evaluateBearMTopRollover,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -2199,6 +2200,135 @@ test('HTF Master Daily Brief formatTelegramHtml: bahasa simpel bebas jargon, WIB
   assert.ok(html.includes('BAHAYA JEBOL KE BAWAH $40,833'));
   assert.ok(html.includes('$53,800') && !html.includes('&gt; $43,079'), 'patokan masuk Trade harus memilih level di atas harga saat ini ($53,800), bukan $43,079 yang sudah dilewati');
 });
+
+test('LTF Alert v1.25.0: evaluateBearMTopRollover — 4H Bear M-Top Breakdown + US Coinbase Divergence, Falsification Guard, & 4H Supertrend Bifurcation', () => {
+  const T0 = Date.UTC(2026, 11, 6, 0, 0, 0);
+  // Build 120 closed 4H bars (~20 days) reproducing the 9–10 Dec & 25–26 Dec 2026 Bear Relief-Rally M-Top archetype:
+  // - Bars 0..80: prior base at $42,700–$44,200 (14D low = $42,700)
+  // - Bars 81..112: relief rally climbing from $42,700 -> $49,800 so 4H Supertrend(10,3) flips UP (~$47,100)
+  // - Bar 113: Peak 1 = $50,705 (+18.75% >= +10% 14D rally)
+  // - Bar 115: Neckline dip = $49,126 (-3.11% dip)
+  // - Bar 117: Lower-High Peak 2 = $50,299 (+2.39% bounce, -0.80% below Peak 1)
+  // - Bar 119: 4H Breakdown close = $49,024 (< $49,126) with negative SpotΔ (-665 BTC)
+  const bars4h = Array.from({ length: 120 }, (_, k) => {
+    const t = T0 + k * H4;
+    if (k < 80) {
+      const px = k === 45 ? 43300 : 44000 + (k % 3) * 150;
+      return { t, o: px - 120, h: px + 550, l: k === 45 ? 42700 : px - 550, c: px, v: 1600, delta: 20 };
+    }
+    if (k <= 112) {
+      const px = 44100 + Math.round(((k - 80) / 32) * 5700); // climbs to 49,800 with realistic 4H ATR ~$1,150
+      return { t, o: px - 180, h: Math.min(50400, px + 580), l: px - 580, c: px, v: 1850, delta: 85 };
+    }
+    if (k === 113) return { t, o: 49900, h: 50705, l: 49800, c: 50400, v: 2600, delta: 220 }; // Peak 1
+    if (k === 114) return { t, o: 50400, h: 50480, l: 49720, c: 49850, v: 1900, delta: -110 };
+    if (k === 115) return { t, o: 49850, h: 50020, l: 49126, c: 49350, v: 2200, delta: -210 }; // Neckline $49,126
+    if (k === 116) return { t, o: 49350, h: 49780, l: 49280, c: 49690, v: 1500, delta: 45 };
+    if (k === 117) return { t, o: 49690, h: 50299, l: 49580, c: 49840, v: 1800, delta: 35 };   // Lower-High Peak 2 $50,299
+    if (k === 118) return { t, o: 49840, h: 49910, l: 49210, c: 49270, v: 1750, delta: -140 };
+    return { t, o: 49270, h: 49320, l: 48880, c: 49024, v: 2800, delta: -665 };                // 4H Neckline Breakdown!
+  });
+
+  // Closed 1H bar ending right on the 4H close boundary of bar 119
+  const closed1hOn4hBoundary = {
+    t: bars4h[119].t + 3 * 3600000,
+    o: 49150,
+    h: 49180,
+    l: 48880,
+    c: 49024,
+    v: 950,
+    delta: -240,
+  };
+
+  // 1) Validated Signal: Bear Regime + 4H M-Top Breakdown + US Coinbase Selling (-9.8 bps) -> CONFIRMED_M_TOP_BREAKDOWN!
+  const baseMicro = {
+    bin_4h_bars: bars4h,
+    bin_closed_1h_bar: closed1hOn4hBoundary,
+    live_spot_usd: 49024,
+    cb_prem_closed_1h_bps: -9.8,
+    cb_prem_bps: -9.8,
+    is_bear_regime: true,
+    okx_funding_8h_pct: -0.0017,
+    bybit_funding_8h_pct: -0.0056,
+    gate_funding_8h_pct: -0.0018,
+    htx_funding_8h_pct: -0.0144,
+    kraken_funding_8h_pct: -0.0003,
+    bitget_funding_8h_pct: -0.0002,
+    binance_funding_8h_pct: 0.0085,
+    hl_funding_8h_pct: 0.0012,
+    deribit_funding_8h_pct: 0.0005,
+  };
+  const confirmed = evaluateBearMTopRollover(baseMicro);
+  assert.equal(confirmed.active, true);
+  assert.equal(confirmed.triggered, true);
+  assert.equal(confirmed.tier, 'CONFIRMED_M_TOP_BREAKDOWN');
+  assert.equal(confirmed.peak1_usd, 50705);
+  assert.equal(confirmed.peak2_lower_high_usd, 50299);
+  assert.equal(confirmed.neckline_usd, 49126);
+  assert.equal(confirmed.break_close_4h_usd, 49024);
+  assert.equal(confirmed.st4_dir, 'UP');
+  assert.equal(confirmed.crowded_fomo_shorts, true);
+  assert.equal(confirmed.stop_loss_peak1_usd, Math.round(50705 * 1.002));
+  assert.equal(confirmed.target_minus4_usd, Math.round(49024 * 0.960));
+  assert.ok(confirmed.st4_bifurcation_line_usd > 46000 && confirmed.st4_bifurcation_line_usd < 48500);
+
+  const mTopHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, null, confirmed).join('\n');
+  assert.ok(mTopHtml.includes('Pola Pucuk Huruf "M" Musim Turun Jebol') && mTopHtml.includes('$50,705'));
+
+  // 2) Bull Regime Guard: exact same chart in Bull Market (is_bear_regime = false) -> INACTIVE!
+  const bullBlocked = evaluateBearMTopRollover({ ...baseMicro, is_bear_regime: false });
+  assert.equal(bullBlocked.active, false);
+  assert.equal(bullBlocked.triggered, false);
+  assert.equal(bullBlocked.reason, 'NOT_BEAR_REGIME');
+
+  // 3) Falsification Control: US Coinbase Actively BUYING (+2.4 bps) -> MUST NOT trigger short (56.7% sweep Peak 1, PF 0.89)!
+  const usBuyingBlocked = evaluateBearMTopRollover({
+    ...baseMicro,
+    cb_prem_closed_1h_bps: 2.4,
+    cb_prem_bps: 2.4,
+  });
+  assert.equal(usBuyingBlocked.active, true);
+  assert.equal(usBuyingBlocked.triggered, false);
+  assert.equal(usBuyingBlocked.tier, 'BLOCKED_US_COINBASE_BUYING');
+  assert.equal(usBuyingBlocked.short_action, 'DO_NOT_SHORT_US_SPOT_BUYING');
+  const usBuyHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, null, usBuyingBlocked).join('\n');
+  assert.ok(usBuyHtml.includes('Amerika Masih Beli (Jangan Di-Short!)'));
+
+  // 4) Near-4H-Supertrend Bifurcation Anti-Late-Short Guard (Astronomer Rule: 14/14 = 100% sweep Peak 1 if 4H ST holds!)
+  const nearStPrice = confirmed.st4_bifurcation_line_usd + 350; // within <= 1.8% above 4H ST
+  const nearStRes = evaluateBearMTopRollover({
+    ...baseMicro,
+    live_spot_usd: nearStPrice,
+    bin_closed_1h_bar: { ...closed1hOn4hBoundary, t: closed1hOn4hBoundary.t + 3600000, c: nearStPrice }, // off 4H boundary, active HUD
+  });
+  assert.equal(nearStRes.active, true);
+  assert.equal(nearStRes.triggered, false);
+  assert.equal(nearStRes.tier, 'AT_4H_ST_BIFURCATION_NO_LATE_SHORT');
+  assert.equal(nearStRes.short_action, 'TAKE_PARTIAL_PROFIT_NO_NEW_LATE_SHORT_AT_4H_ST');
+  const nearStHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, null, nearStRes).join('\n');
+  assert.ok(nearStHtml.includes('Jangan Telat Short'));
+
+  // 5) 4H Supertrend Broken Cascade (10 Desember Twin Rule: 72%–80% never sweep Peak 1 once 4H ST breaks with negative CB!)
+  const cascade4h = [
+    ...bars4h,
+    { t: T0 + 120 * H4, o: 49024, h: 49080, l: 47600, c: 47750, v: 2600, delta: -520 },
+    { t: T0 + 121 * H4, o: 47750, h: 47810, l: 46100, c: 46320, v: 3900, delta: -1150 }, // decisive 4H close below 4H Supertrend!
+  ];
+  const cascadeRes = evaluateBearMTopRollover({
+    ...baseMicro,
+    bin_4h_bars: cascade4h,
+    live_spot_usd: 46320,
+    bin_closed_1h_bar: { ...closed1hOn4hBoundary, t: cascade4h[121].t + 3 * 3600000, c: 46320 },
+  });
+  assert.equal(cascadeRes.active, true);
+  assert.equal(cascadeRes.triggered, false); // fresh break was 2 bars ago; HUD escalates without duplicate spam
+  assert.equal(cascadeRes.st4_dir, 'DOWN');
+  assert.equal(cascadeRes.tier, 'CONFIRMED_CASCADE_4H_ST_BROKEN');
+  assert.equal(cascadeRes.short_action, 'HOLD_SHORT_WITH_SL_ABOVE_PEAK1_CASCADE_ACTIVE');
+  const cascadeHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, null, cascadeRes).join('\n');
+  assert.ok(cascadeHtml.includes('Garis Penahan 4 Jam JEBOL'));
+});
+
 
 
 
