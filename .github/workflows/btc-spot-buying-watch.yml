@@ -144,19 +144,20 @@ jobs:
           # C) Early Intra-1H Live Spot Buying Surge (75m cooldown)
           if [ "$SB_LIVE" = "true" ] && [ $((NOW - LIVE_LAST)) -ge 4500 ]; then
             jq --argjson ts "$NOW" '.live_spot_last_ts = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
-            send "⚡💵 <b>DETEKSI DINI: LIVE SPOT BUYING MASUK!</b> (<b>\$${PX:-?}</b> · $(wib "$NOW") WIB)
-          • Binance SpotΔ Live Jam Ini: <b>+${SD_LIVE} BTC</b> <i>(melewati ambang +${SB_REQ} BTC!)</i>
-          • Coinbase Premium AS: <b>${CB_LIVE} bps</b> <i>(pulih +${CB_IMP24} bps dr dasar 24J — institusi AS mulai belanja!)</i>
-          • Funding Perp: <b>${FUND}%</b>
-          👉 <i>Pantau penutupan candle jam ini untuk konfirmasi penuh anti-fakeout.</i>"
+            send "⚡💵 <b>KABAR CEPAT: PEMBELI TUNAI BESAR MULAI MASUK!</b> (<b>\$${PX:-?}</b> · $(wib "$NOW") WIB)
+          • Baru di tengah jam berjalan ini, pembeli uang tunai (Spot) sudah belanja bersih <b>+${SD_LIVE} BTC</b> <i>(melewati batas sinyal +${SB_REQ} BTC!)</i>.
+          • Investor besar Amerika (Coinbase) juga mulai ikut belanja, bukan cuma spekulan utang.
+          👉 <i>Artinya: Tekanan beli asli sedang masuk. Tunggu tutup jam ini (menit :00) buat memastikan harganya tidak batal turun lagi.</i>"
           fi
 
           # D) Bear-Bart Origin Retest 4/4 US Absorption (1x per distinct Bart origin)
           if [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ] && [ -n "$BART_ORIG" ] && [ "$BART_ORIGIN_SENT" != "$BART_ORIG" ]; then
             jq --arg orig "$BART_ORIG" '.bart_abs_last_origin = $orig' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
-            send "🟢🛡️ <b>PANGKAL PUMP DISERAP AS (4/4 LULUS — Pola 30 Jun / 13 Jul 2022)!</b>
-          Harga: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB) — Zona pangkal \$${BART_ORIG} bertahan + Coinbase AS membaik (${CB_LIVE} bps) + SpotΔ hijau (+${SD_CLOSE} BTC) + Funding dingin!
-          👉 <i>Potensi kuat reli gelombang ke-2 dari pangkal.</i>"
+            send "🟢🛡️ <b>LANTAI TITIK AWAL LONJAKAN DITADAH PEMBELI AMERIKA (4/4 Tanda Aman)!</b>
+          Harga sekarang: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB)
+          • Harga sudah turun kembali ke titik awal lonjakan (<b>\$${BART_ORIG}</b>) dan lantainya kuat bertahan.
+          • Investor besar Amerika mulai menadah beli + pembeli tunai masuk bersih (<b>+${SD_CLOSE} BTC</b>) + spekulan utang sudah adem.
+          👉 <i>Artinya: Peluang bagus buat pantulan naik gelombang kedua dari lantai ini!</i>"
           fi
 
           # E) Optional custom watch_levels checkpoints (24h cooldown per level)
@@ -168,16 +169,16 @@ jobs:
               LAST_HIT=$(jq -r --arg lv "$l" '.hit_levels[$lv] // 0' watch_daemon_state.json 2>/dev/null || echo "0")
               if [ $((NOW - LAST_HIT)) -ge 86400 ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<=b)}'; then
                 jq --arg lv "$l" --argjson ts "$NOW" '.hit_levels[$lv] = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
-                SPOT_STAT="🔴 <b>Spot Buying BELUM masuk</b> (masih jualan/pasif — jangan tangkap pisau dulu)"
+                SPOT_STAT="🔴 <b>Pembeli tunai BELUM masuk</b> (orang masih jualan — jangan buru-buru beli dulu, awas masih lanjut turun)"
                 if [ "$SB_LIVE" = "true" ] || [ "$SB_TRIG" = "true" ] || [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ]; then
-                  SPOT_STAT="🟢 <b>ADA TANDA SERAPAN SPOT MASUK!</b>"
+                  SPOT_STAT="🟢 <b>PEMBELI TUNAI MULAI MENADAH MASUK!</b> (mulai menarik buat dipantau beli)"
                 elif awk -v s="${SD_LIVE:-0}" -v c="${CB_LIVE:--20}" 'BEGIN{exit !(s>80 && c>=-7.5)}'; then
-                  SPOT_STAT="🟡 <b>Mulai ada tadahan awal</b> (tunggu konfirmasi penuh close candle)"
+                  SPOT_STAT="🟡 <b>Mulai ada yang menadah sedikit</b> (sabar tunggu tutup jam ini dulu biar yakin)"
                 fi
-                send "📍 <b>Checkpoint Level Pantau: BTC menyentuh &lt;= \$${l}</b> (kini <b>\$${PX}</b> · $(wib "$NOW") WIB)
-          • SpotΔ Live 1H: <b>${SD_LIVE} BTC</b> (Close 1H: ${SD_CLOSE} BTC)
-          • Coinbase Premium AS: <b>${CB_LIVE} bps</b> (pulih 24H: +${CB_IMP24} bps) • Jeroan Serap Bart: <b>${BART_SCORE}/4</b>
-          • Status: ${SPOT_STAT}"
+                send "📍 <b>Harga BTC Menyentuh Level Pantauanmu (&lt;= \$${l})</b> — Sekarang di <b>\$${PX}</b> ($(wib "$NOW") WIB)
+          • Aliran Beli/Jual Tunai Jam Ini: <b>${SD_LIVE} BTC</b> (jam lalu: ${SD_CLOSE} BTC)
+          • Tanda Tadahan di Lantai: <b>${BART_SCORE}/4 syarat aman</b>
+          • Kesimpulan Saat Ini: ${SPOT_STAT}"
               fi
             done
           fi

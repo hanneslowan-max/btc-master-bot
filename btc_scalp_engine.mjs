@@ -736,65 +736,144 @@ export function buildScalpTelegramHtml(ev, { isManualForce = false } = {}) {
   const rd = ev.readiness;
   const tp = ev.trade_plan;
 
+  const plainSession = r.session_regime === 'PRIME_OFF_WALLST'
+    ? 'Jam Tenang Asia/Malam (Paling Akurat Buat Pantulan Cepat)'
+    : r.session_regime === 'US_AFTERNOON_ALLOWED'
+      ? 'Sore Waktu Amerika (Cukup Aman Buat Trading Cepat)'
+      : r.session_regime === 'EU_US_MACRO_OPEN_BLOCKED'
+        ? 'Jam Sibuk Buka Pasar Eropa/Amerika (15:00–24:00 WIB — Rawan Bablas)'
+        : (r.session_label || '');
+
+  const plainCheckLabel = (c, passed = true) => {
+    switch (c.id) {
+      case 'dislocation_1h_ema20':
+        return passed
+          ? `Harga sudah jatuh cukup jauh di bawah harga wajarnya (${fmtSigned(m.stretch_1h_ema20_pct, '%', 2)})`
+          : `harga belum jatuh cukup jauh di bawah ${fmtUsd(rd.long_trigger_zone_usd)}`;
+      case 'rsi15_climax':
+        return passed
+          ? 'Penjual sudah kehabisan tenaga setelah membanting harga 90 menit terakhir'
+          : 'penjual belum benar-benar kehabisan tenaga';
+      case 'spot_delta_vol_climax':
+        return passed
+          ? `Panik jualan besar-besaran sudah memuncak (volume ${m.max_vol_ratio_90m}x lipat normal)`
+          : 'belum muncul puncak panik jualan besar';
+      case 'anti_crowded_long_funding':
+        return passed
+          ? 'Aman, tidak terlalu banyak orang yang menumpuk taruhan naik pakai utang'
+          : 'masih terlalu ramai orang taruhan naik pakai utang';
+      case 'us_coinbase_insolvency_guard':
+        return passed
+          ? 'Investor besar Amerika aman (tidak sedang panik buang barang)'
+          : 'investor besar Amerika masih jualan deras';
+      case 'sniper_15m_absorption_turn':
+        return passed
+          ? 'Pembeli tunai mulai melawan balik & harga 15 menit sudah berbalik naik'
+          : 'tunggu pembeli tunai masuk & harga 15 menit berbalik naik';
+      case 'htf_4h_supertrend_down':
+        return passed
+          ? 'Arah tren besar 4 jam memang sedang turun'
+          : 'arah tren besar 4 jam masih naik (dilarang lawan arus)';
+      case 'overextended_offshore_rally':
+        return passed
+          ? `Harga sudah naik kejauhan (${fmtSigned(m.ret_24h_pct, '%', 2)} sehari) dan mulai kehabisan napas`
+          : 'kenaikan harga belum terlalu jauh/kecapekan';
+      case 'us_coinbase_selling':
+        return passed
+          ? 'Investor besar Amerika aktif jualan di harga atas'
+          : 'investor besar Amerika tidak sedang jualan';
+      case 'anti_short_squeeze_guard':
+        return passed
+          ? 'Aman dari jebakan sapu naik (yang pasang Short tidak kepenuhan)'
+          : 'terlalu banyak orang pasang Short (bahaya disapu naik)';
+      case 'lower_high_15m':
+        return passed
+          ? 'Harga gagal menembus pucuk sebelumnya (mulai melemah)'
+          : 'harga masih terus mencetak pucuk baru';
+      case 'sniper_15m_ema20_breakdown':
+        return passed
+          ? 'Harga 15 menit resmi patah turun disertai aksi jual tunai'
+          : 'tunggu harga 15 menit patah turun disertai aksi jual';
+      case 'session_liquidity_guard':
+        return passed
+          ? `Jam pasar sedang kondusif (${plainSession})`
+          : 'sedang jam buka pasar Eropa/Amerika yang rawan bablas';
+      default:
+        return c.label;
+    }
+  };
+
   if (tp) {
     const isLong = tp.direction === 'LONG';
     const icon = isLong ? '🟢⚡' : '🔴⚡';
     const sideBadge = isLong ? 'SINYAL SCALP A+ LONG (15m)' : 'SINYAL SCALP A+ SHORT (15m)';
     const activeChecks = (isLong ? rd.long_checks : rd.short_checks).filter(c => c.ok);
     const maxGates = isLong ? rd.long_max : rd.short_max;
+    const simpleStrategy = isLong
+      ? 'Pantulan Cepat Habis Panik Jual'
+      : 'Balik Turun Habis Lonjakan Tanpa Pembeli Amerika';
 
     return [
       `<b>${icon} ${sideBadge} — ${fmtUsd(ev.live_spot_usd)}</b>`,
-      `🕒 Close 15m: <code>${escHtml(toWibShort(ev.decision_timestamp_utc))}</code> • Playbook: <b>${escHtml(tp.playbook_title)}</b>`,
+      `🕒 Jam Sinyal: <code>${escHtml(toWibShort(ev.decision_timestamp_utc))}</code> • Strategi: <b>${simpleStrategy}</b>`,
       '',
-      `<b>🎯 Rencana Eksekusi Scalp (Net-of-Fee Validated):</b>`,
-      `• Arah &amp; Grade: <b>${isLong ? '🟢 LONG' : '🔴 SHORT'} (${escHtml(tp.grade)})</b>`,
-      `• Sesi Likuiditas: <b>${escHtml(tp.session_label || r.session_label || '')}</b>`,
-      `• Area Entry (Close 15m): <b>${fmtUsd(tp.entry_usd)}</b>`,
-      `• Stop-Loss Ketat: <b>${fmtUsd(tp.stop_loss_usd)} (${isLong ? '-' : '+'}${tp.stop_loss_pct}%)</b>`,
-      `• Take-Profit Utama: <b>${fmtUsd(tp.take_profit_usd)} (+${tp.take_profit_pct}%)</b> <i>(magnet 1H EMA20 ${fmtUsd(tp.magnet_1h_ema20_usd)})</i>`,
-      `• Exit Cepat (Mean-Rev): ${escHtml(tp.early_rsi_snap_exit)}`,
-      `• Batas Waktu Hold: <b>Maks ${tp.max_hold_hours} jam (${tp.max_hold_bars_15m} bar 15m)</b> • Net R:R: <b>${tp.net_rr}x</b> <i>(stlh fee ${tp.est_fee_rt_pct}%)</i>`,
+      `<b>🎯 Rencana Trading Cepat (15 Menit):</b>`,
+      `• Arah Posisi: <b>${isLong ? '🟢 BELI / LONG' : '🔴 JUAL / SHORT'} (Kualitas ${escHtml(tp.grade)})</b>`,
+      `• Jam Pasar: <b>${escHtml(plainSession)}</b>`,
+      `• Harga Masuk: sekitar <b>${fmtUsd(tp.entry_usd)}</b>`,
+      `• Batas Rugi Wajib (Stop-Loss): <b>${fmtUsd(tp.stop_loss_usd)} (${isLong ? '-' : '+'}${tp.stop_loss_pct}%)</b>`,
+      `• Target Ambil Untung (Take-Profit): <b>${fmtUsd(tp.take_profit_usd)} (+${tp.take_profit_pct}%)</b> <i>(area harga wajar ${fmtUsd(tp.magnet_1h_ema20_usd)})</i>`,
+      `• Aturan Bungkus Cepat: Kalau sudah untung minimal <b>+0,95%</b> dan laju 15 menit mulai mentok, langsung bungkus untungmu lebih awal.`,
+      `• Batas Waktu Pegang: <b>Maksimal ${tp.max_hold_hours} jam</b> — kalau lewat waktu itu belum kena target, tutup saja.`,
       '',
-      `<b>🔬 Konfirmasi Orderflow &amp; Sesi (${activeChecks.length}/${maxGates} Lulus):</b>`,
-      ...activeChecks.map(c => `• ✅ ${escHtml(c.label)}`),
+      `<b>✅ Kenapa Sinyal Ini Muncul? (${activeChecks.length}/${maxGates} Lulus):</b>`,
+      ...activeChecks.map(c => `• ✅ ${escHtml(plainCheckLabel(c, true))}`),
       '',
-      `<b>🛡️ Disiplin Risiko:</b>`,
-      escHtml(tp.invalidation_note),
+      `<b>🛡️ Aturan Wajib Biar Aman:</b>`,
+      isLong
+        ? `Kalau harga turun menyentuh <b>${fmtUsd(tp.stop_loss_usd)} (-${tp.stop_loss_pct}%)</b>, skenario pantulan batal — wajib langsung keluar dan jangan pernah menggeser batas rugi makin lebar.`
+        : `Kalau harga naik menembus <b>${fmtUsd(tp.stop_loss_usd)} (+${tp.stop_loss_pct}%)</b>, skenario turun batal — wajib langsung keluar dan jangan ditahan melawan arus.`,
       '',
-      `<i>BTC Scalp Engine v${ev.version} (15m + 1H/4H) • Edukasi, bukan nasihat keuangan.</i>`,
+      `<i>Bot Scalp Otomatis v${ev.version} • Edukasi, bukan nasihat keuangan.</i>`,
     ].join('\n');
   }
 
   // Status / Watch message (sent only on manual --force dispatch; silent on 24/7 cron!)
   const statusLbl = ev.signal === 'WATCH_LONG_BUILDING'
     ? (r.session_allowed === false
-        ? '🛡️ DISLOKASI LONG TERDETEKSI, DITAHAN PELINDUNG SESI LONDON/NY (08–17 UTC)'
-        : '🟡 SIAGA PANTAU LONG (Dislokasi Aktif, Tunggu Reclaim 15m)')
+        ? '🛡️ HARGA SUDAH MURAH BUAT PANTULAN, TAPI DITAHAN PELINDUNG SESI LONDON/NY (15:00–24:00 WIB Rawan Bablas)'
+        : '🟡 HAMPIR SIAP BELI CEPAT (Harga Sudah Jatuh Jauh, Tinggal Tunggu Pembeli Masuk di 15 Menit)')
     : ev.signal === 'WATCH_SHORT_BUILDING'
       ? (r.session_allowed === false
-          ? '🛡️ RELI MELAR TERDETEKSI, DITAHAN PELINDUNG SESI LONDON/NY (08–17 UTC)'
-          : '🟡 SIAGA PANTAU SHORT (Reli Melar di 4H Bear, Tunggu Patah EMA20 15m)')
-      : '⚪ BELUM ADA SETUP A+ (Sabar Tunggu Dislokasi ±2,45%)';
+          ? '🛡️ LONJAKAN MULAI KECAPEKAN, TAPI DITAHAN PELINDUNG SESI LONDON/NY (15:00–24:00 WIB Rawan Bablas)'
+          : '🟡 HAMPIR SIAP SHORT CEPAT (Lonjakan Mulai Kecapekan, Tinggal Tunggu Harga 15 Menit Patah Turun)')
+      : '⚪ BELUM ADA SETUP A+ (Harga Masih Normal, Sabar Tunggu Diskon/Lonjakan Tajam ±2,5%)';
 
-  const longWait = rd.long_checks.filter(c => !c.ok).slice(0, 2).map(c => escHtml(c.label)).join('; ');
-  const shortWait = rd.short_checks.filter(c => !c.ok).slice(0, 2).map(c => escHtml(c.label)).join('; ');
+  const longWait = rd.long_checks.filter(c => !c.ok).slice(0, 2).map(c => escHtml(plainCheckLabel(c, false))).join('; ');
+  const shortWait = rd.short_checks.filter(c => !c.ok).slice(0, 2).map(c => escHtml(plainCheckLabel(c, false))).join('; ');
+  const usFlowSimple = of.cb_prem_4h_bps == null
+    ? 'belum terbaca'
+    : of.cb_prem_4h_bps >= 1.5
+      ? 'sedang aktif belanja'
+      : of.cb_prem_4h_bps <= -2.5
+        ? 'sedang aktif jualan'
+        : 'masih santai / netral';
 
   return [
     `<b>⚡ RADAR SCALP BTC 15m${isManualForce ? ' (CEK MANUAL)' : ''} — ${fmtUsd(ev.live_spot_usd)}</b>`,
-    `🕒 Close 15m: <code>${escHtml(toWibShort(ev.decision_timestamp_utc))}</code>`,
+    `🕒 Update 15 Menit: <code>${escHtml(toWibShort(ev.decision_timestamp_utc))}</code>`,
     '',
-    `<b>🧭 Status Mesin Scalp (2 Arah Long/Short):</b>`,
-    `• Status: <b>${statusLbl}</b>`,
-    `• Sesi Likuiditas: <b>${escHtml(r.session_label || '')}</b>`,
-    `• Anchor Tren: 4H ST <b>${r.htf_4h_supertrend}</b> • 1H EMA20 <b>${fmtUsd(r.ema20_1h_usd)}</b> (${fmtSigned(m.stretch_1h_ema20_pct, '%', 2)}) • Rezim Makro <b>${r.macro_daily_regime === 'BULL_MACRO' ? 'BULL' : 'BEAR'}</b>`,
-    `• Orderflow: SpotΔ 15m <b>${fmtSigned(m.spot_delta_15m_z24h, 'σ', 2)}</b> (vol <b>${m.vol_ratio_15m_vs_24h}x</b>) • CB Prem 4H <b>${fmtSigned(of.cb_prem_4h_bps, ' bps', 1)}</b> • Funding <b>${of.fund_latest_8h_pct != null ? fmtSigned(of.fund_latest_8h_pct, '%', 4) : 'n/a'}</b>`,
+    `<b>🧭 Kondisi Pasar Buat Trading Cepat (15 Menit):</b>`,
+    `• Jawaban Mesin: <b>${statusLbl}</b>`,
+    `• Jam Pasar: <b>${escHtml(plainSession)}</b>`,
+    `• Arah Arus Besar: Tren 4 jam sedang <b>${r.htf_4h_supertrend === 'UP' ? 'NAIK' : 'TURUN'}</b> • Harga wajar rata-rata 1 jam di <b>${fmtUsd(r.ema20_1h_usd)}</b>`,
+    `• Aktivitas Investor Besar Amerika: <b>${usFlowSimple}</b>`,
     '',
-    `<b>📊 Kesiapan Pemicu A+ Saat Ini:</b>`,
-    `• 🟢 <b>Kesiapan LONG (${rd.long_score}/${rd.long_max})</b> — Zona pemicu &lt;= <b>${fmtUsd(rd.long_trigger_zone_usd)}</b>${longWait ? `\n  <i>Kurang: ${longWait}</i>` : ''}`,
-    `• 🔴 <b>Kesiapan SHORT (${rd.short_score}/${rd.short_max})</b> — ${rd.short_trigger_zone_usd ? `Zona pemicu &gt;= <b>${fmtUsd(rd.short_trigger_zone_usd)}</b>` : '<b>Diblokir (4H Supertrend masih UP)</b>'}${shortWait ? `\n  <i>Kurang: ${shortWait}</i>` : ''}`,
+    `<b>📊 Seberapa Dekat ke Sinyal Masuk?</b>`,
+    `• 🟢 <b>Peluang Beli Cepat (${rd.long_score}/${rd.long_max} syarat)</b> — Baru mulai dipantau kalau harga turun ke bawah <b>${fmtUsd(rd.long_trigger_zone_usd)}</b>${longWait ? `\n  <i>Kurang: ${longWait}</i>` : ''}`,
+    `• 🔴 <b>Peluang Short Cepat (${rd.short_score}/${rd.short_max} syarat)</b> — ${rd.short_trigger_zone_usd ? `Baru mulai dipantau kalau harga loncat ke atas <b>${fmtUsd(rd.short_trigger_zone_usd)}</b>` : '<b>Dikunci (tren 4 jam masih naik, dilarang lawan arus)</b>'}${shortWait ? `\n  <i>Kurang: ${shortWait}</i>` : ''}`,
     '',
-    `<i>Bot otomatis 24/7 hening saat netral &amp; hanya bunyi saat skor mencapai ${rd.long_max}/${rd.long_max} (A+). Scalp Engine v${ev.version}.</i>`,
+    `<i>Catatan: Bot 24/7 sengaja diam saat kondisi biasa &amp; baru bunyi kalau ${rd.long_max}/${rd.long_max} syarat terpenuhi penuh. Scalp Engine v${ev.version}.</i>`,
   ].join('\n');
 }
 

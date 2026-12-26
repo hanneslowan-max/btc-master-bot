@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.23.0 (Adaptive Swing, Bart, Weekly Open, W2 Sweep, Spot Buying, Short-Reload, Expiry Pin, Trapped Late-Shorts/Longs & 9-Venue Funding Breadth/Contagion)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.24.0 (Simplified ELI15 Telegram Copy + 25-Trigger Multi-Venue Orderflow Suite)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.23.0';
+export const LTF_ALERT_VERSION = '1.24.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -2903,109 +2903,130 @@ function nearestSupportHint(px, h1StLine = null) {
 
 function summarizeEventsPlain(alerts, top = null) {
   if (!alerts.length) {
-    return 'Belum ada perubahan besar atau pemicu baru pada penutupan jam ini.';
+    return 'Belum ada kejadian besar yang baru dalam 1 jam terakhir — pasar masih bergerak tenang.';
   }
   const sentences = [];
   const keys = new Set(alerts.map(a => a.key));
 
-  // 1. Validated 4H Main Core Signal (Highest Priority)
+  // 1. Tren Besar 4H
   if (keys.has('E1B_4H_ENTRY_LONG')) {
-    sentences.push('Sinyal utama tren besar 4H resmi menyala HIJAU — tren naik sudah terkonfirmasi rapi.');
+    sentences.push('Lampu hijau tren besar resmi menyala — arah utama Bitcoin sudah berbalik naik.');
   } else if (keys.has('E1B_4H_EXIT_CASH')) {
-    sentences.push('Sinyal utama tren besar 4H resmi keluar balik ke CASH — struktur naik sudah patah.');
+    sentences.push('Tren naik utama baru saja patah — mesin menyarankan amankan uang ke Cash dulu.');
   }
 
-  // 2. Early Risk Protection Warning while 4H Core is active
   if (keys.has('RISK_SHIELD_WARNING')) {
-    sentences.push('Peringatan dini pelindung risiko menyala — tren besar 4H masih hijau, tetapi gerak jangka pendek mulai patah lebih dulu.');
+    sentences.push('Alarm pengaman dini berbunyi: tren besar memang masih naik, tapi tenaga jangka pendeknya mulai retak duluan.');
   }
 
-  // 2a. Validated Adaptive Dual-Regime Bull/Bear Swing-Trade Bottom (8H) & Early Top (12H) Signals
+  // 2. Sinyal Beli Simpan (Swing Bottom 8H) & Atap 12H
   if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
     const a = alerts.find(x => x.key === 'BOTTOM_INSTITUTIONAL_CONFIRMED');
     const bearTitle = a?.title?.includes('BEAR SWING');
     sentences.push(bearTitle
-      ? 'BEAR SWING BOTTOM 8H (Wave-2 Spring & Institusi) terkonfirmasi untuk pantulan taktis 7–14 hari — sapuan stop-hunt Wave-2 sudah menahan Higher-Low 4H, reclaim 4H EMA12, funding negatif bersih, dan pembeli AS masuk.'
-      : 'BULL SWING BOTTOM 8H AKUMULASI INSTITUSI terkonfirmasi (horizon 14–30 hari) — koreksi swing di zona nilai bawah 21D sudah menahan Higher-Low 4H, funding negatif bersih, arus spot positif, dan pembeli AS (Coinbase) masuk.');
+      ? 'Sinyal BELI PANTULAN (tahan 1–2 minggu di musim turun) resmi menyala — harga sudah selesai menguji lantai bawah dan investor besar Amerika mulai ikut beli.'
+      : 'Sinyal BELI SIMPAN (tahan 2–4 minggu di musim naik) resmi menyala — harga diskon sudah ditadah oleh pembeli besar Amerika.');
   } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     const a = alerts.find(x => x.key === 'BOTTOM_PANIC_EXHAUSTED');
     const bearTitle = a?.title?.includes('BEAR SWING');
     sentences.push(bearTitle
-      ? 'BEAR SWING BOTTOM 8H (Wave-2 Wyckoff Spring) terkonfirmasi untuk pantulan taktis 7–14 hari — klimaks kapitulasi Bear & sapuan Wave-2 sudah terserap, jualan AS mereda, dan harga reclaim 4H EMA12.'
-      : 'BULL SWING BOTTOM 8H WYCKOFF / KAPITULASI SELESAI terkonfirmasi (horizon 14–30 hari) — klimaks kapitulasi spot 5 hari sudah terserap, Higher-Low 4H & pemulihan RSI terkunci, tekanan jual AS mereda, dan arus spot berbalik positif.');
+      ? 'Sinyal BELI PANTULAN (1–2 minggu) menyala — aksi jual panik sudah habis diserap pembeli dan harga mulai memantul dari lantai.'
+      : 'Sinyal BELI SIMPAN (2–4 minggu) menyala — buangan panik beberapa hari terakhir sudah selesai diserap pembeli.');
   }
   const isHtfTop = top?.htf_top_context === 'HTF_TOP_ZONE';
   if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
     sentences.push(isHtfTop
-      ? 'Peringatan DINI PUNCAK 12H di Zona Puncak 60 Hari HTF [1-Siklus 2023+] — perp offshore bertahan di premium sementara pembeli AS (Coinbase) tidak ikut / melepas barang (lebih awal sebelum HTF Top Radar MERAH).'
-      : 'Peringatan ATAP PANTULAN LOKAL 12H (bukan puncak siklus — di luar zona puncak 60 hari HTF): perp offshore memanas sementara pembeli AS (Coinbase) tidak ikut mengejar.');
+      ? 'Lampu kuning di pucuk tinggi: trader spekulasi masih nafsu beli naik, padahal investor besar Amerika (Coinbase) justru diam-diam jualan.'
+      : 'Harga mulai mentok di atap pantulan: trader spekulasi terlalu panas mengejar naik, tapi investor besar Amerika tidak ikut beli.');
   }
 
-  // 2b. Closed-Bar Scale-Invariant Pump Detection
+  // 3. Radar Jebakan Trader Nyangkut, Penularan Funding & Serapan Spot
+  if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
+    sentences.push('Banyak trader yang telat pasang taruhan turun (Short) di harga bawah dan sekarang terjebak rugi — rawan ditarik naik cepat buat menyapu mereka.');
+  }
+  if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
+    sentences.push('Banyak trader yang telat ikut beli (Long) di pucuk dan sekarang nyangkut rugi sementara Amerika jualan — rawan dibanting turun buat membilas mereka.');
+  }
+  if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
+    sentences.push('Mayoritas bursa sekarang terlalu ramai taruhan turun (Short), tapi investor besar Amerika justru berbalik belanja tunai — siap-siap pantulan kejutan ke atas!');
+  }
+  if (keys.has('POST_SQUEEZE_SHORTS_FLUSHED_FADE')) {
+    sentences.push('Para pemasang taruhan turun (Short) sudah habis tersapu di atas, tapi investor Amerika tetap tidak mau beli dan harga mulai berbalik merah.');
+  } else if (keys.has('SHORT_RELOAD_SQUEEZE_SHIELD')) {
+    sentences.push('Harga sedang naik tapi justru makin banyak orang nekat pasang taruhan turun (Short) — biasanya bandar akan menarik harga naik lagi buat menyapu mereka dulu.');
+  }
+  if (keys.has('SPOT_BUYING_CONFIRMED_1H')) {
+    sentences.push('Pembeli uang tunai beneran (Spot, bukan sekadar utang/leverage) baru saja masuk cukup besar dalam 1 jam terakhir.');
+  }
+  if (keys.has('INTRA_RANGE_W2_HL_SWEEP')) {
+    sentences.push('Harga barusan menyapu batas rugi trader di bawah lalu langsung ditadah naik lagi oleh pembeli tunai.');
+  }
+  if (keys.has('WEEKLY_OPEN_FAKEOUT_SHORT')) {
+    sentences.push('Lonjakan awal minggu di atas harga pembukaan Senin ditolak oleh jualan investor Amerika — rawan tertarik balik turun ke harga buka Senin.');
+  }
+  if (keys.has('BEAR_PUMP_BART_WARNING')) {
+    sentences.push('Lonjakan tajam di musim turun barusan ditolak oleh investor Amerika — secara sejarah pola seperti ini selalu turun balik ke titik awal sebelum lonjakan.');
+  }
+
+  // 4. Pump & Cuci Posisi Utang (Leverage)
   if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
-    sentences.push('Close candle 1H mengonfirmasi PUMP KUAT lintas bursa selaras tren 4H BULL — breakout 24 jam didukung lonjakan volume spot terkalibrasi dan pembeli AS.');
+    sentences.push('Harga baru saja menembus atap 24 jam dengan dorongan pembeli tunai besar dan dukungan investor Amerika.');
   } else if (keys.has('PUMP_SIGNAL_EARLY')) {
     const a = alerts.find(x => x.key === 'PUMP_SIGNAL_EARLY');
     const isBearBounce = a?.title?.includes('4H BEAR');
     sentences.push(isBearBounce
-      ? 'Muncul pantulan kuat close 1H di tengah tren besar 4H BEAR — aliran beli jangka pendek masuk, namun tetap waspada jebakan pantulan (short squeeze).'
-      : 'Muncul tanda awal pump pada penutupan 1H — harga mulai breakout disertai lonjakan beli, pantau kelanjutan dukungan pembeli besar.');
+      ? 'Ada lonjakan beli 1 jam yang cukup kencang, tapi ingat tren besarnya masih musim turun (hati-hati pantulan jebakan).'
+      : 'Mulai muncul dorongan beli kencang dalam 1 jam terakhir yang mencoba menembus atap terdekat.');
   }
 
-  // 3. Multi-Exchange Long & Short Washout
   if (keys.has('LONG_WASHOUT_COMPLETE')) {
-    const a = alerts.find(x => x.key === 'LONG_WASHOUT_COMPLETE');
-    const m = a.title.match(/\((\d+\/\d+)/);
-    sentences.push(`Bahan bakar cuci long sudah SELESAI${m ? ` (${m[1]} tanda lintas bursa terpenuhi)` : ''} dan candle 1H sudah menahan cetak Higher-Low hijau.`);
+    sentences.push('Orang-orang yang beli pakai utang (leverage) sudah selesai tercuci bersih dan harga 1 jam terakhir mulai berhenti turun.');
   } else if (keys.has('LONG_WASHOUT_EARLY')) {
     const a = alerts.find(x => x.key === 'LONG_WASHOUT_EARLY');
     const waitTurn = a?.title?.includes('TUNGGU CANDLE 1H');
     sentences.push(waitTurn
-      ? 'Leverage long lintas bursa sudah tercuci bersih, TETAPI candle 1H belum cetak Higher-Low hijau — tunggu harga berhenti turun dulu agar tidak tangkap pisau jatuh.'
-      : 'Cuci long mulai memasuki tahap awal bersih (3/6 tanda), tapi belum penuh.');
+      ? 'Posisi beli pakai utang sudah banyak terbuang, TAPI harga masih meluncur turun — tunggu sampai benar-benar berhenti turun dulu.'
+      : 'Orang-orang yang beli pakai utang (leverage) baru bersih separuh (3 dari 6 tanda), belum bersih total.');
   }
 
   if (keys.has('SHORT_WASHOUT_COMPLETE')) {
-    const a = alerts.find(x => x.key === 'SHORT_WASHOUT_COMPLETE');
-    const m = a.title.match(/\((\d+\/\d+)/);
-    sentences.push(`Bahan bakar cuci short sudah SELESAI${m ? ` (${m[1]} tanda lintas bursa terpenuhi)` : ''} — pantulan naik sudah menghabiskan posisi short.`);
+    sentences.push('Orang-orang yang taruhan turun (Short) sudah habis tersapu — bensin pendorong kenaikan mulai habis.');
   } else if (keys.has('SHORT_WASHOUT_EARLY')) {
-    sentences.push('Cuci short mulai mendekati habis (3/6 tanda) — pantulan mulai kehilangan tenaga.');
+    sentences.push('Para pemasang Short sudah lumayan banyak yang tersapu — tenaga kenaikan mulai melemah.');
   } else if (keys.has('SHORT_SQUEEZE_BUILDING')) {
-    sentences.push('Posisi short lintas bursa mulai terlalu padat dan mulai terlihat serapan beli — rawan cuci short (pantulan naik cepat).');
+    sentences.push('Yang taruhan harga turun (Short) lagi kepenuhan di banyak bursa — hati-hati harga bisa ditarik naik mendadak.');
   }
 
-  // 4. Volatility Squeeze Coil & 48H Overextended Stretch
+  // 5. Gerak Menyempit & Terlalu Melar
   if (keys.has('EXTREME_SQUEEZE_COIL')) {
-    sentences.push('Pergerakan harga sedang sangat sempit dan tenang — biasanya tanda akan ada ledakan gerak tajam dalam 1–3 jam ke depan.');
+    sentences.push('Gerak harga lagi sempit banget kayak per yang ditekan — biasanya sebentar lagi bakal meledak kencang ke salah satu arah.');
   }
   if (keys.has('OVEREXTENDED_48H_DROP')) {
-    sentences.push('Penurunan dalam 2 hari terakhir sudah terlalu melar melewati batas wajar dan candle 1H mulai berbalik mencetak Higher-Low hijau.');
+    sentences.push('Harga sudah jatuh terlalu dalam dalam 2 hari terakhir dan mulai mencoba menahan pijakan.');
   } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
-    sentences.push('Kenaikan dalam 2 hari terakhir sudah terlalu melar dan panas melewati batas wajar.');
+    sentences.push('Harga sudah naik terlalu kencang dalam 2 hari terakhir, rawan istirahat/turun sebentar.');
   }
 
-  // 5. Trend Flips (avoid repeating when main 4H core signal already stated it)
+  // 6. Perubahan Arah Tren & Sentuhan Level
   if (keys.has('H4_ST_FLIP_DOWN') && !keys.has('E1B_4H_EXIT_CASH')) {
-    sentences.push('Tren besar 4H resmi berbalik turun.');
+    sentences.push('Arah tren menengah (4 jam) resmi patah dan berbalik turun.');
   } else if (keys.has('H4_ST_FLIP_UP') && !keys.has('E1B_4H_ENTRY_LONG')) {
-    sentences.push('Tren besar 4H resmi berbalik naik.');
+    sentences.push('Arah tren menengah (4 jam) resmi berbalik naik.');
   } else if (keys.has('H1_ST_FLIP_DOWN') && !keys.has('RISK_SHIELD_WARNING')) {
-    sentences.push('Arah jangka pendek 1H kembali patah ke bawah.');
+    sentences.push('Garis penahan jangka pendek (1 jam) baru saja jebol ke bawah.');
   } else if (keys.has('H1_ST_FLIP_UP')) {
-    sentences.push('Arah jangka pendek 1H mulai mencoba memantul naik.');
+    sentences.push('Arah jangka pendek (1 jam) mulai mencoba memantul naik.');
   }
 
   if (keys.has('SUPPORT_455K_BOUNCE_SIGNAL') && !keys.has('PUMP_SIGNAL_CONFIRMED') && !keys.has('PUMP_SIGNAL_EARLY')) {
-    sentences.push('Muncul konfirmasi pantulan Higher-Low 1H disertai serapan spot positif di area support struktural terdekat.');
+    sentences.push('Harga berhasil memantul dari lantai penahan terdekat disertai masuknya pembeli tunai.');
   }
   if (keys.has('H1_SPIKE_BEAR_FLUSH')) {
-    sentences.push('Barusan terjadi bantingan turun yang cukup tajam dalam 1 jam terakhir.');
+    sentences.push('Barusan terjadi bantingan turun yang tajam dalam 1 jam terakhir.');
   } else if (keys.has('H1_SPIKE_BULL_IMPULSE')) {
-    sentences.push('Barusan ada tarikan naik yang cepat dalam 1 jam terakhir.');
+    sentences.push('Barusan terjadi tarikan naik yang cepat dalam 1 jam terakhir.');
   }
 
-  // Collapse level breaks/wicks into at most 1 concise sentence (most extreme level)
   const dnBreaks = alerts.filter(a => a.key.startsWith('LVL_DN_'));
   const upBreaks = alerts.filter(a => a.key.startsWith('LVL_UP_'));
   const wicks = alerts.filter(a => a.key.startsWith('WICK_'));
@@ -3014,34 +3035,34 @@ function summarizeEventsPlain(alerts, top = null) {
     return m ? m[0].slice(1, -1) : a.title.replace(/^[^\s]+\s+[^:]+:\s*/, '');
   };
   if (dnBreaks.length) {
-    sentences.push(`Harga baru saja jebol ke bawah ${pickLevelName(dnBreaks[0])}.`);
+    sentences.push(`Harga baru saja jebol ke bawah batas ${pickLevelName(dnBreaks[0])}.`);
   } else if (upBreaks.length) {
-    sentences.push(`Harga berhasil tembus ke atas ${pickLevelName(upBreaks[upBreaks.length - 1])}.`);
+    sentences.push(`Harga berhasil menembus ke atas batas ${pickLevelName(upBreaks[upBreaks.length - 1])}.`);
   } else if (wicks.length) {
-    sentences.push(`Harga sempat menyentuh area penting ${pickLevelName(wicks[0])}.`);
+    sentences.push(`Harga barusan nyundul area keramat ${pickLevelName(wicks[0])}, tapi belum tembus penuh.`);
   }
 
   if (keys.has('DONCHIAN_24H_BREAKDOWN') && !dnBreaks.length) {
-    sentences.push('Harga mencetak titik terendah baru dalam 24 jam terakhir.');
+    sentences.push('Harga mencetak rekor terendah baru dalam 24 jam terakhir.');
   } else if (keys.has('DONCHIAN_24H_BREAKOUT') && !upBreaks.length) {
-    sentences.push('Harga menembus titik tertinggi 24 jam terakhir.');
+    sentences.push('Harga menembus rekor tertinggi 24 jam terakhir.');
   }
 
   if (keys.has('MICRO_WHALE_FLIP_LONG')) {
-    sentences.push('Whale futures mulai berbalik dari posisi short ke net long.');
+    sentences.push('Pemain bermodal besar (Whale) mulai pindah haluan dari taruhan turun ke posisi beli.');
   }
   if (keys.has('MICRO_CB_PREM_GREEN')) {
-    sentences.push('Pembeli spot dari AS (Coinbase) mulai berbalik aktif membeli.');
+    sentences.push('Investor besar Amerika (Coinbase) mulai aktif belanja Bitcoin lagi.');
   }
   if (keys.has('MICRO_FUNDING_NEG_EXTREME') && !keys.has('SHORT_SQUEEZE_BUILDING')) {
-    sentences.push('Posisi short mulai terlalu padat, rawan pantulan tiba-tiba.');
+    sentences.push('Terlalu banyak orang taruhan harga turun, hati-hati rawan ditarik memantul tiba-tiba.');
   } else if (keys.has('MICRO_FUNDING_POS_EXTREME')) {
-    sentences.push('Posisi long leverage terlalu panas, rawan dibanting lagi.');
+    sentences.push('Terlalu banyak orang beli pakai utang dengan bunga mahal, rawan dibanting turun.');
   }
   if (keys.has('MICRO_DERIBIT_SKEW_PANIC')) {
-    sentences.push('Institusi di pasar opsi makin panik membeli proteksi turun.');
+    sentences.push('Pemain besar lagi ramai-ramai beli "asuransi" takut harga jatuh.');
   } else if (keys.has('MICRO_DERIBIT_SKEW_UNWIND')) {
-    sentences.push('Kepanikan proteksi turun di pasar opsi mulai mereda.');
+    sentences.push('Ketakutan pemain besar akan kejatuhan harga mulai mereda.');
   }
 
   return sentences.slice(0, 3).join(' ');
@@ -3060,59 +3081,55 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   const sp = bt?.swing_plan || null;
   const isBearSwing = bt?.swing_engine_mode === 'BEAR_SWING_MODE';
 
-  // 1. Headline tone (priority-ordered)
+  // 1. Judul Utama (jelas & langsung kebayang)
   let badge = '📋 CEK KONDISI BTC';
   if (keys.has('E1B_4H_ENTRY_LONG')) {
-    badge = '🚀 LAMPU HIJAU TREN BESAR BTC';
+    badge = '🚀 LAMPU HIJAU TREN NAIK BTC';
   } else if (keys.has('E1B_4H_EXIT_CASH')) {
-    badge = '🛑 KELUAR KE CASH BTC';
+    badge = '🛑 TREN PATAH — AMANKAN KE CASH';
   } else if (keys.has('RISK_SHIELD_WARNING')) {
-    badge = '🛡️ PERINGATAN PROTEKSI BTC';
-  } else if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
-    badge = isBearSwing ? '🐻🟢 BEAR SWING BOTTOM 8H INSTITUSI BTC' : '🟢 BULL SWING BOTTOM 8H INSTITUSI BTC';
-  } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    badge = isBearSwing ? '🐻🟢 BEAR SWING BOTTOM 8H — WAVE-2 SPRING BTC' : '🟢 BULL SWING BOTTOM 8H KAPITULASI — SIAP SWING BTC';
+    badge = '🛡️ ALARM PENGAMAN DINI BTC';
+  } else if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || keys.has('BOTTOM_PANIC_EXHAUSTED')) {
+    badge = isBearSwing ? '🐻🟢 WAKTUNYA BELI PANTULAN 1–2 MINGGU' : '🟢 WAKTUNYA BELI SIMPAN 2–4 MINGGU';
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    badge = isHtfTop ? '🟡 WASPADA PUNCAK DINI 12H BTC' : '⚠️ ATAP PANTULAN LOKAL 12H BTC';
+    badge = isHtfTop ? '🟡 AWAS HARGA MULAI DI PUCUK TINGGI' : '⚠️ AWAS MENTOK ATAP PANTULAN';
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
-    badge = '🚀 TANDA PUMP KUAT BTC';
-  } else if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL')) {
-    badge = '✅ SINYAL PENTING BTC';
-  } else if (keys.has('POST_SQUEEZE_SHORTS_FLUSHED_FADE')) {
-    badge = '🔴⚡ CUCI SHORT SELESAI & RELI BEAR PATAH 1H BTC';
-  } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
-    badge = '🚨🛡️ LATE SHORTS TERJEBAK DI LANTAI — EXIT SHORT DI BE BTC';
-  } else if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
-    badge = '🚨🩸 LATE LONGS TERJEBAK DI PUCUK — EXIT LONG DI BE BTC';
+    badge = '🚀 DORONGAN NAIK KUAT BTC';
   } else if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
-    badge = '🚨🔥 PENULARAN FUNDING NEGATIF MAYORITAS + RECLAIM SPOT AS BTC';
-  } else if (keys.has('SHORT_WASHOUT_COMPLETE')) {
-    badge = '⚠️ WASPADA ATAP BTC';
+    badge = '🚨🔥 SHORT KEPENUHAN + AMERIKA BELI — TUTUP SHORT!';
+  } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
+    badge = '🚨🛡️ BANYAK SHORT NYANGKUT DI BAWAH — AMANKAN KE MODAL!';
+  } else if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
+    badge = '🚨🩸 BANYAK LONG NYANGKUT DI PUCUK — AWAS DIBILAS TURUN!';
+  } else if (keys.has('POST_SQUEEZE_SHORTS_FLUSHED_FADE')) {
+    badge = '🔴⚡ BENSIN NAIK HABIS & PANTULAN MULAI PATAH';
+  } else if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL') || keys.has('SPOT_BUYING_CONFIRMED_1H') || keys.has('INTRA_RANGE_W2_HL_SWEEP')) {
+    badge = '✅ SINYAL PENTING PEMBELI MASUK';
+  } else if (keys.has('SHORT_WASHOUT_COMPLETE') || keys.has('WEEKLY_OPEN_FAKEOUT_SHORT') || keys.has('BEAR_PUMP_BART_WARNING')) {
+    badge = '⚠️ AWAS HARGA MENTOK ATAP';
   } else if (keys.has('SHORT_RELOAD_SQUEEZE_SHIELD') || keys.has('SHORT_SQUEEZE_BUILDING')) {
-    badge = '🛡️🔥 WASPADA SHORT-RELOAD SQUEEZE BTC';
+    badge = '🛡️🔥 JANGAN SHORT DULU — RAWAN DITARIK NAIK';
   } else if (keys.has('DERIBIT_MAJOR_EXPIRY_PIN_24H')) {
-    badge = '📌⏳ JENDELA GAMMA-PIN MEGA EXPIRY DERIBIT';
+    badge = '📌⏳ HARI JATUH TEMPO TARUHAN OPSI BESAR';
   } else if (keys.has('PUMP_SIGNAL_EARLY')) {
-    badge = h4.regime_4h === 'BEAR' ? '⚡ PANTULAN 1H DI TREN BEAR BTC' : '⚡ TANDA AWAL PUMP BTC';
+    badge = h4.regime_4h === 'BEAR' ? '⚡ PANTULAN SEMENTARA DI MUSIM TURUN' : '⚡ TANDA AWAL HARGA MAU NAIK';
   } else if (keys.has('LONG_WASHOUT_EARLY') || keys.has('SHORT_WASHOUT_EARLY') || keys.has('MICRO_WHALE_FLIP_LONG') || keys.has('MICRO_CB_PREM_GREEN')) {
-    badge = '🟡 PANTAU KETAT BTC';
+    badge = '🟡 PANTAU SANTAI BTC';
   } else if (keys.has('EXTREME_SQUEEZE_COIL')) {
-    badge = '💣 PASAR SIAP MELEDAK BTC';
+    badge = '💣 HARGA SIAP MELEDAK ARAH';
   } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
-    badge = '📏 KENAIKAN TERLALU MELAR BTC';
+    badge = '📏 NAIK KECEPATAN — RAWAN TURUN NAPAS';
   } else if (keys.has('OVEREXTENDED_48H_DROP')) {
-    badge = '📏 PENURUNAN TERLALU MELAR BTC';
+    badge = '📏 TURUN KEDALAMAN — RAWAN MEMANTUL';
   } else if (alerts.length > 0) {
-    badge = '🚨 UPDATE BTC';
+    badge = '🚨 INFO HARGA BTC';
   }
 
-  // 2. What happened
+  // 2. Apa yang barusan terjadi
   const happened = summarizeEventsPlain(alerts, tp);
 
-  // 3. Plain-language microstructure bullets (3 short points, zero jargon overload)
+  // 3. Isi perut pasar (3 kalimat super simpel, nol istilah membingungkan)
   const reads = [];
-
-  // Point A: Washout / Retail vs Whale
   const retailHeavy = micro.okx_ls_1h != null && micro.okx_ls_1h > 1.85;
   const whaleShort = (micro.okx_top_pos_ls_1h != null && micro.okx_top_pos_ls_1h < 0.96)
     || (micro.gate_top_pos_ls_1h != null && micro.gate_top_pos_ls_1h < 0.97);
@@ -3120,175 +3137,118 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     && (micro.gate_top_pos_ls_1h == null || micro.gate_top_pos_ls_1h >= 1.0);
   const washRelevant = h4.regime_4h === 'BEAR' || keys.has('LONG_WASHOUT_COMPLETE') || keys.has('LONG_WASHOUT_EARLY');
 
-  const htfTopZoneDesc = tp?.htf_60d_high_usd
-    ? ` (${fmtSigned(tp.htf_dist_60d_high_pct, '%', 1)} dari puncak 60 hari ${fmtUsd(tp.htf_60d_high_usd)})`
-    : '';
-  if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED')) {
+  if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     reads.push(isBearSwing
-      ? `<b>Mode BEAR SWING Aktif (Wave-2 Spring + Institusi, close 8H)</b> — sapuan stop-hunt Wave-2 di zona diskon Bear menahan Higher-Low 4H, harga reclaim 4H EMA12, funding negatif bersih, dan pembeli AS masuk.`
-      : `<b>Mode BULL SWING Aktif (Akumulasi Institusi, close 8H)</b> — koreksi di zona nilai bawah 21D menahan Higher-Low 4H, funding perp 32H negatif bersih, arus spot 8H positif, dan pembeli AS masuk.`);
-  } else if (keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    reads.push(isBearSwing
-      ? `<b>Mode BEAR SWING Aktif (Wave-2 Wyckoff Spring, close 8H)</b> — klimaks kapitulasi Bear 21D &amp; sapuan Wave-2 sudah terserap dengan divergensi RSI positif, jualan institusi AS mereda, serta harga reclaim 4H EMA12.`
-      : `<b>Mode BULL SWING Aktif (Wyckoff / Kapitulasi Klimaks, close 8H)</b> — buangan panik spot 5 hari (z30D &lt;= -2,3 + lonjakan volume) sudah terserap, Higher-Low 4H &amp; rebound RSI terkunci, serta arus spot 8H positif.`);
+      ? `<b>Peluang pantulan di musim turun sudah matang</b> — penjual panik sudah habis dan pembeli besar Amerika mulai menadah di bawah.`
+      : `<b>Peluang beli di musim naik sudah matang</b> — orang yang beli pakai utang sudah bersih dan investor Amerika mulai belanja lagi.`);
   } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    reads.push(isHtfTop
-      ? `<b>Lapis 1: Waspada Puncak Dini 12H di Zona Puncak HTF [1-Siklus 2023+]</b>${htfTopZoneDesc} — perp offshore bertahan di premium sementara pembeli AS (Coinbase) tidak ikut / mulai melepas barang.`
-      : `<b>Atap Pantulan Lokal 12H (bukan puncak siklus besar)</b>${htfTopZoneDesc} — perp offshore memanas mengejar naik sementara pembeli AS (Coinbase) tidak ikut.`);
+    reads.push(`<b>Kenaikan mulai tidak sehat</b> — yang ngejar naik cuma spekulan utang, sedangkan investor besar Amerika tidak ikut beli.`);
   } else if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
-    reads.push(`Cuci short sudah <b>SELESAI (${sw.score}/6 tanda)</b> — posisi short sudah banyak terlikuidasi, ritel balik FOMO long, sementara whale tetap menahan di posisi short.`);
+    reads.push(`Orang yang taruhan turun (Short) sudah <b>habis tersapu (${sw.score}/6 tanda)</b> — trader kecil mulai ikut-ikutan beli di pucuk, padahal bandar besar tetap pasang posisi turun.`);
   } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
-    reads.push(`Posisi short terlalu padat lintas bursa (funding negatif serempak) dan mulai terlihat serapan beli — <b>rawan tarikan cuci short mendadak</b>.`);
+    reads.push(`Terlalu banyak orang taruhan harga turun di berbagai bursa — <b>hati-hati bandar suka narik harga naik mendadak buat menyapu mereka</b>.`);
   } else if (washRelevant && wash.status === 'COMPLETE') {
-    reads.push(`Cuci long sudah <b>SELESAI (${wash.score}/6 tanda) &amp; candle 1H menahan Higher-Low hijau</b> — posisi long ritel sudah banyak tercuci dan tekanan paksa jual mereda.`);
+    reads.push(`Orang yang beli pakai utang (leverage) sudah <b>bersih tercuci (${wash.score}/6 tanda)</b> dan harga 1 jam terakhir mulai kuat menahan di bawah.`);
   } else if (washRelevant && wash.status === 'EARLY') {
     reads.push(wash.waiting_price_turn
-      ? `Leverage long lintas bursa sudah <b>tercuci (${wash.score}/6 tanda)</b>, <b>TETAPI candle 1H belum cetak Higher-Low hijau</b> — harga masih rawan mencari dasar dulu.`
-      : `Cuci long <b>mulai bersih tahap awal (${wash.score}/6 tanda)</b> — sebagian leverage sudah terbuang, tapi belum bersih total.`);
+      ? `Posisi beli pakai utang sudah <b>banyak terbuang (${wash.score}/6 tanda)</b>, <b>TAPI harganya sendiri belum berhenti turun</b> — jangan buru-buru ditangkap.`
+      : `Orang yang beli pakai utang <b>baru bersih separuh (${wash.score}/6 tanda)</b> — kalau harga goyang, sisa mereka masih bisa ikut keseret turun.`);
   } else if (sw.status === 'EARLY') {
-    reads.push(`Cuci short <b>mulai mendekati habis (${sw.score}/6 tanda)</b> — tenaga pantulan mulai berkurang dan rawan tertahan di resisten.`);
+    reads.push(`Bensin kenaikan dari tersapunya pemasang Short <b>mulai menipis (${sw.score}/6 tanda)</b> — harga rawan ketahan di atap.`);
   } else if (!washRelevant) {
     if (whaleLong) {
-      reads.push(`Posisi pasar mendukung tren naik — whale berada di sisi beli dan posisi ritel masih cukup sehat.`);
+      reads.push(`Pemain bermodal besar (Whale) ada di kubu beli dan kondisi pasar masih sehat.`);
     } else if (whaleShort) {
-      reads.push(`Perlu hati-hati — di tengah tren naik, whale besar mulai banyak berjaga di posisi short.`);
+      reads.push(`Hati-hati — walau tren kelihatan naik, pemain bermodal besar mulai pasang kuda-kuda taruhan turun.`);
     } else if (retailHeavy) {
-      reads.push(`Ritel mulai ramai masuk long, sementara whale cenderung berhati-hati dan belum ikut mengejar.`);
+      reads.push(`Trader kecil lagi ramai-ramai beli pakai utang, sedangkan pemain besar memilih diam belum ikut mengejar.`);
     } else {
-      reads.push(`Posisi ritel dan whale terlihat relatif seimbang — belum ada kepanikan jual berlebih.`);
+      reads.push(`Posisi trader kecil dan pemain besar masih seimbang — belum ada kepanikan.`);
     }
   } else {
-    const ritelTxt = retailHeavy ? 'ritel masih banyak yang ngeyel serok long' : 'posisi ritel mulai berkurang tapi funding belum dingin';
-    const whaleTxt = whaleShort
-      ? 'whale besar masih dominan pegang short'
-      : whaleLong
-        ? 'whale mulai balik beli'
-        : 'whale masih cenderung berhati-hati';
-    reads.push(`Cuci long <b>BELUM selesai (${wash.score}/6 tanda)</b> — ${ritelTxt}, sementara ${whaleTxt}.`);
+    const ritelTxt = retailHeavy ? 'masih terlalu banyak trader kecil yang nekat beli pakai utang' : 'jumlah pembeli utang mulai turun tapi belum tuntas';
+    const whaleTxt = whaleShort ? 'pemain besar masih pegang taruhan turun' : whaleLong ? 'pemain besar mulai melirik beli' : 'pemain besar masih menunggu';
+    reads.push(`Pembersihan posisi utang <b>belum selesai (${wash.score}/6 tanda)</b> — ${ritelTxt}, sementara ${whaleTxt}.`);
   }
 
-  // Point B: US Spot + Taker/Options
-  let usTxt = 'Arus beli/jual dari AS cenderung netral';
+  // Point B: Amerika (Coinbase) & Arus Tunai
+  let usTxt = 'Investor besar Amerika (Coinbase) lagi netral/tenang';
   if (micro.cb_prem_bps != null) {
-    if (micro.cb_prem_bps <= -4.0) usTxt = 'Pembeli AS (Coinbase) masih jualan deras';
-    else if (micro.cb_prem_bps < -1.0) usTxt = 'Pembeli AS masih sedikit jualan (belum balik masuk)';
-    else if (micro.cb_prem_bps >= 2.0) usTxt = 'Pembeli spot dari AS mulai aktif masuk beli';
-    else usTxt = 'Jualan dari AS (Coinbase) mulai mereda';
+    if (micro.cb_prem_bps <= -4.0) usTxt = 'Investor besar Amerika (Coinbase) masih jualan deras';
+    else if (micro.cb_prem_bps < -1.0) usTxt = 'Investor Amerika masih cenderung jualan tipis (belum mau beli)';
+    else if (micro.cb_prem_bps >= 2.0) usTxt = 'Investor besar Amerika (Coinbase) mulai aktif belanja tunai';
+    else usTxt = 'Tekanan jual dari investor Amerika mulai berhenti';
   }
   const sellHeavy = (micro.okx_taker_1h_sell_m != null && micro.okx_taker_1h_buy_m != null && micro.okx_taker_1h_sell_m > micro.okx_taker_1h_buy_m * 1.15)
     || (micro.bin_spot_delta_1h_vol_ratio != null ? micro.bin_spot_delta_1h_vol_ratio <= -0.15 : (micro.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc < -100));
   const buyStrong = (micro.bin_spot_delta_1h_vol_ratio != null ? micro.bin_spot_delta_1h_vol_ratio >= 0.18 : (micro.binance_spot_delta_1h_btc != null && micro.binance_spot_delta_1h_btc >= 150))
     || (micro.okx_taker_1h_buy_m != null && micro.okx_taker_1h_sell_m != null && micro.okx_taker_1h_buy_m > micro.okx_taker_1h_sell_m * 1.2);
   const flowTxt = sellHeavy
-    ? 'dan tekanan jual 1 jam terakhir masih dominan'
+    ? 'dan dalam 1 jam terakhir penjual masih lebih galak dari pembeli'
     : buyStrong
-      ? 'dan mulai terlihat serapan beli close 1H yang nyata'
-      : (micro.deribit_otm_skew_pts != null && micro.deribit_otm_skew_pts >= 18)
-        ? 'serta pasar opsi masih siaga proteksi turun'
-        : 'dengan aliran transaksi yang relatif seimbang';
+      ? 'dan pembeli uang tunai (Spot) terlihat ramai masuk di jam terakhir'
+      : 'dan transaksi beli-jual di pasar global lagi cukup berimbang';
   reads.push(`${usTxt}, ${flowTxt}.`);
 
-  // Point C: Trend structure & bottoming stage (synced with dynamic S/R)
+  // Point C: Arah Jangka Pendek vs Tren Besar
   const allDown = h4.supertrend_dir === 'DOWN' && h1.supertrend_10_3_dir === 'DOWN' && m30.supertrend_10_3_dir === 'DOWN';
   const allUp = h4.supertrend_dir === 'UP' && h1.supertrend_10_3_dir === 'UP';
   const sr = computeSupportResistance({ eng, micro });
   const supHint = sr.support_hint || nearestSupportHint(livePx, h1.supertrend_line_usd);
-  if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || keys.has('BOTTOM_PANIC_EXHAUSTED')) {
-    reads.push(sp
-      ? (isBearSwing
-          ? `<b>Rencana Bear Mean-Reversion (7–14 Hari):</b> Wave-2/7D Low di <b>${fmtUsd(sp.wave2_spring_low_usd ?? sp.swing_low_7d_usd)}</b>, Stop-Loss ketat <b>${fmtUsd(sp.stop_loss_usd)}</b> (risiko <b>-${sp.risk_pct}%</b>), <b>Ambil Profit Penuh di TP +${sp.take_profit_pct}% (${fmtUsd(sp.take_profit_usd)})</b> ATAU saat close <b>4H RSI(14) &gt;= 65</b> (profit &gt;= +3,5%).`
-          : `<b>Rencana Bull Trend-Swing (14–30 Hari):</b> Swing Low 7D di <b>${fmtUsd(sp.swing_low_7d_usd)}</b>, Stop-Loss struktural <b>${fmtUsd(sp.stop_loss_usd)}</b> (risiko <b>-${sp.risk_pct}%</b>), target uji awal 21D High <b>${fmtUsd(sp.initial_target_21d_high_usd)}</b>, lalu kawal uncapped profit dengan trailing <b>4H Supertrend(10,3)</b> setelah profit &gt;= +7%.`)
-      : `Higher-Low 4H &amp; arus spot positif sudah terkunci; jaga lantai penahan terdekat di <b>${sr.s1_label}</b> dengan target uji awal ke <b>${sr.r1_label}</b>.`);
-  } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    reads.push(isHtfTop
-      ? `Ini <b>peringatan dini taktis (5–17 hari sebelum HTF Top Radar MERAH, histori 1-siklus 2023+)</b> di zona puncak 60 hari; waspadai tertahan di <b>${sr.r1_label}</b> menuju <b>${sr.s1_label}</b>.`
-      : `Ini <b>peringatan jangka pendek (2–14 hari)</b> di luar zona puncak 60 hari; waspadai tertahan di <b>${sr.r1_label}</b> menuju <b>${sr.s1_label}</b> (untuk puncak siklus besar tetap pantau HTF Top Radar MERAH).`);
-  } else if (keys.has('RISK_SHIELD_WARNING')) {
-    reads.push(`Tren besar 4H masih hijau, tetapi pijakan jangka pendek mulai retak — area penahan terdekat ada di <b>${supHint}</b>.`);
-  } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
-    reads.push(`Breakout 24 jam close 1H pecah selaras tren 4H BULL disertai arus beli spot terkalibrasi — target uji terdekat di sekitar <b>${sr.r1_label}</b> lalu <b>${sr.r2_label}</b>.`);
-  } else if (keys.has('PUMP_SIGNAL_EARLY')) {
-    reads.push(`Muncul lonjakan beli close 1H menguji <b>${sr.r1_label}</b>, sementara tren besar 4H masih ${h4.regime_4h === 'BEAR' ? 'turun (waspada pantulan lawan arah)' : 'naik'}.`);
-  } else if (keys.has('EXTREME_SQUEEZE_COIL')) {
-    reads.push(`Ruang gerak harga sedang sangat menyempit di dalam tren besar ${h4.regime_4h === 'BEAR' ? 'turun' : 'naik'} — waspadai ledakan arah di sekitar <b>${supHint}</b>.`);
-  } else if (keys.has('OVEREXTENDED_48H_DROP')) {
-    reads.push(`Penurunan 2 hari terakhir sudah melar ekstrem dan candle 1H mulai mencetak Higher-Low hijau menembus High jam sebelumnya (jaring penahan terdekat di <b>${supHint}</b>).`);
-  } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
-    reads.push(`Harga sudah naik terlalu cepat dalam 2 hari terakhir dan mulai menjauh dari pijakan — rawan tarik napas dulu ke area support terdekat.`);
-  } else if (allDown) {
-    const btmEffStage = bt.live_preview_stage ?? bt.stage;
-    const modeLbl = isBearSwing ? 'Bear Swing (Wave-2)' : 'Bull Swing';
-    const btmNote = btmEffStage === 'STAGE_2_BUILDING'
-      ? ` (setup ${modeLbl} mulai terbentuk tahap awal, menunggu Higher-Low 4H & reclaim 4H EMA12)`
-      : btmEffStage === 'STAGE_1_FALLING_KNIFE'
-        ? ` (belum ada konfirmasi ${modeLbl} — masih rawan pisau jatuh)`
-        : '';
-    reads.push(`Seluruh arah (30m, 1H, 4H) kompak turun${btmNote}; jaring penahan terdekat ada di <b>${supHint}</b>.`);
+  if (allDown) {
+    reads.push(`Arah pendek (1 jam) maupun tren besar (4 jam) sama-sama masih turun — lantai penahan terdekat ada di <b>${supHint}</b>.`);
   } else if (h4.regime_4h === 'BEAR' && h1.supertrend_10_3_dir === 'UP') {
-    reads.push(`Jangka pendek 1H sedang memantul naik, tapi tren besar 4H masih turun — tetap waspada pantulan sementara.`);
+    reads.push(`Jangka pendek (1 jam) memang lagi memantul naik, tapi ingat tren besarnya masih musim turun — jangan gampang ketipu pantulan sesaat.`);
   } else if (allUp) {
-    const topNote = tp.stage === 'STAGE_2_BUILDING'
-      ? ' — mulai ada tanda awal divergensi perp-AS di atap, tetap waspada'
-      : '';
-    reads.push(`Struktur 4H dan 1H kompak mengarah naik${topNote} (support terdekat di sekitar <b>${sr.s1_label}</b>).`);
+    reads.push(`Arah pendek (1 jam) dan menengah (4 jam) kompak mengarah naik, dengan lantai penahan terdekat di <b>${sr.s1_label}</b>.`);
   } else {
-    reads.push(`Arah jangka pendek masih tarik-menarik di dalam tren besar ${h4.regime_4h === 'BEAR' ? 'turun' : 'naik'}; pantau area ${supHint}.`);
+    reads.push(`Harga jangka pendek lagi tarik-tarikan di dalam tren besar yang ${h4.regime_4h === 'BEAR' ? 'masih turun' : 'masih naik'} — perhatikan lantai <b>${supHint}</b>.`);
   }
 
-  // 4. Clear Actionable Verdict (priority-ordered, plain Indonesian)
+  // 4. Kesimpulan Harus Ngapain Sekarang (jelas, tegas, ramah anak 15 tahun)
   let action = '';
-  if (keys.has('E1B_4H_ENTRY_LONG')) {
-    action = `<b>Sudah waktunya mulai eksekusi rencana beli bertahap sesuai strategi utama!</b> Tren besar 4H resmi menyala hijau. Jangan panik kalau ada koreksi tipis, biarkan posisi berjalan selama lampu hijau ini masih aktif dan tetap jaga batas aman.`;
+  if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
+    action = `<b>Kalau pegang posisi turun (Short), segera tutup/amankan untung sekarang!</b> Mayoritas bursa sudah kepenuhan orang pasang Short dan Amerika barusan masuk beli — peluang harga memantul naik sangat kuat.`;
+  } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
+    action = `<b>Kalau kamu punya Short dari harga bawah, WAJIB geser batas rugi (Stop-Loss) ke harga modal/impas sekarang &amp; cabut antrean Short yang terlalu dekat!</b> Banyak shorters telat yang terjebak di bawah dan ` + `9 dari 10 kejadian seperti ini disapu naik dulu oleh bandar.`;
+  } else if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
+    action = `<b>Kalau kamu telat beli (Long) di atas, segera keluar saat harga balik modal (impas) &amp; jangan pasang antrean beli terlalu dekat!</b> Banyak pembeli pucuk yang nyangkut sementara Amerika jualan — harga rawan dibanting turun buat membilas mereka.`;
+  } else if (keys.has('POST_SQUEEZE_SHORTS_FLUSHED_FADE') || keys.has('WEEKLY_OPEN_FAKEOUT_SHORT')) {
+    action = `<b>Jangan ikut-ikutan beli di pucuk ini!</b> Bensin kenaikan sudah habis dan investor Amerika menolak harga atas ini — harga berpeluang besar berbalik turun.`;
+  } else if (keys.has('SHORT_RELOAD_SQUEEZE_SHIELD')) {
+    action = `<b>Tahan tangan: JANGAN nekat buka Short dulu, tapi jangan kejar Beli di pucuk juga!</b> Lagi banyak orang baru pasang Short saat harga naik — biarkan bandar menyapu mereka ke atas dulu sampai habis, baru cari peluang turun.`;
+  } else if (keys.has('E1B_4H_ENTRY_LONG')) {
+    action = `<b>Lampu hijau tren besar sudah nyala — boleh mulai cicil beli sesuai rencana!</b> Selama tren besar ini belum patah, jangan panik kalau ada goyangan kecil dan tetap pasang batas pengaman.`;
   } else if (keys.has('E1B_4H_EXIT_CASH')) {
-    action = `<b>Amankan modal dan kembali defensif ke cash!</b> Struktur tren besar 4H sudah resmi patah. Jangan memaksa menahan posisi swing beli saat sinyal utama sudah dimatikan.`;
+    action = `<b>Amankan uang ke Cash dulu!</b> Tren naik utamanya sudah patah, jadi jangan memaksa menahan posisi beli.`;
   } else if (keys.has('RISK_SHIELD_WARNING')) {
-    action = `<b>Waspada lebih awal jika sedang pegang posisi beli!</b> Tren besar memang belum keluar, tetapi gerak jangka pendek mulai patah duluan. Mulai rapikan batas aman (stop-loss) atau pertimbangkan amankan sebagian profit sebelum tren besar ikut rusak.`;
+    action = `<b>Kalau lagi pegang posisi beli, mulai amankan sebagian untung atau naikkan batas pengaman (Stop-Loss)!</b> Tenaga jangka pendeknya mulai melemah duluan.`;
   } else if (keys.has('BOTTOM_INSTITUTIONAL_CONFIRMED') || keys.has('BOTTOM_PANIC_EXHAUSTED')) {
     action = sp
       ? (isBearSwing
-          ? `<b>SINYAL BEAR MARKET SWING (7–14 Hari) TERKONFIRMASI!</b> Eksekusi entry taktis di sekitar <b>${fmtUsd(sp.entry_usd)}</b> dengan Stop-Loss ketat di <b>${fmtUsd(sp.stop_loss_usd)}</b> (1,0% di bawah lantai Wave-2/7D, risiko <b>-${sp.risk_pct}%</b>). Karena rezim makro adalah <b>Bear Market</b>, JANGAN ditahan pakai trailing lambat — <b>wajib bungkus profit penuh di TP +${sp.take_profit_pct}% (${fmtUsd(sp.take_profit_usd)}) ATAU begitu close 4H RSI(14) menyentuh &gt;= 65</b> (maksimal hold 14 hari)!`
-          : `<b>SINYAL BULL MARKET SWING (14–30 Hari) TERKONFIRMASI!</b> Eksekusi entry swing di sekitar <b>${fmtUsd(sp.entry_usd)}</b> dengan Stop-Loss struktural ketat di <b>${fmtUsd(sp.stop_loss_usd)}</b> (0,8% di bawah Swing Low 7D ${fmtUsd(sp.swing_low_7d_usd)}, risiko <b>-${sp.risk_pct}%</b>). Jangan buru-buru tutup penuh di pantulan kecil — setelah posisi naik <b>&gt;= +7%</b>, aktifkan trailing stop <b>4H Supertrend(10,3)</b> untuk mengawal potensi tren penuh menuju <b>${fmtUsd(sp.initial_target_21d_high_usd)}+</b>.`)
-      : `<b>Sinyal Swing Bottom 8H terkonfirmasi (Higher-Low 4H &amp; arus spot positif terkunci)!</b> Boleh masuk posisi swing bertahap dengan stop-loss ketat di bawah <b>${sr.s1_label}</b>.`;
-  } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED')) {
-    action = isHtfTop
-      ? `<b>Lapis 1: Waspada Puncak Dini di Zona Puncak HTF — STOP FOMO beli baru di sini!</b> Perp offshore bertahan di premium sementara pembeli AS tidak ikut mengejar. Mulai rapikan batas aman (trailing stop) dan boleh cicil amankan profit ringan (20%–30%) di sekitar <b>${sr.r1_label}</b> sambil memantau konfirmasi penuh dari <b>HTF Top Radar MERAH</b>.`
-      : `<b>Waspada atap pantulan lokal (bukan puncak siklus besar) — JANGAN FOMO kejar beli di ujung pantulan ini!</b> Jika pegang posisi swing pendek dari bawah, boleh amankan sebagian profit menuju <b>${sr.s1_label}</b>. Untuk puncak besar bulanan, tetap ikuti konfirmasi HTF Top Radar MERAH.`;
-  } else if (sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
-    action = `<b>Waspada atap sementara — JANGAN FOMO kejar beli di sini!</b> Bahan bakar cuci short sudah habis. Jika sedang pegang posisi long dari bawah, area ini rawan jadi tempat ambil untung atau naikkan batas aman karena harga rawan dibanting balik.`;
+          ? `<b>Waktunya ambil peluang BELI PANTULAN (tahan maksimal 1–2 minggu)!</b> Masuk di sekitar <b>${fmtUsd(sp.entry_usd)}</b>, pasang batas rugi ketat di <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b>, dan <b>langsung bungkus semua untung di ${fmtUsd(sp.take_profit_usd)} (+${sp.take_profit_pct}%)</b> karena ini masih musim turun!`
+          : `<b>Waktunya BELI SIMPAN ikut tren naik (2–4 minggu)!</b> Masuk di sekitar <b>${fmtUsd(sp.entry_usd)}</b>, pasang batas rugi di <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b>, target awal <b>${fmtUsd(sp.initial_target_21d_high_usd)}</b> (kalau sudah untung +7%, biarkan jalan sambil dikawal batas pengaman).`)
+      : `<b>Sinyal beli bawah sudah menyala!</b> Boleh mulai cicil beli dengan batas pengaman ketat di bawah lantai <b>${sr.s1_label}</b>.`;
+  } else if (keys.has('TOP_PERP_US_DIV_CONFIRMED') || sw.status === 'COMPLETE' || keys.has('SHORT_WASHOUT_COMPLETE')) {
+    action = `<b>Jangan kejar beli di harga atas sekarang!</b> Kenaikan ini mulai kehabisan bensin dan tidak didukung investor Amerika. Kalau kamu sudah beli dari bawah, ini tempat yang bagus buat bungkus sebagian untung.`;
+  } else if (keys.has('SPOT_BUYING_CONFIRMED_1H') || keys.has('INTRA_RANGE_W2_HL_SWEEP')) {
+    action = `<b>Pembeli uang tunai (Spot) sudah mulai masuk menadah!</b> Kalau kamu punya Short, amankan untungmu; kalau mau ikut beli jangka pendek, pastikan pasang batas rugi ketat di bawah lantai terbaru.`;
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
-    action = `<b>Breakout pump close 1H selaras tren 4H BULL terkonfirmasi!</b> Pembeli AS dan volume spot nyata mendorong harga menembus puncak 24 jam. Kalau mau ikut masuk, hindari mengejar pucuk candle — tunggu retest di atas <b>${sr.s1_label}</b> dan tetap jaga batas aman. Jika sedang pegang short, segera amankan risiko.`;
-  } else if ((washRelevant && wash.status === 'COMPLETE' || keys.has('LONG_WASHOUT_COMPLETE')) && (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING'))) {
-    action = `<b>Sinyal kuat di bawah — cuci long selesai, candle 1H sudah menahan Higher-Low, sekaligus short terlalu padat!</b> Jangan FOMO nge-short di sini (rawan disapu naik mendadak). Sudah masuk zona cicil bertahap, tetap pasang batas risiko ketat bila jebol di bawah ${supHint}.`;
+    action = `<b>Dorongan naik asli terkonfirmasi!</b> Kalau mau ikut beli, jangan kejar pas lagi melonjak tinggi — tunggu harga turun sedikit menguji lantai <b>${sr.s1_label}</b>. Kalau pegang Short, segera amankan risiko.`;
   } else if (sw.status === 'SQUEEZE_RISK' || keys.has('SHORT_SQUEEZE_BUILDING')) {
-    action = `<b>Jangan FOMO ikut nge-short di bawah!</b> Posisi short terlalu menumpuk dan mulai ada serapan — rawan disapu naik mendadak. Jika sedang pegang short, amankan profit atau pasang batas risiko ketat.`;
+    action = `<b>Jangan ikut-ikutan buka Short di harga bawah sekarang!</b> Yang pasang Short lagi terlalu ramai, rawan disapu naik mendadak oleh bandar.`;
   } else if ((washRelevant && wash.status === 'COMPLETE') || keys.has('LONG_WASHOUT_COMPLETE')) {
-    action = `<b>Sudah masuk zona cicil bertahap!</b> Bahan bakar cuci long sudah bersih dan candle 1H sudah mulai menahan Higher-Low hijau. Tetap jangan all-in sekaligus dan jaga batas risiko ketat bila jebol di bawah ${supHint}.`;
-  } else if (keys.has('PUMP_SIGNAL_EARLY')) {
-    action = h4.regime_4h === 'BEAR'
-      ? `<b>Waspada — lonjakan beli 1H terjadi di dalam tren besar 4H BEAR!</b> Secara historis pantulan di rezim bear rawan gagal setelah 24–48 jam (short squeeze / bull trap) di sekitar <b>${sr.r1_label}</b>. Jangan FOMO kejar beli penuh; jika pegang short segera amankan batas risiko, dan jika mau beli swing tunggu struktur 4H balik hijau.`
-      : `<b>Mulai terlihat dorongan pump awal pada close 1H!</b> Pantau apakah harga sanggup bertahan di atas <b>${sr.r1_label}</b> — siapkan rencana masuk bertahap bila dorongan beli berlanjut.`;
+    action = `<b>Sudah mulai aman buat melirik cicil beli bertahap!</b> Penjual panik pakai utang sudah bersih dan harga mulai berhenti turun. Jangan langsung masuk semua uang sekaligus, tetap pasang pengaman di bawah <b>${supHint}</b>.`;
   } else if ((washRelevant && wash.status === 'EARLY') || keys.has('LONG_WASHOUT_EARLY')) {
     action = wash.waiting_price_turn
-      ? `<b>Sabar sedikit lagi — JANGAN tangkap pisau jatuh dulu!</b> Leverage ritel memang sudah bersih (${wash.score}/6), tetapi candle 1H masih turun dan belum mencetak Higher-Low hijau. Tunggu notif berubah jadi "Cuci Long Selesai &amp; 1H Menahan" atau "Clue Bottom 8H" sebelum cicil masuk.`
-      : `<b>Siapkan rencana saja dulu, belum perlu buru-buru masuk penuh.</b> Tunggu notif "Clue Bottom" atau "Cuci Long Selesai" sebelum ambil posisi.`;
-  } else if (sw.status === 'EARLY' || keys.has('SHORT_WASHOUT_EARLY')) {
-    action = `<b>Waspada pantulan mulai kehabisan tenaga.</b> Hindari mengejar beli di atas; kalau pegang long pendek, mulai siap-siap amankan sebagian profit.`;
-  } else if (keys.has('EXTREME_SQUEEZE_COIL')) {
-    action = h4.regime_4h === 'BEAR'
-      ? `<b>Siaga penuh — jangan tebak arah duluan!</b> Harga sedang menumpuk tenaga untuk gerak tajam dalam 1–3 jam ke depan, sementara tren besar masih turun. Tunggu arah pecahnya jelas dulu (dan tunggu clue bottom / cuci long selesai kalau mau beli); kalau punya posisi aktif, pastikan batas aman sudah rapi.`
-      : `<b>Siaga penuh — jangan lengah atau masuk sembarangan!</b> Harga sedang menumpuk tenaga dan rawan loncat tajam dalam 1–3 jam ke depan. Tunggu arah pecahnya jelas dulu, dan kalau punya posisi aktif pastikan batas aman sudah rapi.`;
-  } else if (keys.has('OVEREXTENDED_48H_PUMP')) {
-    action = `<b>Jangan FOMO kejar beli di atas!</b> Kenaikan 2 hari terakhir sudah terlalu melar dan rawan koreksi sehat dulu. Kalau sedang pegang posisi beli dari bawah, boleh mulai pertimbangkan amankan sebagian profit atau naikkan batas aman.`;
-  } else if (keys.has('OVEREXTENDED_48H_DROP')) {
-    action = `<b>Jangan panik ikut jual atau nge-short di bawah!</b> Penurunan 2 hari terakhir sudah melar ekstrem dan candle 1H mulai berbalik mencetak Higher-Low hijau. Meski rawan memantul teknikal, <b>tetap jangan serok penuh</b> untuk swing besar sebelum masuk konfirmasi "Clue Bottom 8H" atau "Cuci Long Selesai" — jaga batas aman di sekitar <b>${supHint}</b>.`;
-  } else if (keys.has('H4_ST_FLIP_UP') || (allUp && !whaleShort && (micro.cb_prem_bps == null || micro.cb_prem_bps >= 0))) {
-    action = `<b>Tren besar membaik.</b> Boleh mulai pertimbangkan masuk bertahap sesuai rencana, hindari mengejar jika harga sudah terlalu jauh naik dari support.`;
+      ? `<b>Sabar sebentar lagi — JANGAN tangkap pisau jatuh dulu!</b> Tunggu harganya benar-benar berhenti turun dan bot mengirim sinyal beli yang matang.`
+      : `<b>Duduk manis saja dulu, belum waktunya masuk uang penuh.</b> Mau beli masih kemahalan/belum bersih, mau kejar di tengah jalan juga rawan kena gocek. Tunggu sinyal matang berikutnya dari bot.`;
   } else if (h4.regime_4h === 'BEAR' && h1.supertrend_10_3_dir === 'UP' && (whaleShort || (micro.cb_prem_bps != null && micro.cb_prem_bps < -1))) {
-    action = `<b>Jangan FOMO kejar kenaikan ini.</b> Tanpa dukungan whale dan pembeli AS, pantulan seperti ini rawan jadi jebakan (bull trap) lalu dibanting balik. Lebih aman tetap sabar menunggu di pinggir.`;
+    action = `<b>Jangan ketipu ikut kejar kenaikan ini!</b> Investor Amerika belum ikut beli, jadi pantulan seperti ini sering cuma jebakan sebelum turun lagi. Lebih aman sabar menunggu di pinggir.`;
   } else if (h4.regime_4h === 'BEAR') {
-    action = `<b>Tahan dulu — JANGAN buru-buru serok atau tangkap pisau di sini.</b> Harga masih rawan meluncur mencari jaring bawah di <b>${supHint}</b>. Tunggu sampai masuk notif "Clue Bottom" atau "Cuci Long Selesai" baru lirik masuk.`;
+    action = `<b>Tahan tangan dulu — jangan buru-buru serok beli di sini.</b> Harga masih rawan melorot mencari lantai bawah di <b>${supHint}</b>. Tunggu sampai bot memberi sinyal lantai sudah aman.`;
   } else {
-    action = `<b>Santai dulu di pinggir (tunggu arah).</b> Belum ada sinyal bersih yang kuat; tunggu konfirmasi jelas sebelum ambil keputusan.`;
+    action = `<b>Santai dulu di pinggir lapangan.</b> Belum ada peluang yang benar-benar matang dan aman; biarkan bot terus memantau buat kamu.`;
   }
 
   return { badge, livePx, happened, sr, reads, action };
@@ -3486,19 +3446,18 @@ export function evaluateBearPumpBartWatch(micro, eng = null, bars4h = null) {
 
 export function formatBearBartTelegramLines(bw) {
   if (!bw || !bw.active) return [];
-  const header = `<b>🧪 Radar Pola Pump Bear (Bart 17/17 &amp; Jeroan Retest):</b>`;
-  const mapLine = `• Jejak Spike: <b>${fmtUsd(bw.origin_low_usd)} → ${fmtUsd(bw.peak_high_usd)} (+${bw.pump_pct}%)</b> tertolak di bawah 20D EMA (<b>${fmtUsd(bw.ema20d_usd)}</b>) • Retrace <b>${bw.retrace_done_pct}%</b> menuju pangkal <b>${fmtUsd(bw.origin_low_usd)}–${fmtUsd(bw.retest_zone_top_usd)}</b>.`;
+  const header = `<b>🧪 Radar Lonjakan Tajam Musim Turun (Pola Bart):</b>`;
+  const mapLine = `• Jejak Lonjakan: Harga sempat loncat dari <b>${fmtUsd(bw.origin_low_usd)} → ${fmtUsd(bw.peak_high_usd)} (+${bw.pump_pct}%)</b> tapi ketahan di bawah atap <b>${fmtUsd(bw.ema20d_usd)}</b> (sudah turun balik <b>${bw.retrace_done_pct}%</b> menuju titik awal <b>${fmtUsd(bw.origin_low_usd)}–${fmtUsd(bw.retest_zone_top_usd)}</b>).`;
 
   let verdictLine = '';
   if (bw.stage === 'STAGE_1_BART_RETRACE_WARNING') {
-    verdictLine = `• Status: ⚠️ <b>FASE 1 — WASPADA POLA BART (17/17 Historis)</b> — pump bear tanpa Coinbase AS (${bw.cb_prem_bps != null ? fmtSigned(bw.cb_prem_bps, ' bps', 1) : 'diskon'}) historis 100% kembali menguji zona pangkal <b>${fmtUsd(bw.origin_low_usd)}–${fmtUsd(bw.retest_zone_top_usd)}</b> dlm &lt;=7 hari. Jangan kejar atas (batal hanya jika CB &gt;= +1 bps &amp; tutup &gt; ${fmtUsd(bw.ema20d_usd)}).`;
+    verdictLine = `• Artinya: ⚠️ <b>AWAS POLA BART (17 dari 17 Kejadian Turun Balik!)</b> — lonjakan tajam di musim turun yang tidak didukung pembeli Amerika dalam sejarahnya <b>100% selalu turun balik ke titik awal (${fmtUsd(bw.origin_low_usd)}–${fmtUsd(bw.retest_zone_top_usd)})</b> dalam seminggu. Jangan kejar beli di atas!`;
   } else if (bw.stage === 'ORIGIN_RETEST_ABSORBED') {
-    verdictLine = `• Status: 🟢 <b>FASE 2 — PANGKAL DISERAP AS (4/4 Lulus · Pola 30 Jun / 13 Jul 2022!)</b> — Coinbase membaik, funding sudah dingin, &amp; SpotΔ berbalik hijau di atas pangkal ${fmtUsd(bw.origin_low_usd)}. Siap pantau reli gelombang ke-2!`;
+    verdictLine = `• Artinya: 🟢 <b>TITIK AWAL DITADAH PEMBELI AMERIKA (4/4 Tanda Aman!)</b> — harga sudah kembali ke titik awal ${fmtUsd(bw.origin_low_usd)} dan investor Amerika mulai menadah beli. Peluang bagus buat pantulan gelombang kedua!`;
   } else if (bw.stage === 'ORIGIN_RETEST_LEAKING') {
-    verdictLine = `• Status: 🔴 <b>FASE 2 — PANGKAL BOCOR (Pola 10 Jun 2022 / 3 Des 2026!)</b> — pangkal ${fmtUsd(bw.origin_low_usd)} jebol disertai diskon Coinbase (${bw.cb_prem_bps != null ? fmtSigned(bw.cb_prem_bps, ' bps', 1) : 'n/a'}) &amp; buangan spot. Hindari tangkap pisau jatuh!`;
+    verdictLine = `• Artinya: 🔴 <b>LANTAI TITIK AWAL JEBOL / BOCOR!</b> — batas ${fmtUsd(bw.origin_low_usd)} jebol ke bawah sementara investor Amerika terus jualan. Jangan tangkap pisau jatuh dulu!`;
   } else {
-    const miss = bw.absorption_missing.slice(0, 2).map(s => escHtml(s.replace(/\s*\([^)]*\)/g, ''))).join('; ');
-    verdictLine = `• Status: 🟡 <b>FASE 2 — MENGUJI PANGKAL (Jeroan Serap ${bw.absorption_score}/4)</b>${miss ? ` — menunggu: ${miss}.` : '.'}`;
+    verdictLine = `• Artinya: 🟡 <b>LAGI MENGUJI LANTAI TITIK AWAL (Baru ${bw.absorption_score}/4 tanda pembeli masuk)</b> — tunggu sampai pembeli Amerika benar-benar menadah sebelum ikut beli.`;
   }
 
   return [header, mapLine, verdictLine];
@@ -4759,122 +4718,112 @@ export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, 
   const out = [];
   if (woFake?.active) {
     if (woFake.triggered) {
-      const badge = woFake.tier === 'HIGH_CONVICTION_FAKEOUT'
-        ? '🔴 <b>TERKONFIRMASI HIGH-CONVICTION (OOS PF 2,13)</b>'
-        : '🟠 <b>TERKONFIRMASI FAKEOUT AWAL MINGGU (OOS PF 2,13)</b>';
       out.push(
-        `<b>🧲 Radar Magnet Weekly Open &amp; Likuiditas 1H:</b>`,
-        `• Jebakan Senin–Selasa: ${badge} — harga melar <b>+${woFake.dist_from_weekly_open_pct}%</b> di atas Weekly Open (<b>${fmtUsd(woFake.weekly_open_usd)}</b>) dgn penolakan Coinbase AS (<b>${fmtSigned(woFake.cb_prem_bps, ' bps', 1)}</b>) &amp; SpotΔ <b>${fmtSigned(woFake.spot_delta_1h_btc, ' BTC', 0)}</b>.`,
-        `• Target Magnet: <b>${fmtUsd(woFake.magnet_target_usd)}</b> (Weekly Open ${fmtUsd(woFake.weekly_open_usd)}) • Invalidation &gt; <b>${fmtUsd(woFake.stop_loss_usd)}</b> (+${woFake.risk_pct}%).`
+        `<b>🧲 Jebakan Lonjakan Awal Minggu (Magnet Harga Buka Senin):</b>`,
+        `• Harga sempat loncat <b>+${woFake.dist_from_weekly_open_pct}%</b> di atas harga pembukaan Senin (<b>${fmtUsd(woFake.weekly_open_usd)}</b>), tapi investor Amerika tidak ikut beli dan penjual mulai menekan balik.`,
+        `• Artinya: Harga rawan tertarik turun kembali ke sekitar <b>${fmtUsd(woFake.magnet_target_usd)}</b> (skenario ini batal kalau harga tembus di atas <b>${fmtUsd(woFake.stop_loss_usd)}</b>).`
       );
     } else if (woFake.tier === 'BLOCKED_SHORT_RELOAD') {
       out.push(
-        `<b>🧲 Radar Magnet Weekly Open (Ditahan Pelindung Short-Reload):</b>`,
-        `• Harga melar <b>+${woFake.dist_from_weekly_open_pct}%</b> di atas Weekly Open (<b>${fmtUsd(woFake.weekly_open_usd)}</b>), <b>TETAPI sinyal Short DITAHAN</b> karena shorters masih padat (Funding <b>${fmtSigned(woFake.min_funding_8h_pct, '%', 4)}</b> &lt;= +0,0020%).`
+        `<b>🧲 Lonjakan Awal Minggu (Tahan Dulu Jangan Short):</b>`,
+        `• Harga memang sudah naik <b>+${woFake.dist_from_weekly_open_pct}%</b> dari harga buka Senin (<b>${fmtUsd(woFake.weekly_open_usd)}</b>), <b>TAPI jangan buka Short dulu</b> karena terlalu banyak orang sudah pasang Short duluan (rawan disapu naik dulu).`
       );
     } else if (woFake.tier === 'WATCH_UPPER_TAIL') {
       out.push(
-        `<b>🧲 Radar Magnet Weekly Open (Pantau Ekor Atas Senin–Selasa):</b>`,
-        `• Harga melar <b>+${woFake.dist_from_weekly_open_pct}%</b> di atas Weekly Open (<b>${fmtUsd(woFake.weekly_open_usd)}</b>) — waspada potensi tarikan balik ke Weekly Open bila close 1H merah disertai diskon Coinbase &lt;= -2 bps, SpotΔ negatif, &amp; Funding &gt; +0,002%.`
+        `<b>🧲 Pantauan Awal Minggu:</b>`,
+        `• Harga lagi naik <b>+${woFake.dist_from_weekly_open_pct}%</b> di atas harga buka Senin (<b>${fmtUsd(woFake.weekly_open_usd)}</b>) — hati-hati kalau nanti ditolak penjual Amerika, harga suka ketarik balik ke harga buka Senin.`
       );
     }
   }
   if (w2Sweep?.triggered) {
-    if (!out.length) out.push(`<b>🎯 Radar Likuiditas Intra-Range 1H (Wave-2 HL Sweep):</b>`);
     out.push(
-      `• Setup Wave-2 HL Sweep: 🟢 <b>TERKONFIRMASI DISERAP SPOT (PF Historis 2,58 · 2,0R)</b> — stop-hunt <b>-${w2Sweep.sweep_depth_pct}%</b> di bawah sub-low <b>${fmtUsd(w2Sweep.sub_low_usd)}</b> (Higher-Low di atas lantai ${fmtUsd(w2Sweep.major_floor_usd)}) ditutup naik di <b>${fmtUsd(w2Sweep.entry_usd)}</b> dgn SpotΔ <b>+${w2Sweep.spot_delta_1h_btc} BTC</b> &amp; Funding <b>${fmtSigned(w2Sweep.funding_8h_pct, '%', 4)}</b>.`,
-      `• Rencana Taktis (Maks 48J): Entry ~<b>${fmtUsd(w2Sweep.entry_usd)}</b> • SL <b>${fmtUsd(w2Sweep.stop_loss_usd)} (-${w2Sweep.risk_pct}%)</b> • TP 2,0R <b>${fmtUsd(w2Sweep.take_profit_usd)}</b>.`
+      `<b>🎯 Sinyal Pantulan Setelah Sapu Bawah:</b>`,
+      `• Bandar barusan menurunkan harga sedikit di bawah <b>${fmtUsd(w2Sweep.sub_low_usd)}</b> buat menyapu batas rugi orang, lalu langsung diborong naik ke <b>${fmtUsd(w2Sweep.entry_usd)}</b> oleh pembeli tunai (<b>+${w2Sweep.spot_delta_1h_btc} BTC</b>).`,
+      `• Rencana Beli Pendek (maks 2 hari): Masuk ~<b>${fmtUsd(w2Sweep.entry_usd)}</b> • Batas Rugi (SL) <b>${fmtUsd(w2Sweep.stop_loss_usd)} (-${w2Sweep.risk_pct}%)</b> • Target Untung (TP) <b>${fmtUsd(w2Sweep.take_profit_usd)}</b>.`
     );
   }
   if (spotBuy?.triggered) {
-    if (!out.length) out.push(`<b>💵 Radar Arus Spot Buying Riil (Close 1H):</b>`);
     out.push(
-      `• Spot Buying Masuk: 🟢 <b>TERKONFIRMASI (${spotBuy.path === 'US_SPOT_RECLAIM_6H' ? 'Coinbase AS Positif + Reclaim Atap 6J' : 'Klimaks Serapan Beli Spot >=35% Vol'})</b> — SpotΔ <b>+${spotBuy.spot_delta_1h_btc} BTC</b> (${Math.round(spotBuy.spot_delta_vol_ratio * 100)}% vol 1H) • CB Prem <b>${fmtSigned(spotBuy.cb_prem_bps, ' bps', 1)}</b> • Close <b>${fmtUsd(spotBuy.close_1h_usd)}</b>.`
+      `<b>💵 Pembeli Uang Tunai (Spot) Mulai Masuk!</b>`,
+      `• Bukan cuma spekulan utang — pembeli tunai beneran barusan belanja bersih <b>+${spotBuy.spot_delta_1h_btc} BTC</b> di harga <b>${fmtUsd(spotBuy.close_1h_usd)}</b>${spotBuy.path === 'US_SPOT_RECLAIM_6H' ? ' disertai masuknya pembeli Amerika dan tembus atap 6 jam terakhir' : ' dengan volume serapan yang sangat besar'}.`
     );
   }
   if (trappedShorts?.active) {
-    out.push(`<b>🚨 Radar Jebakan Late-Shorts di Lantai (Astronomer BE-Exit Detector):</b>`);
+    out.push(`<b>🚨 Ada yang Lagi Terjebak di Bawah (Pemasang Short Telat):</b>`);
     if (trappedShorts.triggered) {
-      const probTxt = trappedShorts.tier === 'HIGH_CONVICTION_TRAP' ? 'OOS 90,9% / Bear 100% Sapu Atas · Stay-Short PF 0,28' : 'OOS 73,3% Sapu Atas · Stay-Short PF 0,85';
+      const hitChance = trappedShorts.tier === 'HIGH_CONVICTION_TRAP' ? '9 dari 10 kejadian (91%)' : '7 dari 10 kejadian (73%)';
       out.push(
-        `• Status: 🚨🛡️ <b>EXIT SHORT DI BE &amp; CABUT LIMIT SHORT DEKAT (${probTxt})</b> — OI loncat <b>+${trappedShorts.oi_spike_14h_pct}%</b> saat harga turun ke <b>${fmtUsd(trappedShorts.trough_low_usd)}</b> (${trappedShorts.short_oi_bars} bar Perp jual+OI naik), lalu nyangkut <b>${trappedShorts.hrs_above_vwap} jam</b> di bawah <b>${fmtUsd(trappedShorts.close_1h_usd)}</b> (VWAP short <b>${fmtUsd(trappedShorts.trapped_short_vwap_usd)}</b>) dgn serapan Spot 3J <b>+${trappedShorts.spot_delta_3h_btc} BTC</b>.`,
-        `• Kantong Likuidasi Shorters: <b>&gt; ${fmtUsd(trappedShorts.immediate_liq_pocket_usd)}</b>${trappedShorts.collateral_cascade_pocket_usd ? ` (risiko merembet ke <b>${fmtUsd(trappedShorts.collateral_cascade_pocket_usd)}</b>)` : ''}${trappedShorts.intraday_long_plan ? ` • Opsi Long Intraday (OOS PF 1,33–1,75): SL <b>${fmtUsd(trappedShorts.intraday_long_plan.stop_loss_usd)}</b>, TP <b>${fmtUsd(trappedShorts.intraday_long_plan.tp1_liq_pocket_usd)}–${fmtUsd(trappedShorts.intraday_long_plan.tp2_squeeze_usd)}</b>` : ''}.`
+        `• Waktu harga turun ke <b>${fmtUsd(trappedShorts.trough_low_usd)}</b>, banyak trader telat ikut-ikutan pasang taruhan turun (Short) di sekitar modal <b>${fmtUsd(trappedShorts.trapped_short_vwap_usd)}</b>. Sekarang harga sudah <b>${trappedShorts.hrs_above_vwap} jam</b> di atas mereka (<b>${fmtUsd(trappedShorts.close_1h_usd)}</b>), jadi mereka lagi nyangkut rugi!`,
+        `• <b>Harus ngapain:</b> Kalau punya Short dari bawah, <b>WAJIB keluar di harga modal/impas (BE) &amp; cabut antrean Short dekat!</b> Dalam sejarah (${hitChance}), bandar bakal menarik harga naik menyapu mereka ke <b>&gt; ${fmtUsd(trappedShorts.immediate_liq_pocket_usd)}</b>${trappedShorts.collateral_cascade_pocket_usd ? ` (bahkan bisa merembet ke <b>${fmtUsd(trappedShorts.collateral_cascade_pocket_usd)}</b>)` : ''}.`
       );
     } else {
       out.push(
-        `• Status: 🟡 <b>TAHAP AWAL LATE-SHORTS NYANGKUT</b> — OI naik <b>+${trappedShorts.oi_spike_14h_pct}%</b> di lantai ${fmtUsd(trappedShorts.trough_low_usd)} (${trappedShorts.hrs_above_vwap}J di atas VWAP short ${fmtUsd(trappedShorts.trapped_short_vwap_usd)}); perketat SL short ke BE (kantong likuidasi &gt; ${fmtUsd(trappedShorts.immediate_liq_pocket_usd)}).`
+        `• Waktu harga turun ke <b>${fmtUsd(trappedShorts.trough_low_usd)}</b>, lumayan banyak trader telat pasang Short di sekitar <b>${fmtUsd(trappedShorts.trapped_short_vwap_usd)}</b> dan sekarang mulai nyangkut rugi.`,
+        `• <b>Peringatannya:</b> Kalau kamu punya posisi Short dari bawah, <b>geser pengaman (Stop-Loss) ke harga modal/impas</b>, karena bandar kadang suka narik harga ke <b>${fmtUsd(trappedShorts.immediate_liq_pocket_usd)}</b> dulu buat nyapu mereka.`
       );
     }
   }
   if (trappedLongs?.active) {
-    out.push(`<b>🩸 Radar Jebakan Late-Longs di Pucuk (Astronomer Long-Rinse Detector):</b>`);
+    out.push(`<b>🩸 Ada yang Lagi Nyangkut di Pucuk (Pembeli Telat):</b>`);
     if (trappedLongs.triggered) {
-      const probTxt = 'IS 75,0% / OOS 77,8% Bilas Bawah · Stay-Long OOS PF 0,36';
       out.push(
-        `• Status: 🚨🩸 <b>EXIT LONG DI BE &amp; CABUT BID DEKAT (${probTxt})</b> — OI loncat <b>+${trappedLongs.oi_spike_pct}%</b> (sisa mengendap <b>+${trappedLongs.cur_oi_above_base_pct}%</b>) saat mengejar pucuk <b>${fmtUsd(trappedLongs.rally_peak_usd)}</b> (${trappedLongs.long_oi_bars} bar Perp beli+OI naik, CB AS <b>${fmtSigned(trappedLongs.cb_prem_bps, ' bps', 1)}</b>), kini <b>${trappedLongs.hrs_below_vwap} jam</b> tenggelam di bawah VWAP long <b>${fmtUsd(trappedLongs.trapped_long_vwap_usd)}</b> (SpotΔ 3J <b>${fmtSigned(trappedLongs.spot_delta_3h_btc, ' BTC', 0)}</b>).`,
-        `• Kantong Likuidasi Longs: <b>&lt; ${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}</b>${trappedLongs.collateral_cascade_pocket_usd ? ` (risiko merembet ke <b>${fmtUsd(trappedLongs.collateral_cascade_pocket_usd)}</b>)` : ''}${trappedLongs.intraday_short_plan ? ` • Opsi Short Intraday (IS PF 1,52 · OOS PF 2,63–2,96): SL &gt; <b>${fmtUsd(trappedLongs.intraday_short_plan.stop_loss_usd)}</b>, TP <b>${fmtUsd(trappedLongs.intraday_short_plan.tp1_liq_pocket_usd)}–${fmtUsd(trappedLongs.intraday_short_plan.tp2_rinse_usd)}</b>` : ''}.`
+        `• Waktu harga naik ke <b>${fmtUsd(trappedLongs.rally_peak_usd)}</b>, banyak trader FOMO telat beli pakai utang di sekitar modal <b>${fmtUsd(trappedLongs.trapped_long_vwap_usd)}</b> padahal Amerika jualan. Sekarang harga sudah <b>${trappedLongs.hrs_below_vwap} jam</b> tenggelam di bawah modal mereka (<b>${fmtUsd(trappedLongs.close_1h_usd)}</b>)!`,
+        `• <b>Harus ngapain:</b> Kalau terlanjur beli di atas, <b>keluar saat balik modal (impas) &amp; cabut antrean beli dekat!</b> Dalam sejarah (<b>78%</b> kejadian), harga bakal dibanting turun ke bawah <b>${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}</b> buat membilas mereka${trappedLongs.intraday_short_plan ? ` (kalau mau Short pendek: batas rugi di atas <b>${fmtUsd(trappedLongs.intraday_short_plan.stop_loss_usd)}</b>, target <b>${fmtUsd(trappedLongs.intraday_short_plan.tp1_liq_pocket_usd)}–${fmtUsd(trappedLongs.intraday_short_plan.tp2_rinse_usd)}</b>)` : ''}.`
       );
     } else if (trappedLongs.tier === 'BULL_SPOT_SUPPORTED_NO_SHORT') {
       out.push(
-        `• Status: 🟡🛡️ <b>LATE-LONGS TENGGELAM TAPI TREN BULL DIDUKUNG SPOT AS</b> — OI naik <b>+${trappedLongs.oi_spike_pct}%</b> di pucuk ${fmtUsd(trappedLongs.rally_peak_usd)} (${trappedLongs.hrs_below_vwap}J di bawah VWAP ${fmtUsd(trappedLongs.trapped_long_vwap_usd)}), perketat SL Long namun <b>DILARANG Naked Short</b> karena Coinbase AS tidak diskon dalam (${fmtSigned(trappedLongs.cb_prem_bps, ' bps', 1)}).`
+        `• Ada pembeli pucuk di sekitar <b>${fmtUsd(trappedLongs.trapped_long_vwap_usd)}</b> yang lagi nyangkut sedikit, jadi rapikan pengaman posisi beli kamu — <b>tapi JANGAN nekat buka Short</b> karena tren besarnya naik dan investor Amerika masih menopang harga.`
       );
     } else {
       out.push(
-        `• Status: 🟡 <b>TAHAP AWAL LATE-LONGS NYANGKUT DI PUCUK</b> — OI naik <b>+${trappedLongs.oi_spike_pct}%</b> di pucuk ${fmtUsd(trappedLongs.rally_peak_usd)} (${trappedLongs.hrs_below_vwap}J di bawah VWAP long ${fmtUsd(trappedLongs.trapped_long_vwap_usd)}); perketat SL Long ke BE (kantong likuidasi &lt; ${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}).`
+        `• Mulai banyak pembeli telat di pucuk <b>${fmtUsd(trappedLongs.rally_peak_usd)}</b> (modal rata-rata <b>${fmtUsd(trappedLongs.trapped_long_vwap_usd)}</b>) yang lagi nyangkut rugi — jaga pengaman posisi beli ke harga modal, awas kalau dibilas ke <b>${fmtUsd(trappedLongs.immediate_liq_pocket_usd)}</b>.`
       );
     }
   }
   if (fundBreadth?.active) {
-    out.push(`<b>🌐 Radar Sebaran Funding Multi-Bursa (${fundBreadth.venue_count} Bursa):</b>`);
     if (fundBreadth.triggered) {
-      const pfTxt = fundBreadth.tier === 'HIGH_CONVICTION_CONTAGION_SQUEEZE'
-        ? 'IS PF 1,44 · OOS PF 1,49 · Stay-Short PF 0,48'
-        : 'IS PF 1,27 · OOS PF 1,60 · Stay-Short PF 0,44';
       out.push(
-        `• Status: 🚨🔥 <b>PENULARAN NEGATIF MAYORITAS (${fundBreadth.neg_count}/${fundBreadth.venue_count} Bursa) + SPOT AS MEMIMPIN (${pfTxt})</b> — negatif di <b>${escHtml(fundBreadth.negative_venues.join(', '))}</b> (median <b>${fmtSigned(fundBreadth.median_funding_8h_pct, '%', 4)}</b>) + Coinbase AS <b>${fmtSigned(fundBreadth.cb_prem_bps, ' bps', 1)}</b> &amp; Reclaim 1H <b>${fmtUsd(fundBreadth.close_1h_usd)}</b> (SpotΔ <b>+${fundBreadth.spot_delta_1h_btc} BTC</b>).`,
-        `• Aksi: <b>Tutup Short &amp; Reversal Squeeze 1,5R</b> — SL <b>${fmtUsd(fundBreadth.stop_loss_usd)} (-${fundBreadth.risk_pct}%)</b> • TP <b>${fmtUsd(fundBreadth.take_profit_usd)}</b> (maks 24J).`
+        `<b>🌐 Mayoritas Bursa Kompak Taruhan Turun, Tapi Amerika Beli!</b>`,
+        `• Di <b>${fundBreadth.neg_count} dari ${fundBreadth.venue_count} bursa</b> (${escHtml(fundBreadth.negative_venues.join(', '))}) orang-orang sudah terlalu ramai taruhan turun, padahal <b>investor Amerika justru mulai belanja tunai</b> (+<b>${fundBreadth.spot_delta_1h_btc} BTC</b>) dan harga berbalik naik ke <b>${fmtUsd(fundBreadth.close_1h_usd)}</b>.`,
+        `• <b>Harus ngapain:</b> <b>Segera tutup posisi Short!</b> Peluang pantulan balik ke <b>${fmtUsd(fundBreadth.take_profit_usd)}</b> (batas rugi kalau beli pendek: <b>${fmtUsd(fundBreadth.stop_loss_usd)}</b>).`
       );
     } else if (fundBreadth.tier === 'CONTAGION_BUILDING_WAIT_SPOT') {
       out.push(
-        `• Status: 🟡🔥 <b>FUNDING NEGATIF SUDAH MENULAR (${fundBreadth.neg_count}/${fundBreadth.venue_count} Bursa: ${escHtml(fundBreadth.negative_venues.join(', '))})</b> — median <b>${fmtSigned(fundBreadth.median_funding_8h_pct, '%', 4)}</b>; perketat SL Short &amp; tunggu Coinbase AS &gt;= 0 bps + Reclaim 1H hijau sebelum masuk Long.`
+        `<b>🌐 Yang Taruhan Turun Mulai Kepenuhan (${fundBreadth.neg_count}/${fundBreadth.venue_count} Bursa):</b>`,
+        `• Sudah <b>${fundBreadth.neg_count} dari ${fundBreadth.venue_count} bursa</b> (${escHtml(fundBreadth.negative_venues.join(', '))}) ramai pasang Short. Kalau kamu pegang Short, mulai amankan untungmu; kalau mau Beli, tunggu sampai investor Amerika ikut belanja dulu.`
       );
     } else if (fundBreadth.tier === 'SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW') {
       out.push(
-        `• Status: 🟠⚖️ <b>SPLIT FUNDING (${fundBreadth.neg_count}/${fundBreadth.venue_count} Negatif: ${escHtml(fundBreadth.negative_venues.join(', '))} vs ${fundBreadth.pos_count} Positif)</b> — dgn CB AS <b>${fmtSigned(fundBreadth.cb_prem_bps, ' bps', 1)}</b>, historis <b>72,5%</b> tetap lanjut turun dulu namun <b>44,6%</b> bergergaji/whipsaw (<b>jangan terkecoh anggap short-squeeze</b> &amp; jangan market-short di dasar candle merah).`
+        `<b>🌐 Kenapa Bursa-Bursa Lagi Beda Suara? (${fundBreadth.venue_count} Bursa):</b>`,
+        `• Baru <b>${fundBreadth.neg_count} bursa kecil</b> (${escHtml(fundBreadth.negative_venues.join(', '))}) yang ramai taruhan turun, sedangkan di <b>${fundBreadth.pos_count} bursa lainnya</b> orang masih taruhan naik sementara <b>investor besar Amerika masih jualan</b>.`,
+        `• <b>Artinya menurut sejarah:</b> Kondisi belang begini <b>72,5% ujung-ujungnya tetap lanjut turun dulu</b>, TAPI <b>44,6% jalannya naik-turun tajam kayak gergaji</b>. Jangan ketipu mengira harga bakal terbang tinggi, dan jangan nekat baru buka Short pas harga lagi merah di dasar!`
       );
     }
   }
   if (srGuard?.active) {
-    out.push(`<b>🛡️ Radar Short-Reload Squeeze vs Exhaustion 1H:</b>`);
     if (srGuard.stage === 'SHORT_RELOAD_SQUEEZE_ACTIVE') {
-      const magParts = [
-        srGuard.ema20d_usd && srGuard.ema20d_usd > srGuard.live_spot_usd * 0.99 ? `20D EMA <b>${fmtUsd(srGuard.ema20d_usd)}</b>` : null,
-        `median sapuan <b>${fmtUsd(srGuard.median_squeeze_target_usd)}</b> (+1,86%)`,
-        srGuard.prior_72h_peak_usd ? `puncak 72J <b>${fmtUsd(srGuard.prior_72h_peak_usd)}</b>` : null,
-      ].filter(Boolean).join(' / ');
       out.push(
-        `• Status: 🔥 <b>JANGAN SHORT DULU — SHORTERS BARU MENUMPUK</b> — harga <b>+${srGuard.ret_12h_pct}% (12J)</b> tapi Funding justru dingin/turun ke <b>${fmtSigned(srGuard.min_funding_8h_pct, '%', 4)}</b>${srGuard.okx_next_funding_8h_pct != null ? ` (Next <b>${fmtSigned(srGuard.okx_next_funding_8h_pct, '%', 4)}</b>)` : ''}.`,
-        `• Kantong Sapuan &amp; Rambu: Historis <b>68,7%</b> menyapu atas dulu (${magParts}; Early-Short PF 0,77). Tunggu shorters habis terbilas (<b>Funding &gt;= +0,0085%</b>) &amp; jangan FOMO kejar Long di pucuk.`
+        `<b>🛡️ Awas, Jangan Buru-Buru Pasang Short!</b>`,
+        `• Harga lagi naik <b>+${srGuard.ret_12h_pct}%</b>, tapi justru makin banyak orang nekat menumpuk taruhan turun (Short).`,
+        `• <b>Artinya:</b> Dalam sejarah (<b>69%</b> kejadian), bandar bakal menarik harga naik dulu sampai sekitar <b>${fmtUsd(srGuard.median_squeeze_target_usd)}</b> buat menyapu mereka sampai habis. Sabar tunggu mereka habis dulu, jangan ikut Short kecepatan dan jangan juga FOMO beli di pucuk.`
       );
     } else if (srGuard.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE') {
       out.push(
-        `• Status: 🔴 <b>SHORTERS SUDAH TERBILAS &amp; RELI BEAR PATAH (OOS WR 71,4% · PF 2,61)</b> — Funding sudah lompat panas ke <b>${fmtSigned(srGuard.max_funding_8h_pct, '%', 4)}</b>, Coinbase AS tetap diskon <b>${fmtSigned(srGuard.cb_prem_bps, ' bps', 1)}</b>, &amp; candle 1H tutup merah (SpotΔ <b>${fmtSigned(srGuard.spot_delta_1h_btc, ' BTC', 0)}</b>).`,
-        `• Rambu Mean-Reversion: Invalidation &gt; <b>${fmtUsd(srGuard.stop_loss_usd)}</b> (+${srGuard.risk_pct}%) • Target ayunan balik <b>${fmtUsd(srGuard.target_reversion_usd)}</b>.`
+        `<b>🔴 Para Pemasang Short Sudah Habis Tersapu &amp; Harga Mulai Patah:</b>`,
+        `• Bensin pendorong naik sudah habis, investor Amerika tetap tidak mau beli, dan harga 1 jam terakhir mulai berbalik turun.`,
+        `• <b>Artinya:</b> Harga rawan turun kembali menuju <b>${fmtUsd(srGuard.target_reversion_usd)}</b> (skenario turun ini batal kalau harga tembus di atas <b>${fmtUsd(srGuard.stop_loss_usd)}</b>).`
       );
     }
   }
   if (expPin?.pin_window_active) {
-    const tierLbl = expPin.tier === 'YEARLY_MEGA' ? 'Mega Expiry Tahunan' : expPin.tier === 'QUARTERLY' ? 'Expiry Kuartalan' : 'Expiry Bulanan';
-    const mpTxt = expPin.active_band_max_pain_usd
-      ? ` • MaxPain Aktif <b>${fmtUsd(expPin.active_band_max_pain_usd)}</b>${expPin.full_max_pain_usd && expPin.full_max_pain_usd !== expPin.active_band_max_pain_usd ? ` <i>(Total warisan ${fmtUsd(expPin.full_max_pain_usd)})</i>` : ''}`
-      : '';
+    const tierLbl = expPin.tier === 'YEARLY_MEGA' ? 'Tahunan Super Besar' : expPin.tier === 'QUARTERLY' ? '3-Bulanan Besar' : 'Bulanan';
+    const mpTxt = expPin.active_band_max_pain_usd ? ` di sekitar magnet <b>${fmtUsd(expPin.active_band_max_pain_usd)}</b>` : '';
     const wallTxt = (expPin.put_wall_below_usd || expPin.call_wall_above_usd)
-      ? ` • Koridor Opsi: PutWall <b>${fmtUsd(expPin.put_wall_below_usd)}</b> — CallWall <b>${fmtUsd(expPin.call_wall_above_usd)}</b>`
+      ? ` (dikurung antara lantai <b>${fmtUsd(expPin.put_wall_below_usd)}</b> dan atap <b>${fmtUsd(expPin.call_wall_above_usd)}</b>)`
       : '';
     out.push(
-      `<b>📌 Radar Gamma-Pin Deribit (${escHtml(tierLbl)} ${escHtml(expPin.expiry_code)} · ${expPin.hours_to_expiry}J Lagi):</b>`,
-      `• OI <b>${expPin.total_oi_btc ? expPin.total_oi_btc.toLocaleString('en-US') + ' BTC' : 'Aktif'}</b>${expPin.notional_usd_b ? ` (~$${expPin.notional_usd_b}B)` : ''}${mpTxt}${wallTxt}.`,
-      `• Statistik 95 Expiry (2019–2026): Rentang 36J pra-expiry menyempit <b>-11,9%</b> &amp; <b>67,9%</b> breakout atas / <b>56,8%</b> bawah rawan fakeout kembali ke range sblm 15:00 WIB <i>(catatan: jangan auto-short buta tepat stlh expiry karena drop-rate pasca-expiry hanya 20%)</i>.`
+      `<b>📌 Menjelang Jatuh Tempo Kontrak Taruhan Besar (${escHtml(tierLbl)} · ${expPin.hours_to_expiry} Jam Lagi):</b>`,
+      `• Ada kontrak taruhan raksasa${expPin.notional_usd_b ? ` senilai <b>~$${expPin.notional_usd_b} Miliar</b>` : ''} yang mau habis masa berlakunya. Biasanya sebelum jam <b>15:00 WIB</b> hari jatuh tempo, bandar menahan harga${mpTxt}${wallTxt} dan <b>68%</b> lonjakan ke atas cuma tusukan jebakan palsu.`
     );
   }
   return out;
@@ -4884,50 +4833,35 @@ export function formatSwingRadarTelegramLines(bt) {
   if (!bt) return [];
   const isBear = bt.swing_engine_mode === 'BEAR_SWING_MODE';
   const sp = bt.swing_plan || null;
-  const r200Pct = bt.price_to_ema200d_ratio != null ? `${Math.round(bt.price_to_ema200d_ratio * 100)}% dr 200D EMA` : null;
-  const d50Min = bt.min_dist_ema50d_21d_pct != null ? `low 21D ${bt.min_dist_ema50d_21d_pct.toFixed(1)}% dr 50D EMA` : null;
-  const regimeCtx = isBear
-    ? (bt.macro_swing_regime === 'BEAR_ELASTIC_DISCOUNT_ACTIVE'
-        ? `Diskon Elastis Aktif${r200Pct ? ` (${r200Pct}${d50Min ? `, ${d50Min}` : ''})` : ''}`
-        : `Bear No-Man's-Land${r200Pct ? ` (${r200Pct})` : ''} — belum cukup diskon`)
-    : `Bull Golden / Di Atas 200D EMA${bt.ema200d_usd ? ` (${fmtUsd(bt.ema200d_usd)})` : ''}`;
 
   const modeLine = isBear
-    ? `• Mode Otomatis: <b>🐻 BEAR SWING (7–14 Hari Mean-Reversion)</b> — ${escHtml(regimeCtx)}.`
-    : `• Mode Otomatis: <b>🐂 BULL SWING (14–30 Hari Trend-Riding)</b> — ${escHtml(regimeCtx)}.`;
+    ? `• Musim Pasar: <b>🐻 Musim Turun (Bear Market)</b> — kalau beli hanya untuk cari pantulan singkat 1–2 minggu.`
+    : `• Musim Pasar: <b>🐂 Musim Naik (Bull Market)</b> — bisa beli simpan ikut tren 2–4 minggu.`;
 
   const isConfirmed = bt.stage === 'CONFIRMED_INSTITUTIONAL' || bt.stage === 'CONFIRMED_PANIC_BOUNCE';
   const effStage = isConfirmed ? bt.stage : (bt.live_preview_stage === 'STAGE_2_BUILDING' ? 'STAGE_2_BUILDING' : bt.stage);
-  const compactReason = s => escHtml(String(s || '').replace(/\s*\([^)]*\)/g, '').trim());
 
   let statusLine = '';
   let planLine = '';
   if (isConfirmed) {
-    const subTag = isBear
-      ? (bt.bear_wave2_spring
-          ? `Wave-2 Bear Spring W1 ${fmtUsd(bt.bear_wave2_spring.w1_low_usd)} → W2 ${fmtUsd(bt.bear_wave2_spring.w2_low_usd)}`
-          : 'Wave-2 Bear Spring')
-      : (bt.stage === 'CONFIRMED_INSTITUTIONAL' ? 'Akumulasi Institusi' : 'Wyckoff / Kapitulasi Selesai');
-    statusLine = `• Status Sinyal: 🟢 <b>TERKONFIRMASI (${escHtml(subTag)})</b>`;
+    statusLine = `• Jawaban: 🟢 <b>YA, SUDAH MURAH &amp; PEMBELI MULAI MASUK!</b>`;
     if (sp) {
       planLine = isBear
-        ? `• Rencana Swing: Entry ~<b>${fmtUsd(sp.entry_usd)}</b> • Stop <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b> • <b>TP Penuh +${sp.take_profit_pct}% (${fmtUsd(sp.take_profit_usd)}${sp.ema20d_magnet_usd ? `, magnet 20D EMA ${fmtUsd(sp.ema20d_magnet_usd)}` : ''})</b> ATAU close <b>4H RSI &gt;= ${sp.rsi4h_exhaust_exit_level ?? 65}</b> (maks 14D).`
-        : `• Rencana Swing: Entry ~<b>${fmtUsd(sp.entry_usd)}</b> • Stop <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b> • Target Uji 21D <b>${fmtUsd(sp.initial_target_21d_high_usd)}</b> • Trailing <b>4H Supertrend(10,3)</b> stlh profit <b>&gt;= +7%</b> (maks 30D).`;
+        ? `• Rencana Beli Pantulan: Masuk ~<b>${fmtUsd(sp.entry_usd)}</b> • Batas Rugi (SL) <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b> • <b>Wajib Bungkus Semua Untung di ${fmtUsd(sp.take_profit_usd)} (+${sp.take_profit_pct}%)</b> (tahan maksimal 14 hari).`
+        : `• Rencana Beli Simpan: Masuk ~<b>${fmtUsd(sp.entry_usd)}</b> • Batas Rugi (SL) <b>${fmtUsd(sp.stop_loss_usd)} (-${sp.risk_pct}%)</b> • Target Awal <b>${fmtUsd(sp.initial_target_21d_high_usd)}</b> (kalau sudah untung +7%, biarkan jalan sambil dikawal pengaman).`;
     }
   } else if (isBear && bt.macro_swing_regime === 'BEAR_NO_MANS_LAND_BLOCKED') {
-    statusLine = `• Status Sinyal: 🚫 <b>DITAHAN (Bear No-Man's-Land)</b> — rawan jebakan bull-trap, tunggu diskon &lt;= -14,5% di bawah 50D EMA.`;
+    statusLine = `• Jawaban: 🚫 <b>BELUM (Masih Kemahalan / Tanggung)</b> — rawan jebakan naik palsu, tunggu harga diskon lebih murah dulu.`;
   } else if (effStage === 'STAGE_2_BUILDING') {
-    const missShort = (bt.missing || []).slice(0, 2).map(compactReason).filter(Boolean).join('; ');
-    statusLine = `• Status Sinyal: 🟡 <b>TAHAP AWAL TERBENTUK</b>${missShort ? ` — menunggu: ${missShort}.` : ' — menunggu konfirmasi close 8H.'}`;
+    statusLine = `• Jawaban: 🟡 <b>HAMPIR MATANG</b> — harga sudah mulai murah, tinggal tunggu penjual benar-benar habis dan harga berbalik naik.`;
   } else if (effStage === 'STAGE_1_FALLING_KNIFE') {
-    const missShort = (bt.missing || []).slice(0, 2).map(compactReason).filter(Boolean).join('; ');
-    statusLine = `• Status Sinyal: 🔴 <b>BELUM AMAN (Pisau Jatuh)</b>${missShort ? ` — menunggu: ${missShort}.` : ' — belum ada konfirmasi pembalikan.'}`;
+    statusLine = `• Jawaban: 🔴 <b>JANGAN BELI DULU (Harga Masih Jatuh)</b> — belum ada tanda lantai menahan, jangan tangkap pisau jatuh.`;
   } else {
-    statusLine = `• Status Sinyal: ⚪ <b>SIAGA</b> — harga belum berada di lantai diskon swing 21 hari.`;
+    statusLine = `• Jawaban: ⚪ <b>BELUM</b> — harga sekarang belum masuk zona diskon murah, jadi mesin masih pilih diam.`;
   }
 
   return [
-    `<b>🧭 Radar Swing Bottom 8H (Auto Bull/Bear):</b>`,
+    `<b>🧭 Apakah Sudah Murah Buat Beli Simpan 1–2 Minggu?</b>`,
     modeLine,
     statusLine,
     ...(planLine ? [planLine] : []),
@@ -4957,14 +4891,18 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const c4 = eng.chop_diagnostic_hud?.htf_4h_7d_range;
   const c1 = eng.chop_diagnostic_hud?.ltf_1h_48h_range;
   const chopLines = [];
-  if (c4) {
-    const c4Probe = c4.c2_probe_active
-      ? `probe ${c4.c2_probe_state.replace(/_/g, ' ').toLowerCase()} (risiko fakeout <b>${c4.c2_live_fakeout_prob_pct}%</b>)`
-      : `risiko fakeout jika wick di tepi ${c4.nearest_boundary === 'HIGH' ? 'atas' : 'bawah'} <b>${c4.c2_cond_fakeout_if_wick_pct}%</b>`;
-    chopLines.push(`• Range 4H (7D): <b>${fmtUsd(c4.range_low_usd)}–${fmtUsd(c4.range_high_usd)}</b> (48H: Naik <b>${c4.d1_prob_break_up_pct}%</b> | Turun <b>${c4.d1_prob_break_dn_pct}%</b> | Bertahan <b>${c4.d1_prob_stay_inside_pct}%</b>; ${c4Probe}).`);
-  }
-  if (c1) {
-    chopLines.push(`• Range 1H (48H): <b>${fmtUsd(c1.range_low_usd)}–${fmtUsd(c1.range_high_usd)}</b> (24H: Naik <b>${c1.d1_prob_break_up_pct}%</b> | Turun <b>${c1.d1_prob_break_dn_pct}%</b> | Bertahan <b>${c1.d1_prob_stay_inside_pct}%</b>).`);
+  const boxSrc = c1 || c4;
+  if (boxSrc) {
+    const fakePct = c4
+      ? (c4.c2_probe_active ? c4.c2_live_fakeout_prob_pct : c4.c2_cond_fakeout_if_wick_pct)
+      : null;
+    const edgeSide = c4?.nearest_boundary === 'HIGH' ? 'atap atas' : 'lantai bawah';
+    const fakeTxt = fakePct != null
+      ? `; hati-hati kalau nyundul ${edgeSide}, <b>${Math.round(fakePct)}%</b> sering cuma jebakan palsu lalu mental balik`
+      : '';
+    chopLines.push(
+      `• Untuk 1–2 hari ini, harga kemungkinan besar <b>main ping-pong di dalam kotak ${fmtUsd(boxSrc.range_low_usd)}–${fmtUsd(boxSrc.range_high_usd)}</b> (peluang bertahan di kotak <b>${Math.round(boxSrc.d1_prob_stay_inside_pct)}%</b>, tembus naik <b>${Math.round(boxSrc.d1_prob_break_up_pct)}%</b>, jebol turun <b>${Math.round(boxSrc.d1_prob_break_dn_pct)}%</b>${fakeTxt}).`
+    );
   }
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
@@ -4975,24 +4913,24 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
     header,
     `🕒 <code>${escHtml(toWibShort(eng.decision_timestamp_utc))}</code>`,
     '',
-    `<b>📌 Yang baru terjadi:</b>`,
+    `<b>📌 Apa yang barusan terjadi?</b>`,
     escHtml(nar.happened),
     '',
-    `<b>📍 Support &amp; Resistance:</b>`,
-    `• Support: ${nar.sr.support_line}`,
-    `• Resistance: ${nar.sr.resistance_line}`,
+    `<b>📍 Batas Lantai &amp; Atap Harga:</b>`,
+    `• Lantai penahan (Support): ${nar.sr.support_line}`,
+    `• Atap penghalang (Resistance): ${nar.sr.resistance_line}`,
     ...(swingRadarLines.length ? ['', ...swingRadarLines] : []),
     ...(bartRadarLines.length ? ['', ...bartRadarLines] : []),
     ...(liqMicroLines.length ? ['', ...liqMicroLines] : []),
     '',
-    `<b>🧠 Bacaan jeroan saat ini:</b>`,
+    `<b>🧠 Isi perut pasar &amp; kotak gerak:</b>`,
     ...nar.reads.map(r => `• ${r}`),
     ...chopLines,
     '',
-    `<b>🎯 Sikap / Action:</b>`,
+    `<b>🎯 Kesimpulan — Kamu harus ngapain sekarang?</b>`,
     nar.action,
     '',
-    `<i>Pemantauan otomatis v${LTF_ALERT_VERSION} • LTF Engine v${eng.version} • Edukasi, bukan nasihat keuangan.</i>`,
+    `<i>Bot Pantau Otomatis v${LTF_ALERT_VERSION} • Edukasi, bukan nasihat keuangan.</i>`,
   ];
 
   return lines.join('\n');

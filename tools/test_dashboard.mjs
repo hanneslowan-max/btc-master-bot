@@ -1370,11 +1370,11 @@ test('adaptive LTF swing bottom v1.16.0: otomatis switch BULL_SWING_MODE (14-30D
 
   // Telegram Auto-Regime Swing Radar lines cover Bull Confirmed, Bear Blocked, and Bear Confirmed
   const tgBull = formatSwingRadarTelegramLines(okSwing).join('\n');
-  assert.ok(tgBull.includes('BULL SWING (14–30 Hari Trend-Riding)') && tgBull.includes('TERKONFIRMASI') && tgBull.includes('4H Supertrend(10,3)'));
+  assert.ok(tgBull.includes('Musim Naik (Bull Market)') && tgBull.includes('YA, SUDAH MURAH') && tgBull.includes('dikawal pengaman'));
   const tgBearBlock = formatSwingRadarTelegramLines(bearTrap).join('\n');
-  assert.ok(tgBearBlock.includes('BEAR SWING') && tgBearBlock.includes("DITAHAN (Bear No-Man's-Land)"));
+  assert.ok(tgBearBlock.includes('Musim Turun (Bear Market)') && tgBearBlock.includes('BELUM (Masih Kemahalan / Tanggung)'));
   const tgBearOk = formatSwingRadarTelegramLines(okBearSwing).join('\n');
-  assert.ok(tgBearOk.includes('BEAR SWING (7–14 Hari Mean-Reversion)') && tgBearOk.includes('TP Penuh +8.5%') && tgBearOk.includes('4H RSI &gt;= 65'));
+  assert.ok(tgBearOk.includes('Musim Turun (Bear Market)') && tgBearOk.includes('Wajib Bungkus Semua Untung') && tgBearOk.includes('(+8.5%)'));
 
   // 9) 1H Long Washout: 5/6 derivatives clean on a red waterfall 1H bar -> capped at EARLY (waiting_price_turn: true)
   const washBase = {
@@ -1566,7 +1566,7 @@ test('Bear-Pump Bart 17/17 & Jeroan Retest Pangkal v1.17.0: Fase 1 Bart, Kontras
   assert.equal(fase1.stage, 'STAGE_1_BART_RETRACE_WARNING');
   assert.equal(fase1.origin_low_usd, 44800);
   assert.equal(fase1.peak_high_usd, 49550);
-  assert.ok(formatBearBartTelegramLines(fase1).join('\n').includes('FASE 1 — WASPADA POLA BART'));
+  assert.ok(formatBearBartTelegramLines(fase1).join('\n').includes('AWAS POLA BART'));
 
   // Contrast Group B Guard: if US Coinbase WAS actively buying (+3.2 bps), do NOT flag as Bart trap!
   const usBuying = evaluateBearPumpBartWatch({ live_spot_usd: 47400, cb_prem_bps: 3.2 }, null, spikeBars);
@@ -1590,7 +1590,7 @@ test('Bear-Pump Bart 17/17 & Jeroan Retest Pangkal v1.17.0: Fase 1 Bart, Kontras
   assert.equal(absorbed.active, true);
   assert.equal(absorbed.stage, 'ORIGIN_RETEST_ABSORBED');
   assert.equal(absorbed.absorption_score, 4);
-  assert.ok(formatBearBartTelegramLines(absorbed).join('\n').includes('PANGKAL DISERAP AS'));
+  assert.ok(formatBearBartTelegramLines(absorbed).join('\n').includes('TITIK AWAL DITADAH PEMBELI AMERIKA'));
 
   // 3) Fase 2B — Retrace breaks below Origin ($43,900 < 0.985 * $44,800) with deep Coinbase discount (-18 bps) & negative SpotΔ -> ORIGIN_RETEST_LEAKING!
   const leakedBars = [
@@ -1608,7 +1608,7 @@ test('Bear-Pump Bart 17/17 & Jeroan Retest Pangkal v1.17.0: Fase 1 Bart, Kontras
   }, null, leakedBars);
   assert.equal(leaked.active, true);
   assert.equal(leaked.stage, 'ORIGIN_RETEST_LEAKING');
-  assert.ok(formatBearBartTelegramLines(leaked).join('\n').includes('PANGKAL BOCOR'));
+  assert.ok(formatBearBartTelegramLines(leaked).join('\n').includes('LANTAI TITIK AWAL JEBOL / BOCOR'));
 });
 
 test('LTF Alert v1.18.0: Mon-Tue Weekly Open Offshore Fakeout & Intra-Range Wave-2 HL Sweep (+ Falsification Guards)', () => {
@@ -1684,7 +1684,7 @@ test('LTF Alert v1.18.0: Mon-Tue Weekly Open Offshore Fakeout & Intra-Range Wave
   assert.equal(w2Ok.target_rr, 2.0);
   assert.ok(w2Ok.stop_loss_usd < 42550 && w2Ok.take_profit_usd > 44000);
   const radarHtml = formatLiquidityMicroRadarLines(woTrig, w2Ok).join('\n');
-  assert.ok(radarHtml.includes('TERKONFIRMASI HIGH-CONVICTION') && radarHtml.includes('TERKONFIRMASI DISERAP SPOT'));
+  assert.ok(radarHtml.includes('Jebakan Lonjakan Awal Minggu') && radarHtml.includes('Sinyal Pantulan Setelah Sapu Bawah'));
 
   // Guard 2A (Naked CT SFP Falsification): Exact same candle wick & reclaim WITHOUT Spot Buyer Absorption (delta = -90 BTC) MUST BE REJECTED!
   const w2NoDelta = w2Bars.map((b, k) => k === 199 ? { ...b, delta: -90 } : b);
@@ -1752,7 +1752,7 @@ test('LTF Alert v1.19.0: evaluateSpotBuyingReturn — US Reclaim 6H, Heavy Clima
   });
   assert.equal(pathA.triggered, true);
   assert.equal(pathA.path, 'US_SPOT_RECLAIM_6H');
-  assert.ok(formatLiquidityMicroRadarLines(null, null, pathA).join('\n').includes('Coinbase AS Positif + Reclaim Atap 6J'));
+  assert.ok(formatLiquidityMicroRadarLines(null, null, pathA).join('\n').includes('masuknya pembeli Amerika dan tembus atap 6 jam terakhir'));
 
   // 4) Path B — Closed 1H HEAVY_SPOT_CLIMAX_ABSORPTION at dip ($45,800 < $47,420, SpotΔ +410 BTC = 41% vol >= 35%, CB Prem -1.2 bps >= -2.0 bps, Cool Funding -0.001%)
   const climaxBars = base1h.map((b, k) => k === 24 ? { ...b, o: 45150, h: 45950, l: 44980, c: 45800, v: 2200, delta: 410 } : b);
@@ -1862,7 +1862,7 @@ test('LTF Alert v1.20.0: Short-Reload Squeeze Shield, Post-Squeeze Exhaustion Fa
 
   const expHud = evaluateOptionsExpiryPin({ deribit_major_expiry: parsedExp }, nowDec24);
   const hudHtml = formatLiquidityMicroRadarLines(woBlocked, null, null, srgActive, expHud).join('\n');
-  assert.ok(hudHtml.includes('JANGAN SHORT DULU') && hudHtml.includes('Mega Expiry Tahunan 25DEC26'));
+  assert.ok(hudHtml.includes('jangan buka Short dulu') && hudHtml.includes('Tahunan Super Besar'));
 });
 
 test('LTF Alert v1.21.0: Trapped Underwater Late-Shorts at Drop Lows (Astronomer Dec 23 BE-Exit Detector & Negative Control)', () => {
@@ -1924,7 +1924,7 @@ test('LTF Alert v1.21.0: Trapped Underwater Late-Shorts at Drop Lows (Astronomer
   assert.ok(res.hrs_above_vwap >= 4 && res.short_oi_bars >= 4);
 
   const trapHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, res).join('\n');
-  assert.ok(trapHtml.includes('EXIT SHORT DI BE') && trapHtml.includes('$47,500'));
+  assert.ok(trapHtml.includes('keluar di harga modal/impas (BE)') && trapHtml.includes('$47,500'));
 
   // Negative Control: Long liquidation drop where OI DECREASED during the drop (no late shorts trapped!)
   const liqMap = new Map();
@@ -1999,7 +1999,7 @@ test('evaluateTrappedLateLongs: Dec 15 late-longs trap, Bull Coinbase guard, and
   assert.ok(res.intraday_short_plan && res.intraday_short_plan.stop_loss_usd === Math.round(46185 * 1.001));
 
   const trapHtml = formatLiquidityMicroRadarLines(null, null, null, null, null, null, res).join('\n');
-  assert.ok(trapHtml.includes('EXIT LONG DI BE') && trapHtml.includes('$43,675'));
+  assert.ok(trapHtml.includes('keluar saat balik modal (impas)') && trapHtml.includes('$43,675'));
 
   // Bull + Positive Coinbase Asymmetry Guard: blocks naked short when US Spot supports a bull trend!
   const resBullGuard = evaluateTrappedLateLongs({
@@ -2124,7 +2124,7 @@ test('multi-venue funding breadth v1.23: split-funding false-squeeze suppression
   assert.ok(radarTrig.take_profit_usd > radarTrig.close_1h_usd && radarTrig.stop_loss_usd < radarTrig.close_1h_usd);
 
   const html = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, radarTrig).join('\n');
-  assert.ok(html.includes('PENULARAN NEGATIF MAYORITAS') && html.includes('Tutup Short'));
+  assert.ok(html.includes('Mayoritas Bursa Kompak Taruhan Turun') && html.includes('Segera tutup posisi Short'));
 });
 
 
