@@ -1,0 +1,20 @@
+# Aturan Wajib Proyek BTC Quant Engine (`btc-master-bot` & `btc-analysis`)
+
+Aturan di bawah ini bersifat **mutlak dan selalu aktif** di setiap sesi percakapan maupun pengembangan kode:
+
+## 1. WAJIB Backtest Trading Kausal Dulu Sebelum Merekomendasikan Apa Pun di Luar Engine
+- **Dilarang keras** merekomendasikan, menyarankan, atau memvalidasi aturan, indikator, pola grafik, maupun "syarat tambahan yang bisa dipakai" **di luar ke-4 engine produksi** (`btc_master_engine.mjs`, `btc_ltf_alert.mjs`, `btc_ltf_engine.mjs`, `btc_scalp_engine.mjs`) **sebelum menjalankan *backtest* trading kausal terlebih dahulu**.
+- Setiap *backtest* wajib memenuhi **5 syarat ketat tanpa kompromi**:
+  1. **100% Kausal (*Zero-Lookahead*):** Harga *entry* hanya boleh diambil **setelah** seluruh syarat konfirmasi selesai ditutup pada `t_entry`, dan hasil *Take-Profit / Stop-Loss* hanya boleh diukur pada bar setelahnya (`f >= t_entry + 1`). **Dilarang keras** memakai statistik deskriptif jendela tumpang-tindih (misal menghitung sentuhan target yang sudah terjadi pada hari ke-1..4 padahal sinyal baru sah di hari ke-5).
+  2. **Potong Biaya Nyata (`12 bps` / `0.12%` round-trip):** Semua angka *Win Rate*, *Profit Factor (PF)*, dan *Net Expectancy* wajib sudah bersih dari biaya transaksi.
+  3. **Uji *Walk-Forward* (*In-Sample* vs *Out-of-Sample*):** Wajib positif & konsisten baik di periode lama (*IS*) maupun rezim modern ETF (*OOS 2023/2024–2026*).
+  4. **Cek Kecukupan Sampel & Ruang *Risk-to-Reward*:** Tolak aturan yang saat sinyal sah sudah terlanjur mepet atap target atau hanya muncul beberapa kali dalam satu dekade.
+  5. **Wajib Uji Filter Mikrostruktur/Orderflow (`Coinbase Premium` & `Spot Taker Delta`):** Jangan pernah menyetujui pola grafik murni tanpa menguji perbedaan hasil saat institusi AS beli vs jual.
+- Jika suatu ide/aturan luar (termasuk klaim analis X/CT) **belum di-backtest kausal** atau **gagal lolos ke-5 syarat di atas**, **jangan pernah direkomendasikan** sebagai aturan pakai kepada user — langsung laporkan angka kegagalannya secara jujur.
+
+## 2. Gaya Komunikasi & Notifikasi: Bahasa Simpel Bebas Jargon (ELI15)
+- Gunakan Bahasa Indonesia sehari-hari yang langsung mudah dipahami remaja 15 tahun (tanpa istilah teknis rumit yang tidak dijelaskan), namun **wajib mempertahankan 100% angka presisi** (`$` harga, `%` peluang, *Stop-Loss*, *Take-Profit*, dan jam `WIB`).
+
+## 3. Paritas `100%` SHA-256 & Verifikasi Unit Test Lintas Kedua Repo
+- File bersama (`btc_master_engine.mjs`, `btc_ltf_alert.mjs`, `btc_ltf_engine.mjs`, `btc_scalp_engine.mjs`, `lib/quant_core.mjs`, `docs/ENGINE_LESSONS_PLAYBOOK.md`, dan `AGENTS.md`) wajib identik *byte-for-byte* (`sha256sum`) di `hanneslowan-max/btc-master-bot` dan `hanneslowan-max/btc-analysis`.
+- Wajib lulus `node --test tools/test_dashboard.mjs` dan `node btc_scalp_engine.mjs --verify-canary` sebelum *commit & push*.
