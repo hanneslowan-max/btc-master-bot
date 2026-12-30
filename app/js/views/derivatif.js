@@ -29,25 +29,42 @@ export function viewDerivatif(rerender) {
   ];
 }
 
-// ---------- Short-Term 1H / 4H / 6H OI & Perp vs Spot Flow Diagnosis ----------
+// ---------- Short-Term Intra-Hour / 1H / 4H / 6H OI & Perp vs Spot Flow Diagnosis ----------
 function shortTermOiCard() {
   const rad = radarsModel(), mic = microModel();
   const fl = rad?.data?.intraday_flow;
   if (!fl) return null;
   const oi1 = L.oiRegimeMeta(fl.oi_regime_1h), oi4 = L.oiRegimeMeta(fl.oi_regime_4h);
+  const hasLiveOi = fl.oi_regime_live_1h && fl.oi_regime_live_1h !== 'UNAVAILABLE';
+  const oiLive = hasLiveOi ? L.oiRegimeMeta(fl.oi_regime_live_1h) : null;
+  const asideChip = hasLiveOi && fl.oi_regime_live_1h !== 'FLAT_BALANCED'
+    ? chip(oiLive.tone, `Jam ini: ${oiLive.label}`)
+    : chip(oi1.tone, oi1.label);
   const drv = L.flowDriverMeta(fl.flow_driver_1h);
+  const liveMs = rad?.live_at_ms || mic?.live_at_ms || null;
+  const spotLive = fl.spot_delta_live_1h_btc ?? mic?.data?.binance_spot_delta_live_1h_btc;
   return card({
-    title: 'Diagnosa kontrak jangka pendek (1 jam · 4 jam · 6 jam)',
-    sub: rad?.at_utc ? `Membedakan Short Covering vs Long/Short baru masuk pada snapshot ${wibDateTime(rad.at_utc)} (${ago(rad.at_utc)})` : 'Perubahan Coin-OI & Perp Taker Delta per jam',
-    aside: chip(oi1.tone, oi1.label),
+    title: 'Diagnosa kontrak jangka pendek (Jam berjalan · 1 jam · 4 jam · 6 jam)',
+    sub: liveMs
+      ? `Diperbarui langsung tiap 2 menit (${wibTime(liveMs)}) · membedakan Short Covering vs Long/Short baru masuk`
+      : (rad?.at_utc ? `Membedakan Short Covering vs Long/Short baru masuk pada snapshot ${wibDateTime(rad.at_utc)} (${ago(rad.at_utc)})` : 'Perubahan Coin-OI & Perp Taker Delta per jam'),
+    aside: asideChip,
     cls: 'wide',
     body: [
-      h('p', { class: 'verdict' }, `1 jam terakhir: ${oi1.label} · Penggerak orderflow: ${drv.label}`),
+      h('p', { class: 'verdict' },
+        hasLiveOi
+          ? `Jam berjalan: ${oiLive.label} · 1 jam tutup: ${oi1.label} · Penggerak orderflow: ${drv.label}`
+          : `1 jam terakhir: ${oi1.label} · Penggerak orderflow: ${drv.label}`),
       kv([
-        ['Perubahan harga vs ΔOI 1 jam', `${pct(fl.price_1h_chg_pct, 2)} · ΔOI ${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)})`, oi1.label],
-        ['Perubahan harga vs ΔOI 4 jam', `${pct(fl.price_4h_chg_pct, 2)} · ΔOI ${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)})`, oi4.label],
+        hasLiveOi ? [
+          `Jam berjalan (${fl.oi_source || 'Perp'})`,
+          `${pct(fl.price_live_1h_chg_pct, 2)} · ΔOI ${signed(fl.oi_live_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_live_1h_chg_pct, 2)})`,
+          oiLive.label,
+        ] : null,
+        ['Perubahan harga vs ΔOI 1 jam tutup', `${pct(fl.price_1h_chg_pct, 2)} · ΔOI ${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)})`, oi1.label],
+        ['Perubahan harga vs ΔOI 4 jam tutup', `${pct(fl.price_4h_chg_pct, 2)} · ΔOI ${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)})`, oi4.label],
         ['Adu PerpΔ vs SpotΔ (1 jam / 4 jam)', `Perp ${signed(fl.perp_delta_1h_btc, 0, ' BTC')} vs Spot ${signed(fl.spot_delta_1h_btc, 0, ' BTC')}`,
-          `4 jam: Perp ${signed(fl.perp_delta_4h_btc, 0, ' BTC')} vs Spot ${signed(fl.spot_delta_4h_btc, 0, ' BTC')}`],
+          `4 jam: Perp ${signed(fl.perp_delta_4h_btc, 0, ' BTC')} vs Spot ${signed(fl.spot_delta_4h_btc, 0, ' BTC')}${spotLive != null ? ` · berjalan Spot ${signed(spotLive, 0, ' BTC')}` : ''}${fl.perp_delta_live_1h_btc != null ? ` / Perp ${signed(fl.perp_delta_live_1h_btc, 0, ' BTC')}` : ''}`],
         ['OKX OI 6 jam & Taker 1 jam', `OI 6j ${pct(fl.okx_oi_6h_chg_pct ?? mic?.data?.okx_oi_6h_chg_pct, 2)}`,
           (fl.okx_taker_buy_1h_m != null && fl.okx_taker_sell_1h_m != null) ? `taker beli $${num(fl.okx_taker_buy_1h_m, 1)} jt vs jual $${num(fl.okx_taker_sell_1h_m, 1)} jt` : null],
         ['Hyperliquid OI & Prediksi Funding OKX', fl.hl_oi_btc != null ? `${num(fl.hl_oi_btc, 0)} BTC (basis ${signed(fl.hl_basis_usd, 1, ' USD')})` : '–',

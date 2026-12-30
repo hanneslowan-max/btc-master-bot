@@ -11,7 +11,7 @@ on:
   schedule:
     - cron: '11 * * * *'
   workflow_run:
-    workflows: ['btc-master-v2-bot', 'btc-ltf-1h-alert']
+    workflows: ['btc-master-v2-bot', 'btc-ltf-1h-alert', 'btc-spot-buying-watch']
     types: [completed]
   # Manual button, or an exact hourly POST /dispatches from cron-job.org.
   workflow_dispatch:
@@ -35,6 +35,15 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.name != 'btc-spot-buying-watch' ||
+      contains(github.event.workflow_run.run_started_at, ':00:') ||
+      contains(github.event.workflow_run.run_started_at, ':01:') ||
+      contains(github.event.workflow_run.run_started_at, ':02:') ||
+      contains(github.event.workflow_run.run_started_at, ':03:') ||
+      contains(github.event.workflow_run.run_started_at, ':04:') ||
+      contains(github.event.workflow_run.run_started_at, ':05:')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

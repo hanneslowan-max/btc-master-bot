@@ -7,6 +7,7 @@ import { createTicker } from './live_price.js';
 import { computeLtfLive, loadEngine } from './ltf_live.js';
 import { computeScalpLive } from './scalp_live.js';
 import { refreshDerivs, CURRENT_EVERY_MS } from './derivs_live.js';
+import { refreshMicroLive, MICRO_EVERY_MS } from './micro_live.js';
 import { refreshNotif } from './notif_live.js';
 import { viewRingkasan } from './views/ringkasan.js';
 import { viewDerivatif } from './views/derivatif.js';
@@ -163,6 +164,23 @@ const ticker = createTicker(
   },
   status => { if (status !== state.tickerStatus) { state.tickerStatus = status; if (status === 'off' || status === 'down') state.ticker = null; paintChrome(); paintLive(); } });
 
+// ---------- Live Jeroan (Orderflow, ΔOI & Orderbook Walls): every 2m on Ringkasan / LTF / Derivatif ----------
+const MICRO_ROUTES = new Set(['ringkasan', 'ltf', 'derivatif']);
+let microTimer = null;
+async function tickMicro(force = false) {
+  if (document.hidden || (!force && !MICRO_ROUTES.has(state.route))) return;
+  if (force) render();
+  const changed = await refreshMicroLive({ force });
+  if ((changed || force) && MICRO_ROUTES.has(state.route)) render();
+}
+function scheduleMicro() {
+  clearInterval(microTimer); microTimer = null;
+  if (document.hidden || !MICRO_ROUTES.has(state.route)) return;
+  tickMicro(false);
+  microTimer = setInterval(() => tickMicro(false), MICRO_EVERY_MS);
+}
+document.addEventListener('app:refresh-micro', () => tickMicro(true));
+
 // ---------- Derivatives: polled only while their screen is the one being looked at ----------
 let derivsTimer = null;
 async function tickDerivs() {
@@ -212,6 +230,7 @@ function wake() {
   snapTimer = setInterval(loadSnapshot, SNAPSHOT_EVERY_MS);
   scheduleLtf();
   scheduleScalp();
+  scheduleMicro();
   scheduleDerivs();
   tickNotif();
 }
@@ -219,6 +238,7 @@ function wake() {
 function sleep() {
   if (!PRICE_IN_BACKGROUND) ticker.stop();
   clearInterval(snapTimer); clearTimeout(ltfTimer); clearTimeout(scalpTimer);
+  clearInterval(microTimer); microTimer = null;
   clearInterval(derivsTimer); derivsTimer = null;
 }
 
@@ -233,6 +253,7 @@ window.addEventListener('hashchange', () => {
   state.route = readRoute();
   render();
   if (state.route === 'scalp' && scalpAt < lastQuarterHour() + 20000) refreshScalpLive();
+  scheduleMicro();
   scheduleDerivs();
   tickNotif();
   window.scrollTo(0, 0);

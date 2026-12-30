@@ -2,15 +2,15 @@
 import { h } from '../dom.js';
 import { card, chip, kv, table, tile, check, empty } from '../ui.js';
 import { mountChart, sparkline } from '../charts.js';
-import { usd, pct, num, signed, usdMillions, wibDateTime, wibShort, dateId, ago } from '../format.js';
+import { usd, pct, num, signed, usdMillions, wibDateTime, wibTime, wibShort, dateId, ago } from '../format.js';
 import * as L from '../labels.js';
-import { htfModel, ltfModel, scalpModel, radarsModel, microModel, priceNow } from '../store.js';
+import { state, htfModel, ltfModel, scalpModel, radarsModel, microModel, priceNow } from '../store.js';
 
 export function viewRingkasan() {
   const htf = htfModel(), ltf = ltfModel(), scalp = scalpModel(), radars = radarsModel(), micro = microModel();
   return [
     h('div', { class: 'page-head' }, h('h1', null, 'Ringkasan pasar BTC'),
-      h('p', { class: 'sub' }, 'Harga bergerak langsung. Engine LTF & Scalp (15m) dihitung langsung di perangkat ini, engine HTF & radar jeroan dari snapshot server.')),
+      h('p', { class: 'sub' }, 'Harga bergerak langsung. Jeroan (Coinbase, SpotΔ vs PerpΔ, ΔOI & tembok orderbook) diperbarui otomatis tiap 2 menit, Scalp tiap 15m, LTF tiap 30m, & snapshot 15 radar penuh tiap jam.')),
     h('div', { class: 'row' }, heroCard(ltf)),
     h('div', { class: 'row' }, htfVerdict(htf), ltfVerdict(ltf), scalpVerdict(scalp)),
     h('div', { class: 'row' }, jeroanRadarCard(radars, micro), cycleBottomSummaryCard(htf, micro)),
@@ -211,6 +211,11 @@ function jeroanRadarCard(radars, micro) {
 
   const fl = r.intraday_flow || {}, ow = r.orderbook_walls || null;
   const oi1Meta = L.oiRegimeMeta(fl.oi_regime_1h);
+  const hasLiveOi = fl.oi_regime_live_1h && fl.oi_regime_live_1h !== 'UNAVAILABLE';
+  const oiLiveMeta = hasLiveOi ? L.oiRegimeMeta(fl.oi_regime_live_1h) : null;
+  const oiHeadChip = hasLiveOi && fl.oi_regime_live_1h !== 'FLAT_BALANCED'
+    ? chip(oiLiveMeta.tone, `Jam ini: ${oiLiveMeta.label}`, { strong: false })
+    : chip(oi1Meta.tone, oi1Meta.label, { strong: false });
   const drvMeta = L.flowDriverMeta(fl.flow_driver_1h);
   const pocketParts = [];
   if (ow?.downside_air_pocket) {
@@ -223,9 +228,30 @@ function jeroanRadarCard(radars, micro) {
   }
 
   const atStamp = radars?.at_utc || micro?.at_utc;
+  const liveMs = radars?.live_at_ms || micro?.live_at_ms || null;
+  const microBusy = state.microLiveStatus === 'loading';
+  const subTxt = liveMs
+    ? `Jeroan langsung tiap 2 mnt (${wibTime(liveMs)})${atStamp ? ` · snapshot 15 radar ${wibDateTime(atStamp)}` : ''}`
+    : (atStamp ? `Snapshot mikrostruktur ${wibDateTime(atStamp)} (${ago(atStamp)})` : '15 radar orderflow kausal 1H / 4H / 8H / 12H');
+
+  const spotLiveVal = fl.spot_delta_live_1h_btc ?? m.binance_spot_delta_live_1h_btc;
+  const oiParts = [];
+  if (fl.oi_live_1h_chg_pct != null) {
+    oiParts.push(`Jam berjalan (${fl.oi_source || 'Perp'}): harga ${pct(fl.price_live_1h_chg_pct, 2)} · ΔOI ${signed(fl.oi_live_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_live_1h_chg_pct, 2)} → ${oiLiveMeta?.label || '–'})`);
+  }
+  if (fl.oi_1h_chg_pct != null) {
+    oiParts.push(`Tutup 1j ${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)} → ${oi1Meta.label})`);
+  }
+  if (fl.oi_4h_chg_pct != null) {
+    oiParts.push(`4j ${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)} → ${L.oiRegimeMeta(fl.oi_regime_4h).label})`);
+  }
+  if (fl.okx_oi_6h_chg_pct != null) {
+    oiParts.push(`OKX OI 6j ${pct(fl.okx_oi_6h_chg_pct, 2)}`);
+  }
+
   return card({
     title: 'Radar jeroan & jebakan pasar (v1.25)',
-    sub: atStamp ? `Snapshot mikrostruktur ${wibDateTime(atStamp)} (${ago(atStamp)})` : '15 radar orderflow kausal 1H / 4H / 8H / 12H',
+    sub: subTxt,
     aside: chip(badge[0], badge[1]),
     cls: 'wide',
     body: [
@@ -234,12 +260,12 @@ function jeroanRadarCard(radars, micro) {
         h('li', null,
           h('div', { class: 'pillar-head' }, h('span', null, '1. Investor AS (Coinbase) & adu Tunai (Spot) vs Utang (Perp)'), cbChip),
           h('p', { class: 'pillar-detail' },
-            `Selisih AS ${signed(m.cb_prem_usd, 0, ' USD')} · pulih 24j ${signed(m.cb_prem_improve24h_bps, 1, ' bps')} · SpotΔ 1j ${signed(fl.spot_delta_1h_btc ?? m.binance_spot_delta_1h_btc, 0, ' BTC')}${m.binance_spot_delta_live_1h_btc != null ? ` (berjalan ${signed(m.binance_spot_delta_live_1h_btc, 0, ' BTC')})` : ''}${fl.perp_delta_1h_btc != null ? ` vs PerpΔ 1j ${signed(fl.perp_delta_1h_btc, 0, ' BTC')} (${drvMeta.label})` : ''}.`)),
+            `Selisih AS ${signed(m.cb_prem_usd, 0, ' USD')} · pulih 24j ${signed(m.cb_prem_improve24h_bps, 1, ' bps')} · SpotΔ 1j ${signed(fl.spot_delta_1h_btc ?? m.binance_spot_delta_1h_btc, 0, ' BTC')}${spotLiveVal != null ? ` (berjalan ${signed(spotLiveVal, 0, ' BTC')})` : ''}${fl.perp_delta_1h_btc != null ? ` vs PerpΔ 1j ${signed(fl.perp_delta_1h_btc, 0, ' BTC')}${fl.perp_delta_live_1h_btc != null ? ` (berjalan ${signed(fl.perp_delta_live_1h_btc, 0, ' BTC')})` : ''} (${drvMeta.label})` : ''}.`)),
         h('li', null,
-          h('div', { class: 'pillar-head' }, h('span', null, '2. Diagnosa kontrak OI 1j / 4j (Short Covering vs Posisi Baru)'), chip(oi1Meta.tone, oi1Meta.label, { strong: false })),
+          h('div', { class: 'pillar-head' }, h('span', null, '2. Diagnosa kontrak OI (Jam berjalan · 1j · 4j: Short Covering vs Long Baru)'), oiHeadChip),
           h('p', { class: 'pillar-detail' },
-            fl.oi_1h_chg_pct != null
-              ? `ΔOI 1j ${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)}) · ΔOI 4j ${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)} → ${L.oiRegimeMeta(fl.oi_regime_4h).label})${fl.okx_oi_6h_chg_pct != null ? ` · OKX OI 6j ${pct(fl.okx_oi_6h_chg_pct, 2)}` : ''}.`
+            oiParts.length
+              ? oiParts.join(' · ') + '.'
               : (m.okx_oi_6h_chg_pct != null ? `OKX OI 6j ${pct(m.okx_oi_6h_chg_pct, 2)} · 24j ${pct(m.okx_oi_24h_chg_pct, 1)}.` : 'Menunggu pembacaan perubahan OI per jam.'))),
         h('li', null,
           h('div', { class: 'pillar-head' }, h('span', null, '3. Sebaran funding 9 bursa (cek jebakan Split Funding)'), chip(fbMeta.tone, fbMeta.label, { strong: false })),
@@ -259,7 +285,15 @@ function jeroanRadarCard(radars, micro) {
             chip(L.swingStageMeta(bt.stage).tone, bt.swing_engine_mode === 'BEAR_SWING_MODE' ? 'Mode Bear Swing' : 'Mode Bull Swing', { strong: false })),
           h('p', { class: 'pillar-detail' },
             `Cuci Long ${num(lw.score ?? 0)}/6 · Cuci Short ${num(sw.score ?? 0)}/6${ow ? ` · Tebal 6 lantai Bid ${num(ow.bid_top6_total_btc, 0)} BTC vs 6 atap Ask ${num(ow.ask_top6_total_btc, 0)} BTC` : (sr.s1_label ? ` · Lantai ${sr.s1_label} · Atap ${sr.r1_label || '–'}` : '')}${pocketParts.length ? ' · ' + pocketParts.join(' · ') : ''}.`))),
-      h('a', { class: 'more', href: '#/ltf' }, 'Buka tabel tembok antrean BTC & rincian lengkap 15 radar di Engine LTF'),
+      h('div', { class: 'actions', style: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' } },
+        h('button', {
+          type: 'button',
+          class: 'btn',
+          style: { minHeight: '30px', fontSize: '12px' },
+          disabled: microBusy,
+          onClick: () => document.dispatchEvent(new CustomEvent('app:refresh-micro')),
+        }, microBusy ? 'Memperbarui jeroan…' : 'Perbarui jeroan sekarang'),
+        h('a', { class: 'more', href: '#/ltf' }, 'Buka tabel tembok antrean BTC & rincian lengkap 15 radar di Engine LTF')),
     ],
   });
 }

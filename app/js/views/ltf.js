@@ -2,7 +2,7 @@
 import { h, replace } from '../dom.js';
 import { card, chip, kv, table, meter, check, notice, empty } from '../ui.js';
 import { mountChart, coneChart, legend } from '../charts.js';
-import { usd, pct, num, signed, wibDateTime, ago, idText, parsePriceInput } from '../format.js';
+import { usd, pct, num, signed, wibDateTime, wibTime, ago, idText, parsePriceInput } from '../format.js';
 import * as L from '../labels.js';
 import { touchPct, raceFirst } from '../ltf_core.js';
 import { state, ltfModel, radarsModel, microModel } from '../store.js';
@@ -29,9 +29,17 @@ export function viewLtf() {
 
 function pageHead(d, ltf) {
   const origin = !ltf ? '' : ltf.origin === 'live' ? 'dihitung langsung di perangkat ini' : 'dari snapshot server';
+  const busy = state.microLiveStatus === 'loading';
   return h('div', { class: 'page-head' },
     h('h1', null, 'Engine LTF' + (d?.version ? ` · Risk Shield & Probability HUD v${d.version}` : '')),
-    h('p', { class: 'sub' }, d ? `Bar 1H ${wibDateTime(d.decision_timestamp_utc)} (${ago(d.decision_timestamp_utc)}) · ${origin}` : 'Keluaran btc_ltf_engine.mjs'));
+    h('p', { class: 'sub' }, d ? `Bar 1H ${wibDateTime(d.decision_timestamp_utc)} (${ago(d.decision_timestamp_utc)}) · ${origin} · jeroan diperbarui otomatis tiap 2 menit` : 'Keluaran btc_ltf_engine.mjs'),
+    h('button', {
+      type: 'button',
+      class: 'btn',
+      style: { marginLeft: 'auto', minHeight: '32px', fontSize: '12px' },
+      disabled: busy,
+      onClick: () => document.dispatchEvent(new CustomEvent('app:refresh-micro')),
+    }, busy ? 'Memperbarui…' : 'Perbarui jeroan'));
 }
 
 function mtfCard(d) {
@@ -261,38 +269,56 @@ function tacticalRadarsSection() {
       body: [empty('Menunggu data radar taktis dari snapshot server…')],
     }))];
   }
-  const r = rad.data, m = mic?.data || {};
+  const r = rad.data, m = mic?.data || {}, liveMs = rad.live_at_ms || mic?.live_at_ms || null;
   return [
-    h('div', { class: 'row' }, spotVsPerpOiCard(r, m), orderbookWallsCard(r)),
+    h('div', { class: 'row' }, spotVsPerpOiCard(r, m, liveMs), orderbookWallsCard(r, liveMs)),
     h('div', { class: 'row' }, swing8hCard(r), washoutSpotCard(r, m)),
     h('div', { class: 'row' }, trapMatrixCard(r, rad.at_utc)),
   ];
 }
 
-function spotVsPerpOiCard(r, m) {
+function spotVsPerpOiCard(r, m, liveMs = null) {
   const fl = r.intraday_flow || {};
   const oi1 = L.oiRegimeMeta(fl.oi_regime_1h), oi4 = L.oiRegimeMeta(fl.oi_regime_4h);
+  const hasLiveOi = fl.oi_regime_live_1h && fl.oi_regime_live_1h !== 'UNAVAILABLE';
+  const oiLive = hasLiveOi ? L.oiRegimeMeta(fl.oi_regime_live_1h) : null;
+  const asideChip = hasLiveOi && fl.oi_regime_live_1h !== 'FLAT_BALANCED'
+    ? chip(oiLive.tone, `Jam ini: ${oiLive.label}`)
+    : chip(oi1.tone, oi1.label);
   const drv = L.flowDriverMeta(fl.flow_driver_1h);
   const spot1 = fl.spot_delta_1h_btc ?? m.binance_spot_delta_1h_btc;
+  const spotLive = fl.spot_delta_live_1h_btc ?? m.binance_spot_delta_live_1h_btc;
   const spot4 = fl.spot_delta_4h_btc ?? m.bin_spot_delta_4h_latest_btc;
   const tkBuy = fl.okx_taker_buy_1h_m ?? m.okx_taker_1h_buy_m;
   const tkSell = fl.okx_taker_sell_1h_m ?? m.okx_taker_1h_sell_m;
   return card({
     title: 'Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J',
-    sub: 'Membedakan kenaikan asli tunai vs short covering vs pembeli pucuk baru',
-    aside: chip(oi1.tone, oi1.label),
+    sub: liveMs
+      ? `Langsung diperbarui tiap 2 menit (${wibTime(liveMs)}) · membedakan short covering vs posisi baru`
+      : 'Membedakan kenaikan asli tunai vs short covering vs pembeli pucuk baru',
+    aside: asideChip,
     body: [
-      h('p', { class: 'verdict' }, `${drv.label} · 1 jam: ${oi1.label}`),
+      h('p', { class: 'verdict' },
+        hasLiveOi
+          ? `Jam berjalan: ${oiLive.label} · Tutup 1j: ${oi1.label} (${drv.label})`
+          : `${drv.label} · 1 jam: ${oi1.label}`),
       kv([
+        hasLiveOi ? [
+          `Coin-OI jam berjalan (${fl.oi_source || 'Perp'})`,
+          `ΔOI ${signed(fl.oi_live_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_live_1h_chg_pct, 2)})`,
+          `harga jam ini ${pct(fl.price_live_1h_chg_pct, 2)} → ${oiLive.label}`,
+        ] : null,
         ['Spot Taker Delta (1j / 4j tutup)', `${signed(spot1, 0, ' BTC')} / ${signed(spot4, 0, ' BTC')}`,
-          m.binance_spot_delta_live_1h_btc != null ? `jam berjalan ${signed(m.binance_spot_delta_live_1h_btc, 0, ' BTC')}` : null],
+          spotLive != null ? `jam berjalan ${signed(spotLive, 0, ' BTC')}` : null],
         ['Perp Taker Delta (1j / 4j tutup)', `${signed(fl.perp_delta_1h_btc, 0, ' BTC')} / ${signed(fl.perp_delta_4h_btc, 0, ' BTC')}`,
-          fl.perp_delta_source ? `sumber ${fl.perp_delta_source}` : null],
+          fl.perp_delta_live_1h_btc != null
+            ? `jam berjalan ${signed(fl.perp_delta_live_1h_btc, 0, ' BTC')}${fl.perp_delta_source ? ` (${fl.perp_delta_source})` : ''}`
+            : (fl.perp_delta_source ? `sumber ${fl.perp_delta_source}` : null)],
         ['Taker Kontrak OKX 1 jam', (tkBuy != null && tkSell != null) ? `Beli $${num(tkBuy, 1)} jt vs Jual $${num(tkSell, 1)} jt` : '–',
           (tkBuy > 0 && tkSell > 0) ? `rasio beli/jual ${num(tkBuy / tkSell, 2)}×` : null],
-        ['Perubahan Coin-OI 1 jam', fl.oi_1h_chg_pct != null ? `${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)})` : '–',
-          fl.oi_latest_btc ? `total ${num(fl.oi_latest_btc, 0)} BTC (${fl.oi_source || 'Perp'})` : null],
-        ['Perubahan Coin-OI 4 jam', fl.oi_4h_chg_pct != null ? `${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)})` : '–', oi4.label],
+        ['Perubahan Coin-OI 1 jam tutup', fl.oi_1h_chg_pct != null ? `${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)})` : '–',
+          fl.oi_latest_btc ? `total kini ${num(fl.oi_latest_btc, 0)} BTC (${fl.oi_source || 'Perp'})` : null],
+        ['Perubahan Coin-OI 4 jam tutup', fl.oi_4h_chg_pct != null ? `${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)})` : '–', oi4.label],
         ['Perubahan OI OKX 6 jam / 24 jam', `${pct(fl.okx_oi_6h_chg_pct ?? m.okx_oi_6h_chg_pct, 2)} / ${pct(fl.okx_oi_24h_chg_pct ?? m.okx_oi_24h_chg_pct, 1)}`],
         ['Hyperliquid OI & Basis Perp', fl.hl_oi_btc != null ? `${num(fl.hl_oi_btc, 0)} BTC` : '–',
           fl.hl_basis_usd != null ? `basis ${signed(fl.hl_basis_usd, 1, ' USD')} (${signed(fl.hl_prem_bps, 1, ' bps')})` : null],
@@ -302,7 +328,7 @@ function spotVsPerpOiCard(r, m) {
   });
 }
 
-function orderbookWallsCard(r) {
+function orderbookWallsCard(r, liveMs = null) {
   const ow = r.orderbook_walls;
   if (!ow) {
     return card({
@@ -335,7 +361,7 @@ function orderbookWallsCard(r) {
   const downP = ow.downside_air_pocket, upP = ow.upside_air_pocket;
   return card({
     title: 'Tembok antrean orderbook (Spot) & ruang kosong',
-    sub: `Gabungan buku antrean tunai Binance + Coinbase Spot · total 6 Bid ${num(ow.bid_top6_total_btc, 0)} BTC vs 6 Ask ${num(ow.ask_top6_total_btc, 0)} BTC`,
+    sub: `${liveMs ? `Langsung (${wibTime(liveMs)}) · ` : ''}Binance + Coinbase Spot · total 6 Bid ${num(ow.bid_top6_total_btc, 0)} BTC vs 6 Ask ${num(ow.ask_top6_total_btc, 0)} BTC`,
     aside: sideChip,
     body: [
       rows.length

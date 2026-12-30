@@ -54,6 +54,7 @@ import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/de
 import { state, derivsModel, factsNow, scalpModel, radarsModel, microModel } from '../app/js/store.js';
 import * as B from '../app/js/brief_core.js';
 import { premium } from '../app/js/notif_live.js';
+import { parseLiveMicroPayload } from '../app/js/micro_core.js';
 import { viewRingkasan, collectLevels } from '../app/js/views/ringkasan.js';
 import { viewHtf, computeCycleBottomStatus } from '../app/js/views/htf.js';
 import { viewLtf, buildTrapMatrixRows } from '../app/js/views/ltf.js';
@@ -2567,8 +2568,71 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.25)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
     assert.ok(htfTxt.includes('Anatomi dasar siklus bear sejati vs palsu (Hukum #14') && htfTxt.includes('29JAN27'));
     assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('9 radar jebakan likuidasi'));
-    assert.ok(derivTxt.includes('Diagnosa kontrak jangka pendek (1 jam · 4 jam · 6 jam)') && derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
+    assert.ok(derivTxt.includes('Diagnosa kontrak jangka pendek (Jam berjalan · 1 jam · 4 jam · 6 jam)') && derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
     assert.ok(scalpTxt.includes('7/7'));
+
+    // 4) Live 2-minute browser microstructure overlay test (flips live intra-hour chip to "Jam ini: Long baru masuk")
+    const tLive = Date.parse('2026-12-30T15:24:00Z');
+    const hStart = Date.parse('2026-12-30T15:00:00Z');
+    const makeK = (openMs, o, c, v, tb) => [openMs, String(o), String(Math.max(o, c) + 25), String(Math.min(o, c) - 25), String(c), String(v), openMs + 3599999, '0', 100, String(tb)];
+    const spotK = [
+      makeK(hStart - 5 * 3600000, 48500, 48600, 800, 410),
+      makeK(hStart - 4 * 3600000, 48600, 48700, 800, 415),
+      makeK(hStart - 3 * 3600000, 48700, 48800, 800, 420),
+      makeK(hStart - 2 * 3600000, 48800, 48900, 800, 410),
+      makeK(hStart - 1 * 3600000, 48900, 49050, 900, 470), // last closed 1H
+      makeK(hStart, 49050, 49240, 500, 290),               // running 1H bar (nowMs <= closeTime)
+    ];
+    const perpK = [
+      ...spotK.slice(0, 5).map(k => makeK(k[0], +k[1], +k[4], 3000, 1750)),
+      makeK(hStart, 49050, 49245, 2200, 1450), // +700 BTC live PerpΔ
+    ];
+    const oiPts = [
+      { t: hStart - 4 * 3600000, oi_btc: 118900 },
+      { t: hStart - 3 * 3600000, oi_btc: 118700 },
+      { t: hStart - 2 * 3600000, oi_btc: 118500 },
+      { t: hStart - 1 * 3600000, oi_btc: 118400 },
+      { t: hStart, oi_btc: 118100 }, // closed 1H dropped -300 BTC (SHORT_COVERING), then live OI jumps to 118650 (+550 BTC = NEW_LONGS_ENTERING)
+    ];
+    const liveParsed = parseLiveMicroPayload({
+      nowMs: tLive,
+      cbPx: 49190,
+      refSpotPx: 49240,
+      spotKlines1h: spotK,
+      perpKlines1h: perpK,
+      perpDeltaSource: 'Binance',
+      oiPoints: oiPts,
+      oiLiveBtc: 118650,
+      oiSource: 'Binance',
+      hlOiBtc: 54120,
+      hlBasisUsd: -14.2,
+      hlPremBps: -2.9,
+      okxNextFundingPct: 0.0085,
+      binBook: { bids: [['48900', '210'], ['47400', '340']], asks: [['49600', '260'], ['51200', '410']] },
+    });
+    assert.ok(liveParsed, 'live micro payload parsed');
+    assert.equal(liveParsed.intraday_flow.oi_regime_1h, 'SHORT_COVERING');
+    assert.equal(liveParsed.intraday_flow.oi_regime_live_1h, 'NEW_LONGS_ENTERING');
+    assert.equal(liveParsed.intraday_flow.oi_live_1h_chg_btc, 550);
+    assert.equal(liveParsed.intraday_flow.perp_delta_live_1h_btc, 700);
+    assert.ok(liveParsed.cb.prem_bps < -8 && liveParsed.orderbook_walls.bid_top6_total_btc >= 500);
+
+    const prevMicroLive = state.microLive;
+    try {
+      state.microLive = liveParsed;
+      assert.equal(radarsModel().origin, 'live');
+      assert.equal(radarsModel().data.intraday_flow.oi_regime_live_1h, 'NEW_LONGS_ENTERING');
+      assert.equal(radarsModel().data.intraday_flow.okx_oi_6h_chg_pct, radarsObj.intraday_flow.okx_oi_6h_chg_pct, 'snapshot fields preserved');
+      const ringkasLiveTxt = flattenText(viewRingkasan());
+      const ltfLiveTxt = flattenText(viewLtf());
+      const derivLiveTxt = flattenText(viewDerivatif(() => {}));
+      for (const txt of [ringkasLiveTxt, ltfLiveTxt, derivLiveTxt]) {
+        assert.ok(txt.includes('Jam ini: Long baru masuk'), 'chip langsung berubah ke Jam ini: Long baru masuk');
+        assert.ok(!/\bundefined\b|\bNaN\b/.test(txt));
+      }
+    } finally {
+      state.microLive = prevMicroLive;
+    }
   } finally {
     globalThis.Node = prevGlobals.Node;
     globalThis.document = prevGlobals.document;

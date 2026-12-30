@@ -13,6 +13,9 @@ export const state = {
   scalpLive: null,         // { out, source, at } computed in the browser every 15m
   scalpLiveStatus: 'idle', // idle | loading | ok | error
   scalpLiveError: null,
+  microLive: null,         // { at_ms, at_utc, cb, microPatch, intraday_flow, orderbook_walls } every 2m in browser
+  microLiveStatus: 'idle', // idle | loading | ok | error
+  microLiveError: null,
   engine: null,          // LTF engine functions once imported in the browser
   ticker: null,          // { price, change_pct, high, low, src, ts } from the live price feed
   tickerStatus: 'off',   // off | connecting | live | polling | down
@@ -60,13 +63,43 @@ export function htfModel() {
 }
 
 export function radarsModel() {
-  const blk = state.snap?.radars;
-  return blk?.data ? { data: blk.data, at_utc: blk.at_utc ?? blk.data.at_utc ?? null, fresh: blk.fresh !== false, error: blk.error } : null;
+  const blk = state.snap?.radars, live = state.microLive;
+  if (!blk?.data && !live) return null;
+  const snapAtUtc = blk?.at_utc ?? blk?.data?.at_utc ?? null;
+  const snapMs = snapAtUtc ? Date.parse(snapAtUtc) : -Infinity;
+  const useLive = Boolean(live && live.at_ms >= snapMs);
+  const baseData = blk?.data || {};
+  const data = useLive ? {
+    ...baseData,
+    intraday_flow: { ...(baseData.intraday_flow || {}), ...(live.intraday_flow || {}) },
+    orderbook_walls: live.orderbook_walls || baseData.orderbook_walls || null,
+  } : baseData;
+  return {
+    data,
+    at_utc: snapAtUtc ?? live?.at_utc ?? null,
+    live_at_ms: useLive ? live.at_ms : null,
+    live_at_utc: useLive ? live.at_utc : null,
+    origin: useLive ? 'live' : 'snapshot',
+    fresh: useLive || blk?.fresh !== false,
+    error: blk?.error ?? null,
+  };
 }
 
 export function microModel() {
-  const blk = state.snap?.micro;
-  return blk?.data ? { data: blk.data, at_utc: blk.at_utc ?? null, fresh: blk.fresh !== false, error: blk.error } : null;
+  const blk = state.snap?.micro, live = state.microLive;
+  if (!blk?.data && !live?.microPatch) return null;
+  const snapAtUtc = blk?.at_utc ?? null;
+  const snapMs = snapAtUtc ? Date.parse(snapAtUtc) : -Infinity;
+  const useLive = Boolean(live?.microPatch && live.at_ms >= snapMs);
+  return {
+    data: useLive ? { ...(blk?.data || {}), ...live.microPatch } : (blk?.data || {}),
+    at_utc: snapAtUtc ?? live?.at_utc ?? null,
+    live_at_ms: useLive ? live.at_ms : null,
+    live_at_utc: useLive ? live.at_utc : null,
+    origin: useLive ? 'live' : 'snapshot',
+    fresh: useLive || blk?.fresh !== false,
+    error: blk?.error ?? null,
+  };
 }
 
 // Best available price: live ticker, else the last closed 15m bar, else the last closed 1H bar.
@@ -117,9 +150,10 @@ export function factsNow(nowMs = Date.now()) {
   const ltf = ltfModel();
   if (!ltf) return null;
   const m = derivsModel(), px = priceNow(), t = state.ticker;
-  const mic = state.snap?.micro, micAt = mic?.at_utc ? Date.parse(mic.at_utc) : null;
-  const hourlyFresh = !!mic?.data && nowMs - micAt < HOURLY_MAX_AGE_MS;
-  const cb = state.notif.cb && nowMs - state.notif.cb.at_ms < CB_LIVE_MAX_AGE_MS ? state.notif.cb : null;
+  const mic = microModel(), micAt = mic?.live_at_ms ?? (mic?.at_utc ? Date.parse(mic.at_utc) : null);
+  const hourlyFresh = !!mic?.data && micAt != null && nowMs - micAt < HOURLY_MAX_AGE_MS;
+  const cbRaw = state.notif.cb || state.microLive?.cb || null;
+  const cb = cbRaw && nowMs - cbRaw.at_ms < CB_LIVE_MAX_AGE_MS ? cbRaw : null;
   const facts = buildFacts({
     now: nowMs,
     price: px?.price ?? null,
