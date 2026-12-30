@@ -1,11 +1,11 @@
-// Screen 3 — Engine LTF: risk HUD and calibrated probabilities from btc_ltf_engine.mjs.
+// Screen 4 — Engine LTF: risk HUD, v1.3 Chop/3-Way Directional Break & Fakeout HUD, v1.25 Tactical Orderflow Radars, and calibrated probabilities.
 import { h, replace } from '../dom.js';
-import { card, chip, kv, table, notice, empty } from '../ui.js';
+import { card, chip, kv, table, meter, check, notice, empty } from '../ui.js';
 import { mountChart, coneChart, legend } from '../charts.js';
-import { usd, pct, num, wibDateTime, ago, parsePriceInput } from '../format.js';
+import { usd, pct, num, signed, wibDateTime, ago, idText, parsePriceInput } from '../format.js';
 import * as L from '../labels.js';
 import { touchPct, raceFirst } from '../ltf_core.js';
-import { state, ltfModel } from '../store.js';
+import { state, ltfModel, radarsModel, microModel } from '../store.js';
 
 const pctPlain = (x, d = 1) => pct(x, d, { sign: false });
 
@@ -15,10 +15,13 @@ export function viewLtf() {
     return [pageHead(null, null), card({ body: [empty(state.snapStatus === 'loading' ? 'Memuat data engine LTF…' : 'Data engine LTF belum tersedia. ' + (state.snap?.ltf?.error || state.snapError || ''))] })];
   }
   const d = ltf.data;
+  const chopCard = chopHudCard(d);
   return [
     pageHead(d, ltf),
-    notice('warning', 'Bukan sinyal entry.', 'Entry LTF mandiri dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini hanya HUD risiko dan probabilitas.'),
+    notice('warning', 'Bukan sinyal entry grafik mandiri.', 'Entry LTF murni dari indikator grafik dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini menampilkan HUD risiko, peluang arah 3-way (v1.3), dan 15 radar jeroan mikrostruktur kausal (v1.25).'),
     h('div', { class: 'row' }, mtfCard(d), noiseCard(d)),
+    chopCard ? h('div', { class: 'row' }, chopCard) : null,
+    ...tacticalRadarsSection(),
     h('div', { class: 'row' }, ...probabilitySection(d, ltf)),
     h('div', { class: 'row' }, quantileCard(d), touchCard(d)),
   ];
@@ -71,6 +74,278 @@ function noiseCard(d) {
     title: 'Noise band 1H',
     sub: `ATR(20) 1H = ${usd(h1.atr20_usd)}, ${pctPlain(h1.atr20_pct, 2)} dari harga. Gerakan di dalam ±1 ATR masih noise.`,
     body: [table([{ label: 'Band' }, { label: 'Harga', num: true }], rows, { dense: true })],
+  });
+}
+
+// ---------- Module 5 (btc_ltf_engine.mjs v1.3.0): Chop Range, 3-Way Break & Fakeout Detector ----------
+function chopHudCard(d) {
+  const ch = d.chop_diagnostic_hud;
+  const c4 = ch?.htf_4h_7d_range, c1 = ch?.ltf_1h_48h_range;
+  if (!c4 && !c1) return null;
+
+  const fmtRow = (label, horizon, x) => {
+    const fakeTxt = x.c2_probe_active
+      ? `Menyundul tepi (${L.tidy(x.c2_probe_state)}) → Fakeout ${pctPlain(x.c2_live_fakeout_prob_pct, 0)} vs Asli ${pctPlain(x.c2_live_real_break_prob_pct, 0)}`
+      : `Di dalam range · ekor tolak: ${pctPlain(x.c2_cond_fakeout_if_wick_pct, 0)} fakeout · tutup tembus: ${pctPlain(x.c2_cond_fakeout_if_close_break_pct, 0)} fakeout`;
+    return [
+      h('span', { class: 'two two-left' }, label, h('small', null, `horizon ${horizon}`)),
+      h('span', { class: 'two' }, `${usd(x.range_low_usd)} – ${usd(x.range_high_usd)}`, h('small', null, `tengah ${usd(x.range_mid_usd)} · pos ${pctPlain(x.pos_in_range_pct, 0)}`)),
+      pctPlain(x.d1_prob_break_up_pct, 1),
+      pctPlain(x.d1_prob_break_dn_pct, 1),
+      pctPlain(x.d1_prob_stay_inside_pct, 1),
+      h('span', { class: 'two two-left' }, L.dominant3Way(x.d1_dominant_path),
+        h('small', null, `jika jebol: ${pctPlain(x.d1_cond_prob_break_up_pct, 0)} atas / ${pctPlain(x.d1_cond_prob_break_dn_pct, 0)} bawah`)),
+      fakeTxt,
+    ];
+  };
+
+  const rows = [
+    c4 ? fmtRow('4H (Rentang 7 hari)', '48 jam ke depan', c4) : null,
+    c1 ? fmtRow('1H (Rentang 48 jam)', '24 jam ke depan', c1) : null,
+  ].filter(Boolean);
+
+  return card({
+    title: 'Diagnostik pasar sideways (Chop), peluang arah 3-way & sumbu tipuan (v1.3)',
+    sub: 'Model tanpa parameter PRAREG_CHOP_V1 + PRAREG_LTF_V3 D1-B1 (tervalidasi 6/6 aset OOS & Bear Q4-2026)',
+    aside: c4 ? chip(c4.c2_probe_active ? 'warning' : 'info', L.dominant3Way(c4.d1_dominant_path)) : null,
+    cls: 'wide',
+    body: [
+      table(
+        [
+          { label: 'Rentang acuan' },
+          { label: 'Batas bawah – atas', num: true },
+          { label: 'Tembus atas', num: true },
+          { label: 'Jebol bawah', num: true },
+          { label: 'Tetap di dalam', num: true },
+          { label: 'Jalur dominan' },
+          { label: 'Risiko sumbu tipuan (Fakeout C2)' },
+        ],
+        rows,
+        { minWidth: 740 }
+      ),
+      d.sequential_path_note ? h('p', { class: 'sub' }, 'Ringkasan jalur berurutan: ' + idText(d.sequential_path_note)) : null,
+    ],
+  });
+}
+
+// ---------- Tactical Microstructure & Trap Radars (btc_ltf_alert.mjs v1.25.0) ----------
+export function buildTrapMatrixRows(r = {}) {
+  const fb = r.funding_breadth_radar || {};
+  const srg = r.short_reload_guard || {};
+  const ts = r.trapped_late_shorts || {};
+  const tl = r.trapped_late_longs || {};
+  const mt = r.bear_m_top_rollover || {};
+  const bw = r.bear_pump_bart_watch || {};
+  const wo = r.weekly_open_fakeout || {};
+  const w2 = r.intra_range_w2_sweep || {};
+  const ox = r.options_expiry_pin || {};
+
+  const fbMeta = L.fundingBreadthMeta(fb.tier);
+  const srgMeta = L.shortReloadMeta(srg.stage);
+  const mtMeta = L.mTopMeta(mt.tier);
+  const bwMeta = L.bartMeta(bw.stage);
+
+  return [
+    {
+      name: '1. Sebaran funding 9 bursa (Hukum #12)',
+      tone: fbMeta.tone,
+      status: fb.venue_count ? `${num(fb.neg_count)}/${num(fb.venue_count)} minus · ${fbMeta.label}` : fbMeta.label,
+      numbers: fb.venue_count
+        ? `Median ${signed(fb.median_funding_8h_pct, 4, '%')} · CB ${signed(fb.cb_prem_bps, 1, ' bps')}${fb.triggered ? ` · SL ${usd(fb.stop_loss_usd)} · TP ${usd(fb.take_profit_usd)}` : ''}`
+        : '–',
+      action: fb.triggered ? 'Tutup posisi Short segera; peluang pantulan squeeze valid (OOS PF 1,49–1,60).'
+        : fb.tier === 'SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW' ? 'Jangan ketipu beli "short squeeze" (72,5% lanjut turun), jangan pula kejar market-short di dasar candle merah.'
+        : fb.tier === 'CONTAGION_BUILDING_WAIT_SPOT' ? 'Mayoritas bursa sudah minus; tunggu Coinbase AS ≥ 0 bps & candle 1H hijau.'
+        : 'Tidak ada anomali funding lintas bursa.',
+    },
+    {
+      name: '2. Perisai Short-Reload & Exhaustion (Hukum #9)',
+      tone: srgMeta.tone,
+      status: srgMeta.label,
+      numbers: srg.stage === 'SHORT_RELOAD_SQUEEZE_ACTIVE'
+        ? `Naik 12j ${pct(srg.ret_12h_pct, 1)} · magnet sapuan ${usd(srg.median_squeeze_target_usd)}${srg.ema20d_usd ? ` · EMA20H ${usd(srg.ema20d_usd)}` : ''}`
+        : srg.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE'
+          ? `RSI 6j ${num(srg.max_rsi1h_6h, 1)} · SL ${usd(srg.stop_loss_usd)} · target turun ${usd(srg.target_reversion_usd)}`
+          : '–',
+      action: srg.stage === 'SHORT_RELOAD_SQUEEZE_ACTIVE' ? 'Tahan buka Short dini (68,7%–76,9% menyapu atas dulu), tapi dilarang kejar FOMO Long (OOS PF 0,58).'
+        : srg.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE' ? 'Shorters sudah habis terbilas & AS menolak — peluang turun pasca-squeeze aktif (OOS PF 2,61).'
+        : 'Tidak ada squeeze aktif.',
+    },
+    {
+      name: '3. Trapped Late-Shorts di lantai (Hukum #10)',
+      tone: ts.triggered ? 'warning' : ts.building ? 'info' : 'neutral',
+      status: ts.triggered ? 'TERJEBAK (OOS 90,9% sapu atas)' : ts.building ? 'Mulai menumpuk di bawah' : 'Aman / tidak ada',
+      numbers: ts.active
+        ? `VWAP Short ${usd(ts.trapped_short_vwap_usd)} (${num(ts.hrs_above_vwap)}j di bawah air) · kantong likuidasi ${usd(ts.immediate_liq_pocket_usd)} · OI +${num(ts.oi_spike_14h_pct, 1)}%`
+        : '–',
+      action: ts.triggered ? 'Wajib keluar Short di harga modal/impas (BE) & cabut limit Short dekat di atasnya!'
+        : ts.building ? 'Perketat pengaman Short ke harga impas (BE).'
+        : 'Tidak ada shorters telat yang nyangkut di dasar.',
+    },
+    {
+      name: '4. Trapped Late-Longs di pucuk (Hukum #11)',
+      tone: tl.triggered ? 'critical' : tl.building ? 'warning' : 'neutral',
+      status: tl.triggered ? 'TERJEBAK (OOS 77,8% bilas bawah)' : tl.tier === 'BULL_SPOT_SUPPORTED_NO_SHORT' ? 'Ditopang AS (jangan Short)' : tl.building ? 'Mulai nyangkut di pucuk' : 'Aman / tidak ada',
+      numbers: tl.active
+        ? `Pucuk ${usd(tl.rally_peak_usd)} · VWAP Long ${usd(tl.trapped_long_vwap_usd)} (${num(tl.hrs_below_vwap)}j tenggelam) · kantong bawah ${usd(tl.immediate_liq_pocket_usd)}`
+        : '–',
+      action: tl.triggered ? 'Keluar posisi Long saat balik modal (BE) & cabut antrean beli dekat (Short OOS PF 2,96).'
+        : tl.tier === 'BULL_SPOT_SUPPORTED_NO_SHORT' ? 'Perketat SL Long, jangan buka Naked Short karena Coinbase AS masih beli.'
+        : 'Tidak ada pembeli pucuk yang nyangkut.',
+    },
+    {
+      name: '5. Pola pucuk huruf "M" 4H & garis 4H ST (Hukum #13)',
+      tone: mtMeta.tone,
+      status: mtMeta.label,
+      numbers: mt.active
+        ? `Pucuk 1 ${usd(mt.peak1_usd)} → Pucuk 2 ${usd(mt.peak2_lower_high_usd)} · leher ${usd(mt.neckline_usd)} · 4H ST ${usd(mt.st4_bifurcation_line_usd)} (${mt.st4_dir}) · SL > ${usd(mt.stop_loss_peak1_usd)}`
+        : '–',
+      action: mt.tier === 'BLOCKED_US_COINBASE_BUYING' ? 'Jangan di-Short! Saat AS masih beli, 56,7% menyapu Pucuk 1.'
+        : mt.tier === 'AT_4H_ST_BIFURCATION_NO_LATE_SHORT' ? 'Ambil untung sebagian, dilarang telat buka Short dekat lantai 4H ST (jika 4H ST bertahan, 14/14 menyapu Pucuk 1).'
+        : mt.tier === 'CONFIRMED_CASCADE_4H_ST_BROKEN' ? '4H ST sudah patah + AS jualan: 72%–80% tidak kembali ke Pucuk 1 (target −4% di ' + usd(mt.target_minus4_usd) + ').'
+        : mt.active ? 'Short hanya valid dengan SL wajib di atas Pucuk 1 (+0,2%), jangan pasang SL sempit di Pucuk 2.'
+        : 'Tidak ada pola M-Top aktif di 4H.',
+    },
+    {
+      name: '6. Pola Bart pump bear 17/17 & jeroan pangkal (Hukum #2–#3)',
+      tone: bwMeta.tone,
+      status: bwMeta.label,
+      numbers: bw.active
+        ? `Pangkal ${usd(bw.origin_low_usd)} → Pucuk ${usd(bw.peak_high_usd)} (+${num(bw.pump_pct, 1)}%) · turun balik ${num(bw.retrace_done_pct, 0)}% · SERAP ${num(bw.absorption_score)}/4`
+        : '–',
+      action: bw.stage === 'STAGE_1_BART_RETRACE_WARNING' ? 'Jangan kejar beli di atas; 17/17 pump bear tanpa Coinbase kembali ke pangkal ≤ 7 hari.'
+        : bw.stage === 'ORIGIN_RETEST_ABSORBED' ? 'Pangkal ditadah pembeli AS (4/4 SERAP) — peluang pantulan gelombang ke-2.'
+        : bw.stage === 'ORIGIN_RETEST_LEAKING' ? 'Pangkal BOCOR disertai jualan AS — jangan tangkap pisau jatuh!'
+        : 'Tidak ada pola Bart aktif.',
+    },
+    {
+      name: '7. Jebakan harga buka Senin / Weekly Open (Hukum #7)',
+      tone: wo.triggered ? 'serious' : wo.blocked_short_reload ? 'warning' : 'neutral',
+      status: wo.triggered ? 'Sinyal balik ke Weekly Open aktif' : wo.blocked_short_reload ? 'Ditahan perisai shorters padat' : wo.active ? 'Pantau lonjakan awal minggu' : 'Tidak aktif',
+      numbers: wo.weekly_open_usd
+        ? `Weekly Open ${usd(wo.weekly_open_usd)} (${pct(wo.dist_from_weekly_open_pct, 2)}) · magnet ${usd(wo.magnet_target_usd)} · SL ${usd(wo.stop_loss_usd)}`
+        : '–',
+      action: wo.triggered ? 'Lonjakan Senin–Selasa ditolak AS — peluang kembali ke magnet Weekly Open (OOS PF 1,85–2,13).'
+        : wo.blocked_short_reload ? 'Jangan fade dulu karena funding terlalu dingin (shorters terlalu ramai).'
+        : 'Ingat: dilarang beli buta hanya karena harga di bawah Weekly Open (PF 0,83).',
+    },
+    {
+      name: '8. Wave-2 Higher-Low Sweep + serapan spot (Hukum #8)',
+      tone: w2.triggered ? 'good' : 'neutral',
+      status: w2.triggered ? 'Sinyal pantulan 2R aktif (PF 2,58)' : 'Menunggu setup 4/4',
+      numbers: w2.triggered
+        ? `Lantai utama ${usd(w2.major_floor_usd)} · sapu sub-low ${usd(w2.sub_low_usd)} → entry ${usd(w2.entry_usd)} · SL ${usd(w2.stop_loss_usd)} · TP ${usd(w2.take_profit_usd)}`
+        : (w2.sub_low_usd ? `Lantai ${usd(w2.major_floor_usd)} · sub-low ${usd(w2.sub_low_usd)}` : '–'),
+      action: w2.triggered ? 'Stop-hunt di atas lantai utama diserap pembeli Spot dengan funding dingin — target 2,0R (maks 48j).'
+        : 'Jangan tangkap tusukan ekor biasa (Naked SFP PF 0,63–0,83) tanpa SpotΔ positif.',
+    },
+    {
+      name: '9. Gamma-Pin opsi besar Deribit 36 jam (Hukum #9)',
+      tone: ox.pin_window_active ? 'warning' : 'neutral',
+      status: ox.pin_window_active ? `Gamma-Pin 36j AKTIF (${ox.expiry_code})` : ox.expiry_code ? `Siaga ${ox.expiry_code} (${num(ox.hours_to_expiry, 0)}j lagi)` : 'Di luar jendela pin',
+      numbers: ox.active_band_max_pain_usd
+        ? `Max Pain aktif ${usd(ox.active_band_max_pain_usd)} · Put Wall ${usd(ox.put_wall_below_usd)} · Call Wall ${usd(ox.call_wall_above_usd)}`
+        : (ox.expiry_code ? `${L.expiryTier(ox.tier)} · sisa ${num(ox.hours_to_expiry, 1)} jam` : '–'),
+      action: ox.pin_window_active ? 'Rentang 36j pra-expiry menyempit −11,9% & rawan fakeout kembali ke koridor (67,9% atas / 56,8% bawah) sebelum 15:00 WIB.'
+        : 'Jangan auto-short buta tepat jam 15:00 WIB pasca-expiry (peluang langsung turun hanya 20%).',
+    },
+  ];
+}
+
+function tacticalRadarsSection() {
+  const rad = radarsModel(), mic = microModel();
+  if (!rad) {
+    return [h('div', { class: 'row' }, card({
+      title: 'Radar taktis jeroan & mikrostruktur (v1.25)',
+      sub: 'Keluaran btc_ltf_alert.mjs pada snapshot server',
+      body: [empty('Menunggu data radar taktis dari snapshot server…')],
+    }))];
+  }
+  const r = rad.data, m = mic?.data || {};
+  return [
+    h('div', { class: 'row' }, swing8hCard(r), washoutSpotCard(r, m)),
+    h('div', { class: 'row' }, trapMatrixCard(r, rad.at_utc)),
+  ];
+}
+
+function swing8hCard(r) {
+  const bt = r.bottoming_process || {}, tp = r.topping_process || {};
+  const sm = L.swingStageMeta(bt.stage), tm = L.topStageMeta(tp.stage);
+  const isBear = bt.swing_engine_mode === 'BEAR_SWING_MODE';
+  const sp = bt.swing_plan, w2 = bt.bear_wave2_spring;
+  return card({
+    title: 'Radar swing bottom 8H & pucuk lokal 12H',
+    sub: isBear
+      ? 'Mode BEAR SWING aktif (7–14 hari · wajib diskon ≤ 0,82× EMA200D + Wave-2 Spring · TP penuh +8,5%)'
+      : 'Mode BULL SWING aktif (14–30 hari · beli koreksi −10,5% · kawal trailing 4H Supertrend)',
+    aside: chip(sm.tone, sm.label),
+    body: [
+      h('p', { class: 'verdict' },
+        isBear
+          ? (bt.macro_swing_regime === 'BEAR_ELASTIC_DISCOUNT_ACTIVE'
+              ? `Sudah masuk zona diskon elastis Bear (${bt.price_to_ema200d_ratio != null ? num(bt.price_to_ema200d_ratio * 100, 0) + '% dari EMA200D' : '≤ 82% EMA200D'}).`
+              : `Masih di Bear No-Man's-Land (${bt.price_to_ema200d_ratio != null ? num(bt.price_to_ema200d_ratio * 100, 0) + '% dari EMA200D' : '> 82% EMA200D'}) — mesin menahan tangkap pisau jatuh.`)
+          : `Mode Bull Pullback · posisi 21 hari ${pctPlain(bt.pos21d_pct, 0)} dari bawah.`),
+      kv([
+        ['Rasio harga vs EMA200 harian', bt.price_to_ema200d_ratio != null ? `${num(bt.price_to_ema200d_ratio, 3)}×` : '–', bt.ema200d_usd ? `EMA200D ${usd(bt.ema200d_usd)} · EMA20D ${usd(bt.ema20d_usd)}` : null],
+        w2 ? ['Struktur Wave-2 Bear Spring', `W1 ${usd(w2.w1_low_usd)} → W2 ${usd(w2.w2_low_usd)}`, `divergensi RSI 4H +${num(w2.rsi_div_pts, 1)} poin`] : null,
+        sp && (bt.path_a_institutional || bt.path_b_panic_exhausted)
+          ? ['Rencana Swing Aktif', `Entry ${usd(sp.entry_usd)} · SL ${usd(sp.stop_loss_usd)}`, sp.take_profit_usd ? `TP penuh ${usd(sp.take_profit_usd)} (+${num(sp.take_profit_pct, 1)}%)` : `target awal ${usd(sp.initial_target_21d_high_usd)}`]
+          : null,
+        ['Radar pucuk lokal 12H', tm.label, tp.hl_cb_spread_bps != null ? `selisih Perp − Coinbase ${signed(tp.hl_cb_spread_bps, 1, ' bps')}` : null],
+      ]),
+      (bt.passed?.length || bt.missing?.length) ? h('ul', { class: 'checks' },
+        ...(bt.passed || []).slice(0, 4).map(txt => check(true, idText(txt))),
+        ...(bt.missing || []).slice(0, 3).map(txt => check(false, idText(txt)))) : null,
+    ],
+  });
+}
+
+function washoutSpotCard(r, m) {
+  const lw = r.long_washout || {}, sw = r.short_washout || {}, sbr = r.spot_buying_return || {}, ps = r.pump_signal || {};
+  const lm = L.washoutMeta(lw.status), sm = L.washoutMeta(sw.status);
+  return card({
+    title: 'Cuci posisi utang (leverage) & arus spot 1H',
+    sub: 'Skor pembersihan Long/Short (0–6) + konfirmasi pembeli tunai & institusi AS',
+    aside: chip(sbr.triggered ? 'good' : lm.tone, sbr.triggered ? 'Spot tunai masuk' : `Cuci Long ${num(lw.score ?? 0)}/6`),
+    body: [
+      kv([
+        ['Cuci posisi Long (pembeli utang)', `${num(lw.score ?? 0)} / 6 · ${lm.label}`, lw.waiting_price_turn ? 'tunggu candle 1H berhenti turun dulu!' : null],
+        ['Cuci posisi Short (bensin squeeze)', `${num(sw.score ?? 0)} / 6 · ${sm.label}`, sw.squeeze_clues?.length ? idText(sw.squeeze_clues.join(', ')) : null],
+        ['Pembeli tunai Spot 1H', sbr.triggered ? `TERKONFIRMASI (${L.tidy(sbr.path)})` : sbr.live_building ? 'Mulai deras di jam berjalan' : 'Belum dominan',
+          `tutup 1j ${signed(m.binance_spot_delta_1h_btc ?? sbr.spot_delta_1h_btc, 0, ' BTC')}${m.binance_spot_delta_live_1h_btc != null ? ` · berjalan ${signed(m.binance_spot_delta_live_1h_btc, 0, ' BTC')}` : ''}`],
+        ['Investor AS (Coinbase Premium)', signed(m.cb_prem_bps, 1, ' bps'), `close 1j ${signed(m.cb_prem_closed_1h_bps, 1, ' bps')} · pulih 72j ${signed(m.cb_prem_improve72h_bps, 1, ' bps')}`],
+        ['Ritel vs Whale (OKX / Gate)', `Ritel L/S ${num(m.okx_ls_1h, 2)}`, `Whale TopPos OKX ${num(m.okx_top_pos_ls_1h, 2)}${m.gate_top_pos_ls_1h != null ? ` · Gate ${num(m.gate_top_pos_ls_1h, 2)}` : ''}`],
+        ['Likuidasi 12 jam (Gate.io)', `Long $${num(m.gate_long_liq_12h_usd_m, 1)} jt · Short $${num(m.gate_short_liq_12h_usd_m, 1)} jt`],
+        ['Skor dorongan pump 1H', `${num(ps.score ?? 0)} / 6`, ps.status === 'CONFIRMED' ? 'Breakout spot + AS valid' : ps.is_counter_trend_bear ? 'Pantulan lawan arus 4H Bear (hati-hati)' : 'Belum breakout penuh'],
+      ]),
+    ],
+  });
+}
+
+function trapMatrixCard(r, atUtc) {
+  const rows = buildTrapMatrixRows(r).map(row => [
+    row.name,
+    chip(row.tone, row.status, { strong: false }),
+    row.numbers,
+    row.action,
+  ]);
+  return card({
+    title: '9 radar jebakan likuidasi, pola pucuk/dasar & sebaran funding (v1.25)',
+    sub: atUtc ? `Dihitung kausal tanpa intip masa depan pada snapshot ${wibDateTime(atUtc)} (${ago(atUtc)})` : '9 radar orderflow tervalidasi IS & OOS (bersih fee 0,12%)',
+    cls: 'wide',
+    body: [
+      table(
+        [
+          { label: 'Radar mikrostruktur' },
+          { label: 'Status sekarang' },
+          { label: 'Angka & level kunci' },
+          { label: 'Panduan sikap aman (ELI15)' },
+        ],
+        rows,
+        { minWidth: 780 }
+      ),
+    ],
   });
 }
 

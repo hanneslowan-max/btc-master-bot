@@ -21,6 +21,8 @@ on:
       - 'tools/**'
       - 'lib/**'
       - 'btc_ltf_engine.mjs'
+      - 'btc_ltf_alert.mjs'
+      - 'btc_scalp_engine.mjs'
       - 'btc_master_engine.mjs'
       - '.github/workflows/dashboard.yml'
 

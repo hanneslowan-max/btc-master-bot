@@ -30,7 +30,26 @@ import { atr } from '../lib/quant_core.mjs';
 import { computeCalibratedProbabilities, evaluateLtfEngine, loadLtfFeeds } from '../btc_ltf_engine.mjs';
 import { evaluateScalpSetup, loadScalpFeeds } from '../btc_scalp_engine.mjs';
 import { hourlyCloses, sigma4hBar, sigmaFromHud, stats24h } from '../app/js/ltf_core.js';
-import { evaluateHourlyAlerts, fetchMicrostructure } from '../btc_ltf_alert.mjs';
+import {
+  computeSupportResistance,
+  evaluateBearMTopRollover,
+  evaluateBearPumpBartWatch,
+  evaluateBottomingProcess,
+  evaluateHourlyAlerts,
+  evaluateIntraRangeW2Sweep,
+  evaluateLongWashout,
+  evaluateMultiVenueFundingBreadth,
+  evaluateOptionsExpiryPin,
+  evaluatePumpSignal,
+  evaluateShortReloadGuard,
+  evaluateShortWashout,
+  evaluateSpotBuyingReturn,
+  evaluateToppingProcess,
+  evaluateTrappedLateLongs,
+  evaluateTrappedLateShorts,
+  evaluateWeeklyOpenFakeout,
+  fetchMicrostructure,
+} from '../btc_ltf_alert.mjs';
 import { EXCHANGES, totals } from '../app/js/derivs_core.js';
 import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
 import { buildFacts, cleanTitle, ltfBrief } from '../app/js/brief_core.js';
@@ -290,13 +309,38 @@ async function buildScalp() {
   return { ok: true, fresh: true, error: null, source: feeds.source, data: out };
 }
 
+// Assembles all continuous 1H/4H/8H/12H tactical & microstructure radars from btc_ltf_alert.mjs (v1.25).
+export function buildLtfRadars({ micro, eng = null, bars4h = null, nowMs = Date.now() } = {}) {
+  if (!micro) return null;
+  return {
+    at_utc: iso(nowMs),
+    bar_utc: eng?.decision_timestamp_utc ?? null,
+    support_resistance: eng ? computeSupportResistance({ eng, micro }) : null,
+    long_washout: evaluateLongWashout(micro),
+    short_washout: evaluateShortWashout(micro, eng),
+    pump_signal: evaluatePumpSignal(micro, eng),
+    bottoming_process: evaluateBottomingProcess(micro, eng, bars4h),
+    topping_process: evaluateToppingProcess(micro, eng, bars4h),
+    bear_pump_bart_watch: evaluateBearPumpBartWatch(micro, eng, bars4h),
+    weekly_open_fakeout: evaluateWeeklyOpenFakeout(micro, eng, bars4h),
+    intra_range_w2_sweep: evaluateIntraRangeW2Sweep(micro, eng, bars4h),
+    spot_buying_return: evaluateSpotBuyingReturn(micro, eng, bars4h),
+    short_reload_guard: evaluateShortReloadGuard(micro, eng, bars4h),
+    options_expiry_pin: evaluateOptionsExpiryPin(micro, nowMs),
+    trapped_late_shorts: evaluateTrappedLateShorts(micro, eng, bars4h),
+    trapped_late_longs: evaluateTrappedLateLongs(micro, eng, bars4h),
+    funding_breadth_radar: evaluateMultiVenueFundingBreadth(micro, eng, bars4h),
+    bear_m_top_rollover: evaluateBearMTopRollover(micro, eng, bars4h),
+  };
+}
+
 // Returns { snap, briefs }: the two files under data/.
 export async function buildSnapshot({ prev = null, prevBriefs = null, skipHtf = false, watchLevels = [], cooldownHours = 6 } = {}) {
   const snap = {
     schema: SNAPSHOT_SCHEMA,
     built_at_utc: iso(Date.now()),
     build: { commit: (process.env.GITHUB_SHA || '').slice(0, 7) || null, run_id: process.env.GITHUB_RUN_ID || null },
-    htf: null, ltf: null, scalp: null, price: null, derivs: null, micro: null,
+    htf: null, ltf: null, scalp: null, price: null, derivs: null, micro: null, radars: null,
     journal: readJournal(JOURNAL),
   };
 
@@ -335,6 +379,23 @@ export async function buildSnapshot({ prev = null, prevBriefs = null, skipHtf = 
     const m = await buildMicro(snap.ltf?.data?.price_usd ?? null);
     snap.micro = m.block; microRaw = m.raw;
   } catch (e) { snap.micro = orPrevious('microstructure', e, prev?.micro); }
+
+  if (microRaw) {
+    try {
+      const nowMs = Date.now();
+      snap.radars = {
+        ok: true,
+        fresh: Boolean(snap.micro?.fresh && (!snap.ltf?.data || snap.ltf.fresh)),
+        error: null,
+        at_utc: iso(nowMs),
+        data: buildLtfRadars({ micro: microRaw, eng: snap.ltf?.data ?? null, bars4h: feeds?.bars4h ?? null, nowMs }),
+      };
+    } catch (e) { snap.radars = orPrevious('LTF tactical radars', e, prev?.radars); }
+  } else {
+    snap.radars = prev?.radars?.data
+      ? { ...prev.radars, fresh: false, error: snap.micro?.error || 'mikrostruktur tidak tersedia' }
+      : { ok: false, fresh: false, error: snap.micro?.error || 'mikrostruktur tidak tersedia', at_utc: null, data: null };
+  }
 
   // Notification history. Without a fresh LTF run and a fresh microstructure reading the rules
   // cannot be checked, so the previous history is carried forward untouched.

@@ -59,6 +59,16 @@ export function htfModel() {
   return blk?.data ? { data: blk.data, fresh: blk.fresh !== false, error: blk.error } : null;
 }
 
+export function radarsModel() {
+  const blk = state.snap?.radars;
+  return blk?.data ? { data: blk.data, at_utc: blk.at_utc ?? blk.data.at_utc ?? null, fresh: blk.fresh !== false, error: blk.error } : null;
+}
+
+export function microModel() {
+  const blk = state.snap?.micro;
+  return blk?.data ? { data: blk.data, at_utc: blk.at_utc ?? null, fresh: blk.fresh !== false, error: blk.error } : null;
+}
+
 // Best available price: live ticker, else the last closed 15m bar, else the last closed 1H bar.
 export function priceNow() {
   if (state.ticker?.price > 0) return { price: state.ticker.price, kind: 'live' };

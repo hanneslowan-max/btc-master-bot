@@ -26,7 +26,7 @@ export function viewScalp() {
         'Playbook LONG · Panic Liquidation Snapback',
         'Tangkap pantulan elastis saat likuidasi waterfall melar <= −2,45% di bawah 1H EMA20 dan diserap spot taker.',
         d.readiness?.long_score ?? 0,
-        d.readiness?.long_max ?? 6,
+        d.readiness?.long_max ?? 7,
         d.readiness?.long_checks ?? [],
         'good'
       ),
@@ -34,7 +34,7 @@ export function viewScalp() {
         'Playbook SHORT · Offshore Squeeze Fade',
         'Fade reli perp offshore yang melar saat 4H Supertrend TURUN, institusi AS (Coinbase) aktif jualan, & funding aman.',
         d.readiness?.short_score ?? 0,
-        d.readiness?.short_max ?? 6,
+        d.readiness?.short_max ?? 7,
         d.readiness?.short_checks ?? [],
         'critical'
       )

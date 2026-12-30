@@ -1,14 +1,19 @@
-// Screen 2 — Derivatif: funding, open interest and long/short per exchange, funding history, options.
+// Screen 2 — Derivatif: funding, open interest, 9-venue funding breadth (v1.23), funding history, & Deribit Active-Band options.
 import { h } from '../dom.js';
-import { card, table, notice, empty } from '../ui.js';
+import { card, chip, kv, table, notice, empty } from '../ui.js';
 import { mountChart, zeroLineChart } from '../charts.js';
-import { num, pct, signed, usd, usdCompact, wibTime, wibShort, wibDateTime, dateId } from '../format.js';
+import { num, pct, signed, usd, usdCompact, wibTime, wibShort, wibDateTime, dateId, ago } from '../format.js';
+import * as L from '../labels.js';
 import { EXCHANGES, weightedFunding } from '../derivs_core.js';
-import { state, derivsModel, htfModel } from '../store.js';
+import { state, derivsModel, htfModel, radarsModel, microModel } from '../store.js';
 
 const funding = x => signed(x, 4, '%');
 const FIELD = { oi_24h_chg_pct: 'OI 24 jam', ls_ratio: 'long/short' };
 const NAME = Object.fromEntries(EXCHANGES.map(e => [e.id, e.name]));
+const VENUE_LABEL = {
+  okx: 'OKX', binance: 'Binance', bybit: 'Bybit', bitget: 'Bitget',
+  deribit: 'Deribit', hyperliquid: 'Hyperliquid', gate: 'Gate.io', htx: 'HTX', kraken: 'Kraken',
+};
 const list = names => (names.length <= 1 ? names.join('') : names.slice(0, -1).join(', ') + ' dan ' + names[names.length - 1]);
 
 export function viewDerivatif(rerender) {
@@ -17,6 +22,7 @@ export function viewDerivatif(rerender) {
     h('div', { class: 'page-head' }, h('h1', null, 'Derivatif BTC'),
       h('p', { class: 'sub' }, 'Semua angka dari API publik exchange, tanpa API key. Diperbarui tiap 2 menit selama layar ini terbuka.')),
     h('div', { class: 'row' }, exchangeCard(m)),
+    h('div', { class: 'row' }, fundingBreadthCard(m)),
     h('div', { class: 'row' }, fundingCard(m, rerender)),
     h('div', { class: 'row' }, optionsCard(m)),
   ];
@@ -34,7 +40,7 @@ function exchangeCard(m) {
     const note = r.origin === 'snapshot' ? `snapshot ${wibTime(d.at_ms)}` : r.origin === 'none' ? 'tidak tersedia' : null;
     const name = h('span', { class: 'two two-left' }, r.name, note ? h('small', null, note) : null);
     if (!d) return [name, '–', '–', '–', '–', '–'];
-    return [name, funding(d.funding_8h_pct), usdCompact(d.oi_usd), pct(d.oi_24h_chg_pct, 1), d.ls_ratio != null ? num(d.ls_ratio, 2) : '–', usdCompact(d.vol_24h_usd)];
+    return [name, funding(d.funding_8h_pct), usdCompact(d.oi_usd), pct(d.oi_24h_pct ?? d.oi_24h_chg_pct, 1), d.ls_ratio != null ? num(d.ls_ratio, 2) : '–', usdCompact(d.vol_24h_usd)];
   });
   const t = m.totals;
   rows.push({ cls: 'row-total', cells: [
@@ -60,6 +66,70 @@ function exchangeCard(m) {
         h('li', null, 'Tanda – berarti exchange tidak menerbitkan angka itu, atau angkanya tidak bisa dibaca dari perangkat ini.'),
         stale.length ? h('li', null, `${list(stale)}: perangkat ini belum mendapat jawaban, jadi seluruh barisnya dari snapshot server.`) : null,
         filled.map(r => h('li', null, `${r.name}: ${list(r.filled.map(k => FIELD[k]))} dari snapshot server ${wibTime(r.filledAt)}, karena tidak bisa dibaca langsung oleh browser.`))),
+    ],
+  });
+}
+
+// ---------- 9-Venue Funding Breadth & Split-Funding Diagnostic (Hukum #12, v1.23) ----------
+function fundingBreadthCard(m) {
+  const rad = radarsModel(), mic = microModel();
+  const fb = rad?.data?.funding_breadth_radar || mic?.data?.funding_breadth || null;
+  // Merge snapshot 9-venue map with any live browser readings from the 6 main exchanges
+  const merged = { ...(fb?.venues_8h_pct || fb?.venues || {}) };
+  for (const r of (m?.rows || [])) {
+    if (r.origin === 'live' && r.data?.funding_8h_pct != null && isFinite(r.data.funding_8h_pct)) {
+      merged[r.id] = r.data.funding_8h_pct;
+    }
+  }
+  const entries = Object.entries(merged).filter(([, v]) => v != null && isFinite(v));
+  if (!entries.length) return null;
+
+  entries.sort((a, b) => a[1] - b[1]);
+  const vals = entries.map(([, v]) => v);
+  const n = vals.length;
+  const negNames = entries.filter(([, v]) => v < 0).map(([k]) => VENUE_LABEL[k] || L.tidy(k));
+  const negCount = negNames.length;
+  const median = n % 2 === 1 ? vals[(n - 1) / 2] : 0.5 * (vals[n / 2 - 1] + vals[n / 2]);
+  const reqNeg = n <= 3 ? 2 : Math.ceil(n * 0.60);
+  const isSplit = n >= 4 && negCount >= 1 && negCount <= 2 && (negCount / n) < 0.50 && vals[n - 1] >= 0.0055;
+  const isBroad = n >= 3 && negCount >= reqNeg && median <= -0.0010;
+
+  const tier = fb?.triggered ? fb.tier
+    : isBroad ? 'CONTAGION_BUILDING_WAIT_SPOT'
+    : isSplit ? 'SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW'
+    : 'NEUTRAL';
+  const meta = L.fundingBreadthMeta(tier);
+
+  const explanation = fb?.triggered
+    ? `Funding negatif sudah menular ke ${num(negCount)}/${num(n)} bursa DAN Coinbase AS berbalik positif (${signed(fb.cb_prem_bps, 1, ' bps')}) dengan candle 1H hijau — sinyal kuat tutup Short (OOS PF 1,49–1,60).`
+    : isBroad
+      ? `Mayoritas bursa (${num(negCount)}/${num(n)}, ≥ 60%) sudah funding minus (median ${funding(median)}). Jangan buka Short baru di bawah; tunggu Coinbase AS berbalik ≥ 0 bps & candle 1H hijau sebelum tangkap pantulan.`
+      : isSplit
+        ? `Hati-hati jebakan Split Funding: baru ${num(negCount)} bursa ritel minus (${negNames.join(', ')}) sementara mayoritas bursa besar masih positif. Dalam sejarah (2020–2026), 72,5%–76,0% tetap lanjut turun dulu dan 44,6% mengalami gergaji dua arah — jangan ketipu beli "short squeeze", tapi jangan pula kejar market-short telat di dasar candle merah.`
+        : `Sebaran funding lintas ${num(n)} bursa masih normal/mayoritas positif (${num(n - negCount)} positif, ${num(negCount)} negatif · median ${funding(median)}).`;
+
+  return card({
+    title: 'Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)',
+    sub: rad?.at_utc ? `Gabungan panel 9 bursa (${wibDateTime(rad.at_utc)}, ${ago(rad.at_utc)}) + bacaan langsung perangkat` : 'Panel lintas bursa floating vs clamp (+0,01%)',
+    aside: chip(meta.tone, `${num(negCount)}/${num(n)} minus · ${meta.label}`),
+    cls: 'wide',
+    body: [
+      h('p', { class: 'verdict' }, explanation),
+      table(
+        [{ label: 'Bursa' }, { label: 'Tipe rumus' }, { label: 'Funding 8 jam', num: true }, { label: 'Status' }],
+        entries.map(([id, val]) => {
+          const clamped = id === 'binance' || id === 'hyperliquid' || id === 'bybit';
+          return [
+            VENUE_LABEL[id] || L.tidy(id),
+            clamped ? 'Clamp bunga +0,01%' : 'Floating / sensitif ritel',
+            funding(val),
+            val < 0 ? chip('warning', 'Negatif (shorters bayar)', { strong: false })
+              : val >= 0.0085 ? chip('neutral', 'Normal / panas (+0,01%)', { strong: false })
+              : chip('info', 'Positif dingin', { strong: false }),
+          ];
+        }),
+        { dense: true, minWidth: 500 }
+      ),
     ],
   });
 }
@@ -111,12 +181,15 @@ function fundingCard(m, rerender) {
 // ---------- Options ----------
 function optionsCard(m) {
   const o = m.options, radar = htfModel()?.data?.options_and_smart_money_radar;
+  const maj = radar?.deribit_major_expiry || radarsModel()?.data?.options_expiry_pin || null;
   const head = radar?.deribit_dvol_iv_pct != null
     ? `DVOL ${num(radar.deribit_dvol_iv_pct, 1)} · skew put − call ${signed(radar.deribit_otm_put_minus_call_skew_pts, 1, ' poin')} (engine HTF)`
     : 'Deribit, bursa opsi BTC terbesar';
-  if (!o?.expiries?.length) return card({ title: 'Opsi · Deribit', sub: head, body: [empty('Data opsi belum tersedia.')] });
+  if (!o?.expiries?.length && !maj?.active_band_max_pain_usd) {
+    return card({ title: 'Opsi · Deribit', sub: head, body: [empty('Data opsi belum tersedia.')] });
+  }
   const now = Date.now();
-  const rows = o.expiries.map(e => {
+  const rows = (o?.expiries || []).map(e => {
     const daysLeft = Math.max(0, Math.round((e.expiry_ms - now) / (24 * 3600000)));
     return [
       h('span', { class: 'two two-left' }, dateId(e.expiry_ms), h('small', null, daysLeft === 0 ? 'hari ini' : `${daysLeft} hari lagi`)),
@@ -124,14 +197,21 @@ function optionsCard(m) {
       e.atm_iv_pct != null ? pct(e.atm_iv_pct, 1, { sign: false }) : '–', `${num(e.oi_btc, 0)} BTC`,
     ];
   });
+  const pinActive = Boolean(maj?.pin_window_36h_active || maj?.pin_window_active);
   return card({
     title: 'Opsi · Deribit',
     sub: head,
+    aside: maj?.expiry_code ? chip(pinActive ? 'warning' : 'info', pinActive ? `Gamma-Pin 36j · ${maj.expiry_code}` : `Expiry utama · ${maj.expiry_code}`) : null,
     cls: 'wide',
     body: [
-      table([{ label: 'Kedaluwarsa' }, { label: 'Max pain', num: true }, { label: 'Put/call OI', num: true }, { label: 'IV ATM', num: true }, { label: 'Open interest', num: true }],
-        rows, { minWidth: 520, sticky: true, caption: 'Opsi BTC Deribit per tanggal kedaluwarsa' }),
-      h('p', { class: 'sub note' }, `Max pain: harga penutupan yang membuat pembeli opsi menerima paling sedikit. Put/call di atas 1 berarti posisi put lebih banyak dari call. Hanya kedaluwarsa dengan minimal 2% dari total ${num(o.total_oi_btc, 0)} BTC yang ditampilkan. Data ${wibDateTime(o.at_ms)}.`),
+      maj?.active_band_max_pain_usd ? kv([
+        [`Jatuh tempo besar (${maj.expiry_code})`, L.expiryTier(maj.tier), maj.hours_to_expiry != null ? `sisa ${num(maj.hours_to_expiry, 1)} jam (15:00 WIB)${pinActive ? ' · rentang biasanya menyempit & rawan fakeout' : ''}` : null],
+        ['Active-Band Max Pain (±25% harga spot)', usd(maj.active_band_max_pain_usd), maj.full_max_pain_usd ? `full-chain ${usd(maj.full_max_pain_usd)} (terdistorsi strike lama)` : null],
+        ['Benteng Put Wall bawah / Call Wall atas', `${usd(maj.put_wall_below_usd)} / ${usd(maj.call_wall_above_usd)}`, maj.nearest_call_magnet_usd ? `magnet Call terdekat ${usd(maj.nearest_call_magnet_usd)}` : null],
+      ]) : null,
+      rows.length ? table([{ label: 'Kedaluwarsa' }, { label: 'Max pain penuh', num: true }, { label: 'Put/call OI', num: true }, { label: 'IV ATM', num: true }, { label: 'Open interest', num: true }],
+        rows, { minWidth: 520, sticky: true, caption: 'Opsi BTC Deribit per tanggal kedaluwarsa' }) : null,
+      o ? h('p', { class: 'sub note' }, `Active-Band Max Pain hanya menghitung strike di dalam ±25% harga sekarang agar tidak tertarik strike warisan siklus puncak. Tabel di bawah menampilkan semua kedaluwarsa ≥ 2% dari total ${num(o.total_oi_btc, 0)} BTC. Data ${wibDateTime(o.at_ms)}.`) : null,
     ],
   });
 }

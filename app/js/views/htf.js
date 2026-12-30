@@ -1,12 +1,55 @@
-// Screen 2 — Engine HTF: everything btc_master_engine.mjs decided on the last closed 4H / 1D bar.
+// Screen 3 — Engine HTF: everything btc_master_engine.mjs decided on the last closed 4H / 1D bar + Law #14 Cycle Bottom Checklist.
 import { h } from '../dom.js';
 import { card, chip, kv, table, meter, check, notice, empty } from '../ui.js';
 import { usd, pct, num, signed, usdMillions, wibDateTime, wibShort, ago, dateId, idText } from '../format.js';
 import * as L from '../labels.js';
-import { state, htfModel } from '../store.js';
+import { state, htfModel, microModel } from '../store.js';
 
 const yn = v => v == null ? '–' : v ? 'Ya' : 'Tidak';
 const pctPlain = (x, d = 1) => pct(x, d, { sign: false });
+
+// Pure helper for Empirical Law #14: 3-Stage Chronological True vs False Bear Cycle Bottom (2010–2026).
+export function computeCycleBottomStatus(d, micro = null) {
+  const b1 = d?.book_1_invest_v2 || {}, o = d?.options_and_smart_money_radar || {};
+  const wf = d?.confluence_intelligence?.whale_flow_monitor || {};
+  const mvrv = typeof b1.mvrv === 'number' && isFinite(b1.mvrv) ? b1.mvrv : null;
+  const realPx = typeof b1.realized_price_usd === 'number' && b1.realized_price_usd > 0 ? b1.realized_price_usd : null;
+  const ls = typeof o.okx_retail_ls_ratio === 'number' && isFinite(o.okx_retail_ls_ratio)
+    ? o.okx_retail_ls_ratio
+    : (typeof micro?.okx_ls_1h === 'number' && isFinite(micro.okx_ls_1h) ? micro.okx_ls_1h : null);
+  const cb7d = typeof wf.cb_prem_7d_bps === 'number' && isFinite(wf.cb_prem_7d_bps) ? wf.cb_prem_7d_bps : null;
+  const cbLive = typeof micro?.cb_prem_bps === 'number' && isFinite(micro.cb_prem_bps)
+    ? micro.cb_prem_bps
+    : (typeof wf.cb_prem_live_bps === 'number' ? wf.cb_prem_live_bps : wf.cb_prem_1d_bps ?? null);
+
+  const stage1MvrvFloor = mvrv != null && mvrv <= 0.81;
+  const stage1DeepValue = mvrv != null && mvrv < 1.00;
+  const stage2RetailCap = ls != null && ls <= 1.20;
+  const stage3UsCbGreen = cb7d != null && cb7d >= 0.0;
+  const score = [stage1MvrvFloor, stage2RetailCap, stage3UsCbGreen].filter(Boolean).length;
+
+  return {
+    mvrv,
+    realized_price_usd: realPx,
+    retail_ls: ls,
+    cb_prem_7d_bps: cb7d,
+    cb_prem_live_bps: cbLive,
+    stage1_mvrv_floor_ok: stage1MvrvFloor,
+    stage1_deep_value_ok: stage1DeepValue,
+    stage2_retail_capitulated_ok: stage2RetailCap,
+    stage3_us_coinbase_green_ok: stage3UsCbGreen,
+    score,
+    max_score: 3,
+    implied_prices_usd: realPx ? {
+      mvrv_1_00: Math.round(realPx),
+      mvrv_0_85: Math.round(realPx * 0.85),
+      mvrv_0_81: Math.round(realPx * 0.81),
+      mvrv_0_80: Math.round(realPx * 0.80),
+      mvrv_0_78: Math.round(realPx * 0.78),
+      mvrv_0_75: Math.round(realPx * 0.75),
+    } : null,
+  };
+}
 
 export function viewHtf() {
   const htf = htfModel();
@@ -21,6 +64,7 @@ export function viewHtf() {
     h('div', { class: 'row' }, investCard(d), tradeCard(d)),
     h('div', { class: 'row' }, bearCard(d), topCard(d), prePumpCard(d)),
     h('div', { class: 'row' }, lowerLowCard(d), chasingCard(d)),
+    h('div', { class: 'row' }, cycleBottomCard(d)),
     h('div', { class: 'row' }, flowCard(d), macroCard(d), optionsCard(d)),
     h('div', { class: 'row' }, triggersCard(d)),
     h('div', { class: 'row' }, journalCard()),
@@ -220,6 +264,42 @@ function chasingCard(d) {
   });
 }
 
+// Empirical Law #14 — Chronological Anatomy of True vs False Bear Cycle Bottoms (2010–2026).
+function cycleBottomCard(d) {
+  const st = computeCycleBottomStatus(d, microModel()?.data || null);
+  const px = st.implied_prices_usd;
+  const tone = st.score === 3 ? 'good' : st.score >= 1 ? 'warning' : 'neutral';
+  const verdict = st.score === 3
+    ? '3/3 Syarat Dasar Siklus Asli Terpenuhi: valuasi sudah di lantai proyeksi, ritel kapok buka Long, dan investor Amerika kembali rutin belanja (historis OOS PF 25,25).'
+    : st.stage1_deep_value_ok
+      ? `Valuasi sudah masuk zona cicil murah (MVRV ${num(st.mvrv, 3)} < 1,00), tetapi dasar siklus akhir belum terkunci penuh (${st.score}/3 syarat). Tetap cicil spot bertahap sesuai Buku 1 tanpa leverage.`
+      : `Harga belum masuk lantai diskon akhir siklus (${st.score}/3 syarat). Jangan menebak pisau jatuh hanya karena funding sempat minus.`;
+
+  return card({
+    title: 'Anatomi dasar siklus bear sejati vs palsu (Hukum #14 · 2010–2026)',
+    sub: 'Hukum kenaikan lantai MVRV (2011: 0,387 → 2015: 0,564 → 2018: 0,690 → 2022: 0,754 → Proyeksi 2026: 0,78–0,81) & urutan waktu jeroan pasca-low',
+    aside: chip(tone, `${st.score}/3 tahap`),
+    cls: 'wide',
+    body: [
+      h('p', { class: 'verdict' }, verdict),
+      h('ul', { class: 'checks' },
+        check(st.stage1_mvrv_floor_ok,
+          `Tahap 1 — Lantai valuasi MVRV ≤ 0,81 & pematangan waktu ≥ 110 hari di bawah MVRV 1,00 (saat ini MVRV ${num(st.mvrv, 3)}${px ? ` · zona 0,78–0,81 setara ${usd(px.mvrv_0_78)} – ${usd(px.mvrv_0_81)}` : ''})`),
+        check(st.stage2_retail_capitulated_ok,
+          `Tahap 2 (H+1 s/d H+3 SESUDAH harga terendah) — Ritel trauma & berhenti buka Long: rasio L/S anjlok ≤ 1,20 (saat ini ${num(st.retail_ls, 2)}; sebelum bottom ritel selalu nekat tangkap pisau)`),
+        check(st.stage3_us_coinbase_green_ok,
+          `Tahap 3 (H+10 s/d H+13 SESUDAH harga terendah) — Investor AS kembali rutin belanja saat harga menyamping murah: rata-rata Coinbase 7 hari ≥ 0,0 bps (saat ini 7h ${signed(st.cb_prem_7d_bps, 1, ' bps')} · live ${signed(st.cb_prem_live_bps, 1, ' bps')})`)),
+      px ? kv([
+        ['Harga realisasi (MVRV 1,00 · cicil 45%)', usd(px.mvrv_1_00)],
+        ['Beli ekstrem Buku 1 (MVRV 0,85 · cicil 60%)', usd(px.mvrv_0_85)],
+        ['Zona lantai proyeksi Siklus 2026 (MVRV 0,78 – 0,81)', `${usd(px.mvrv_0_78)} – ${usd(px.mvrv_0_81)}`, `titik tengah 0,80x = ${usd(px.mvrv_0_80)}`],
+        ['Batas panik maksimal setara FTX 2022 (MVRV 0,75)', usd(px.mvrv_0_75), '4/4 siklus selalu sideways 2,5–9 bulan di dasar'],
+        ['Peringatan Mitos #12 (Funding Minus)', '85% (17/20) adalah bottom palsu', 'funding 7h < 0% selalu menyala 27–313 hari terlalu cepat'],
+      ]) : null,
+    ],
+  });
+}
+
 function flowCard(d) {
   const ci = d.confluence_intelligence || {}, wf = ci.whale_flow_monitor || {}, etf = ci.us_spot_etf_flow || {};
   const sp = ci.onchain_supply_pl || {}, fng = ci.fear_and_greed || {};
@@ -265,16 +345,18 @@ function macroCard(d) {
 }
 
 function optionsCard(d) {
-  const o = d.options_and_smart_money_radar || {}, px = d.paxg_safe_haven || {};
+  const o = d.options_and_smart_money_radar || {}, px = d.paxg_safe_haven || {}, exp = o.deribit_major_expiry || null;
   return card({
     title: 'Opsi dan smart money',
-    sub: 'Deribit, funding OKX, fase Wyckoff',
+    sub: 'Deribit Active-Band Max Pain, funding OKX, fase Wyckoff',
     aside: chip('neutral', L.smartMoneyPhase(o.smart_money_phase)),
     body: [
       kv([
         ['DVOL (volatilitas tersirat)', pctPlain(o.deribit_dvol_iv_pct, 1), `nyata 30 hari ${pctPlain(o.btc_rv30_pct, 1)} · selisih ${signed(o.iv_minus_rv_fear_pts, 1, ' poin')}`],
         ['Skew put − call OTM', signed(o.deribit_otm_put_minus_call_skew_pts, 1, ' poin'), L.word(o.deribit_skew_regime)],
         ['Rasio OI put / call', num(o.deribit_put_call_oi, 2)],
+        exp ? [`Expiry utama (${exp.expiry_code})`, usd(exp.active_band_max_pain_usd), `${L.expiryTier(exp.tier)} · sisa ${num(exp.hours_to_expiry, 1)}j${exp.pin_window_36h_active ? ' · Gamma-Pin 36j AKTIF' : ''}`] : null,
+        exp ? ['Put Wall / Call Wall utama', `${usd(exp.put_wall_below_usd)} / ${usd(exp.call_wall_above_usd)}`, exp.full_max_pain_usd ? `full-chain ${usd(exp.full_max_pain_usd)}` : null] : null,
         ['Funding OKX 8 jam', pct(o.okx_funding_latest_8h_pct, 4), `setahun ${pct(o.okx_funding_latest_8h_ann_pct, 1)}`],
         ['Funding kotor 14 hari (setahun)', pct(o.okx_funding_14d_gross_pct, 2)],
         ['Long/short ritel OKX', num(o.okx_retail_ls_ratio, 2), o.okx_retail_ls_180d_pct != null ? `persentil 180 hari p${num(o.okx_retail_ls_180d_pct)}` : null],

@@ -215,3 +215,82 @@ export const shield = code => pick(SHIELD, code);
 
 const E1B = { ACTIVE_LONG: 'Long aktif', FLAT_CASH: 'Flat, kas' };
 export const e1bStatus = code => pick(E1B, code);
+
+// ---------- Tactical Microstructure Radars (v1.25) & Chop HUD (v1.3) ----------
+const EXPIRY_TIER = {
+  YEARLY_MEGA: 'Jatuh tempo tahunan super besar',
+  QUARTERLY: 'Jatuh tempo kuartalan',
+  MONTHLY: 'Jatuh tempo bulanan',
+};
+export const expiryTier = code => pick(EXPIRY_TIER, code);
+
+const WASHOUT = {
+  COMPLETE: { label: 'Selesai bersih', tone: 'good' },
+  EARLY: { label: 'Mulai bersih', tone: 'warning' },
+  SQUEEZE_RISK: { label: 'Rawan ditarik naik (squeeze)', tone: 'serious' },
+  SPLIT_FUNDING_WHIPSAW: { label: 'Split funding (awas gergaji)', tone: 'warning' },
+  NOT_YET: { label: 'Belum bersih', tone: 'neutral' },
+};
+export const washoutMeta = status => WASHOUT[status] ?? { label: tidy(status), tone: 'neutral' };
+
+const SWING_STAGE = {
+  CONFIRMED_INSTITUTIONAL: { label: 'Sinyal beli matang (AS masuk)', tone: 'good' },
+  CONFIRMED_PANIC_BOUNCE: { label: 'Sinyal beli pantulan matang', tone: 'good' },
+  STAGE_2_BUILDING: { label: 'Mulai membentuk dasar (tunggu konfirmasi)', tone: 'warning' },
+  STAGE_1_FALLING_KNIFE: { label: 'Masih pisau jatuh / kemahalan', tone: 'critical' },
+  IDLE_NOT_AT_FLOOR: { label: 'Belum di zona lantai diskon', tone: 'neutral' },
+};
+export const swingStageMeta = stage => SWING_STAGE[stage] ?? { label: tidy(stage), tone: 'neutral' };
+
+const TOP_STAGE = {
+  CONFIRMED_PERP_US_DIV: { label: 'Rawan pucuk (spekulan panas, AS jual)', tone: 'critical' },
+  STAGE_2_BUILDING: { label: 'Mulai panas di atap', tone: 'warning' },
+  STAGE_1_RALLY_HEALTHY: { label: 'Kenaikan di atap masih sehat', tone: 'good' },
+  IDLE_NOT_AT_CEILING: { label: 'Belum di area pucuk', tone: 'neutral' },
+};
+export const topStageMeta = stage => TOP_STAGE[stage] ?? { label: tidy(stage), tone: 'neutral' };
+
+const FUNDING_BREADTH = {
+  HIGH_CONVICTION_CONTAGION_SQUEEZE: { label: 'Short kepenuhan + AS beli (tutup Short!)', tone: 'good' },
+  CONFIRMED_CONTAGION_SQUEEZE: { label: 'Mayoritas negatif + reclaim 1H', tone: 'good' },
+  CONTAGION_BUILDING_WAIT_SPOT: { label: 'Mayoritas negatif (tunggu AS hijau)', tone: 'warning' },
+  SPLIT_FUNDING_BEAR_DOWNSIDE_WHIPSAW: { label: 'Split funding 1–2 bursa (72,5% lanjut turun)', tone: 'serious' },
+  NEUTRAL: { label: 'Normal / mayoritas positif', tone: 'neutral' },
+  INACTIVE: { label: 'Data sebaran belum lengkap', tone: 'neutral' },
+};
+export const fundingBreadthMeta = tier => FUNDING_BREADTH[tier] ?? { label: tidy(tier), tone: 'neutral' };
+
+const MTOP_TIER = {
+  CONFIRMED_M_TOP_BREAKDOWN: { label: 'Pucuk huruf M patah + AS jualan', tone: 'critical' },
+  CONFIRMED_CASCADE_4H_ST_BROKEN: { label: 'Garis 4H ST jebol (rawan longsor lanjutan)', tone: 'critical' },
+  AT_4H_ST_BIFURCATION_NO_LATE_SHORT: { label: 'Dekat lantai 4H ST (jangan telat Short!)', tone: 'warning' },
+  ACTIVE_M_TOP_TESTING_4H_ST: { label: 'Pola M aktif menguji lantai 4H ST', tone: 'serious' },
+  BLOCKED_US_COINBASE_BUYING: { label: 'Pola M ditahan beli AS (jangan Short!)', tone: 'good' },
+  INACTIVE: { label: 'Tidak ada pola M-Top aktif', tone: 'neutral' },
+};
+export const mTopMeta = tier => MTOP_TIER[tier] ?? { label: tidy(tier), tone: 'neutral' };
+
+const SHORT_RELOAD = {
+  SHORT_RELOAD_SQUEEZE_ACTIVE: { label: 'Perisai aktif: shorters baru menumpuk (jangan Short dini!)', tone: 'warning' },
+  POST_SQUEEZE_SHORTS_FLUSHED_FADE: { label: 'Squeeze habis + AS menolak (rawan turun)', tone: 'critical' },
+  NEUTRAL: { label: 'Tenang / tidak aktif', tone: 'neutral' },
+  INACTIVE: { label: 'Tidak aktif', tone: 'neutral' },
+};
+export const shortReloadMeta = stage => SHORT_RELOAD[stage] ?? { label: tidy(stage), tone: 'neutral' };
+
+const BART_STAGE = {
+  STAGE_1_BART_RETRACE_WARNING: { label: 'Awas pola Bart (17/17 kembali ke pangkal)', tone: 'serious' },
+  ORIGIN_RETEST_ABSORBED: { label: 'Pangkal ditadah AS (4/4 SERAP)', tone: 'good' },
+  ORIGIN_RETEST_LEAKING: { label: 'Pangkal BOCOR / jebol', tone: 'critical' },
+  STAGE_2_AT_ORIGIN_TESTING: { label: 'Sedang menguji pangkal pra-pump', tone: 'warning' },
+  INACTIVE: { label: 'Tidak ada pola Bart aktif', tone: 'neutral' },
+};
+export const bartMeta = stage => BART_STAGE[stage] ?? { label: tidy(stage), tone: 'neutral' };
+
+const DOMINANT_3WAY = {
+  STAY_INSIDE_CHOP: 'Bertahan menyamping di dalam rentang',
+  BREAK_UP_FAVORED: 'Condong menembus atap atas',
+  BREAK_DOWN_FAVORED: 'Condong menjebol lantai bawah',
+};
+export const dominant3Way = code => pick(DOMINANT_3WAY, code);
+

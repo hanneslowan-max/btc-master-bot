@@ -48,12 +48,17 @@ import { formatTelegramHtml } from '../btc_master_engine.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
 import { hourlyCloses, raceFirst, sigma4hBar, sigmaFromHud, stats24h, touchPct } from '../app/js/ltf_core.js';
-import { BRIEFS_SCHEMA, SNAPSHOT_SCHEMA, advanceBriefs, assembleSite, parseWatchLevels, publicHtf, readJournal } from './build_dashboard.mjs';
+import { BRIEFS_SCHEMA, SNAPSHOT_SCHEMA, advanceBriefs, assembleSite, buildLtfRadars, parseWatchLevels, publicHtf, readJournal } from './build_dashboard.mjs';
 import * as D from '../app/js/derivs_core.js';
 import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
-import { state, derivsModel, factsNow, scalpModel } from '../app/js/store.js';
+import { state, derivsModel, factsNow, scalpModel, radarsModel, microModel } from '../app/js/store.js';
 import * as B from '../app/js/brief_core.js';
 import { premium } from '../app/js/notif_live.js';
+import { viewRingkasan, collectLevels } from '../app/js/views/ringkasan.js';
+import { viewHtf, computeCycleBottomStatus } from '../app/js/views/htf.js';
+import { viewLtf, buildTrapMatrixRows } from '../app/js/views/ltf.js';
+import { viewDerivatif } from '../app/js/views/derivatif.js';
+import { viewScalp } from '../app/js/views/scalp.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const M15 = 15 * 60000, H4 = 4 * 3600000;
@@ -2329,10 +2334,207 @@ test('LTF Alert v1.25.0: evaluateBearMTopRollover — 4H Bear M-Top Breakdown + 
   assert.ok(cascadeHtml.includes('Garis Penahan 4 Jam JEBOL'));
 });
 
+test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist, Level Map, & full 5-screen render smoke test', () => {
+  const feeds = syntheticFeeds();
+  const ltfOut = evaluateLtfEngine(feeds);
+  const { sigma } = sigma4hBar(feeds, ltfOut, { atr, computeCalibratedProbabilities });
+  const scalpOut = evaluateScalpSetup({ bars15m: feeds.bars15m.slice(-240), bars4h: feeds.bars4h.slice(-80), liveSpotUsd: ltfOut.price_usd });
 
+  // 1) Law #14 True vs False Bear Cycle Bottom Checklist (0/3 False Bottom vs 3/3 Confirmed Cycle Bottom)
+  const falseBottomHtf = {
+    book_1_invest_v2: { mvrv: 0.842, realized_price_usd: 58000 },
+    options_and_smart_money_radar: { okx_retail_ls_ratio: 1.92 },
+    confluence_intelligence: { whale_flow_monitor: { cb_prem_7d_bps: -8.7, cb_prem_live_bps: -9.4 } },
+  };
+  const fbSt = computeCycleBottomStatus(falseBottomHtf);
+  assert.equal(fbSt.score, 0);
+  assert.equal(fbSt.stage1_deep_value_ok, true);
+  assert.equal(fbSt.stage1_mvrv_floor_ok, false);
+  assert.equal(fbSt.stage2_retail_capitulated_ok, false);
+  assert.equal(fbSt.stage3_us_coinbase_green_ok, false);
+  assert.deepEqual(fbSt.implied_prices_usd, {
+    mvrv_1_00: 58000,
+    mvrv_0_85: 49300,
+    mvrv_0_81: 46980,
+    mvrv_0_80: 46400,
+    mvrv_0_78: 45240,
+    mvrv_0_75: 43500,
+  });
 
+  const trueBottomHtf = {
+    book_1_invest_v2: { mvrv: 0.792, realized_price_usd: 58000 },
+    options_and_smart_money_radar: { okx_retail_ls_ratio: 1.06 },
+    confluence_intelligence: { whale_flow_monitor: { cb_prem_7d_bps: 0.8, cb_prem_live_bps: 1.5 } },
+  };
+  const tbSt = computeCycleBottomStatus(trueBottomHtf);
+  assert.equal(tbSt.score, 3);
+  assert.equal(tbSt.stage1_mvrv_floor_ok, true);
+  assert.equal(tbSt.stage2_retail_capitulated_ok, true);
+  assert.equal(tbSt.stage3_us_coinbase_green_ok, true);
 
+  // 2) buildLtfRadars + JSON round-trip + buildTrapMatrixRows + collectLevels
+  const nowDec30 = Date.UTC(2026, 11, 30, 14, 0, 0);
+  const sampleMicro = {
+    live_spot_usd: ltfOut.price_usd,
+    cb_prem_bps: -9.4,
+    cb_prem_usd: -46,
+    cb_prem_closed_1h_bps: -9.1,
+    cb_prem_improve24h_bps: 1.2,
+    cb_prem_improve72h_bps: 2.5,
+    binance_spot_delta_1h_btc: -85,
+    binance_spot_delta_live_1h_btc: 42,
+    okx_funding_8h_pct: 0.0021,
+    hl_funding_8h_pct: 0.0100,
+    bitget_funding_8h_pct: -0.0014,
+    gate_funding_8h_pct: 0.0018,
+    deribit_funding_8h_pct: 0.0045,
+    htx_funding_8h_pct: -0.0022,
+    kraken_funding_8h_pct: 0.0031,
+    binance_funding_8h_pct: 0.0100,
+    bybit_funding_8h_pct: 0.0052,
+    okx_ls_1h: 1.94,
+    okx_top_pos_ls_1h: 0.92,
+    gate_top_pos_ls_1h: 0.95,
+    gate_long_liq_12h_usd_m: 4.2,
+    gate_short_liq_12h_usd_m: 2.8,
+    deribit_otm_skew_pts: 16.4,
+    deribit_major_expiry: {
+      expiry_code: '29JAN27',
+      expiry_utc: '2027-01-29T08:00:00.000Z',
+      tier: 'MONTHLY',
+      hours_to_expiry: 714,
+      pin_window_36h_active: false,
+      total_oi_btc: 42100,
+      put_call_ratio: 0.84,
+      full_max_pain_usd: 54000,
+      active_band_max_pain_usd: 50000,
+      put_wall_below_usd: 45000,
+      call_wall_above_usd: 52000,
+      nearest_call_magnet_usd: 50000,
+    },
+  };
+  Object.defineProperty(sampleMicro, 'bin_4h_bars', { value: feeds.bars4h, enumerable: false });
+  const radarsObj = buildLtfRadars({ micro: sampleMicro, eng: ltfOut, bars4h: feeds.bars4h, nowMs: nowDec30 });
+  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar);
+  const serialized = JSON.stringify(radarsObj);
+  assert.ok(!/undefined|NaN/.test(serialized));
 
+  const matrixRows = buildTrapMatrixRows(radarsObj);
+  assert.equal(matrixRows.length, 9);
+  for (const row of matrixRows) {
+    assert.ok(row.name && row.status && row.action, row.name);
+    assert.ok(!/undefined|NaN/.test(`${row.name} ${row.status} ${row.numbers} ${row.action}`), JSON.stringify(row));
+  }
 
+  const htfMock = {
+    version: '2.10.0',
+    generated_at_utc: '2026-12-30T12:00:00Z',
+    split_pct: { invest: 50, trade: 50 },
+    trade_mode: 'v2.7 CTA+G3 Ensemble',
+    bear_gold_mode: 'MONITOR_ONLY',
+    signal_change: false,
+    combined_allocation_pct: { total_directional_crypto_pct: 22.5, total_paxg_gold_pct: 0, total_cash_pct: 27.5 },
+    bear_market_radar: { light: 'MERAH', score_0_100: 75, summary: 'BEAR MARKET TERKONFIRMASI', components: {}, key_levels_usd: { ema50_1d: 57200, supertrend_1d_line: 53200, sma200_1d_reclaim_3pct: 70500 } },
+    top_distribution_radar: { light: 'AMAN', score_0_100: 0, regime: 'BEAR', summary: 'OFF', components: {}, context: {} },
+    pre_pump_ignition_radar: { light: 'OFF', score_0_100: 35, regime: 'BEAR', summary: 'OFF', components: {}, context: {} },
+    book_1_invest_v2: { as_of_closed_1d: '2026-12-29', regime: 'DEEP_VALUE_ACCUM', action: 'HOLD_45PCT_SPOT', target_btc_spot_pct: 45, target_safe_cash_pct: 55, mvrv: 0.855, realized_price_usd: 57300, sma200_1d_usd: 68500, adaptive_top_mvrv_cutoff: 2.35 },
+    book_2_trade_v2: { bar_close_utc: '2026-12-30T12:00:00Z', price: ltfOut.price_usd, action: 'FLAT_NO_TRADE (E1B=0% | TV1=0% | G3=0%)', blended_v2_weight_pct: 0, leg_e1b_pct: 0, leg_tv1_raw_pct: 0, leg_tv1_horizons: { d20: 'DOWN', d40: 'DOWN', d80: 'DOWN' }, leg_tv1_macro_mult: 1, leg_g3_available: true, leg_g3_pct: 0, regime_4h: 'BEAR', ema50: 49200, ema200: 53800, supertrend_dir: 'DOWN', supertrend_line: 50100, ker24: 0.19, atr20_pct: 1.85, idle_router: 'PARK_IDLE_IN_CARRY', idle_carry_pct: 100 },
+    options_and_smart_money_radar: { deribit_dvol_iv_pct: 52.4, btc_rv30_pct: 48.1, iv_minus_rv_fear_pts: 4.3, deribit_otm_put_minus_call_skew_pts: 16.4, deribit_skew_regime: 'DEFENSIVE_PUT_DEMAND', deribit_put_call_oi: 0.84, deribit_major_expiry: sampleMicro.deribit_major_expiry, smart_money_phase: 'NET_DISTRIBUTION', smart_money_score_0_100: 28, stablecoin_30d_growth_pct: -0.8, okx_funding_latest_8h_pct: 0.0021, okx_funding_latest_8h_ann_pct: 2.3, okx_funding_14d_gross_pct: 3.6, okx_retail_ls_ratio: 1.94, okx_retail_ls_180d_pct: 74 },
+    macro_liquidity_trinity: { trinity_score_0_100: 46.2, regime: 'NEUTRAL', fed_net_liquidity_usd_b: 5890, fed_net_liquidity_60d_pct: -0.8, us_2y_yield_pct: 4.32, dxy_level: 105.8, g3_global_cb_liquidity: { g3_total_usd_b: 18400, g3_forward_season_45_60d: 'NEUTRAL' } },
+    confluence_intelligence: {
+      composite_sentiment_0_100: 24.5,
+      short_squeeze_risk: 'ELEVATED',
+      fear_and_greed: { ok: true, value: 18, classification: 'Extreme Fear' },
+      onchain_supply_pl: { supply_in_profit_pct: 55.2, supply_in_loss_pct: 44.8 },
+      us_spot_etf_flow: { ok: true, status: 'MILD_OUTFLOW', latest_total_m: -45, sum_5d_m: -280, streak_days: -2 },
+      whale_flow_monitor: { status: 'US_SPOT_DISCOUNT', ex_chg_7d_btc: -4200, ex_chg_14d_btc: -9100, ex_chg_30d_btc: -15400, cb_prem_live_bps: -9.4, cb_prem_7d_bps: -8.7 },
+      macro_credit_stress: { status: 'EQUITY_CAUTION', vix: 17.4, hy_oas_pct: 3.21, ndx_below_sma50: true, ndx_below_sma200: false },
+      chasing_bounce_monitor: { status: 'TECH_BOUNCE_SHORT_COVERING', score_0_4: 0, pillars: {}, trigger_levels_usd: { high_60d: 87000, realized_price: 57300, sma200_1d: 68500, supertrend_1d: 53200 }, microstructure: { okx_oi_usd_b: 2.31, okx_oi_1d_pct: -1.8, okx_oi_3d_pct: -3.2, okx_spot_net_btc: -95, vol_ratio_20d: 0.84 } },
+      lower_low_risk_monitor: { level: 'TINGGI', score_0_5: 4, prob_band: '75–85%', pillars: { cpi_yield: { status: 'MERAH', core_cpi_mom_pct: 0.24, cpi_month: 'Nov', us_10y_pct: 4.98, dxy: 105.8 }, structure: { status: 'KUNING', price_usd: ltfOut.price_usd, realized_price_usd: 57300 }, flows: { status: 'MERAH', bearish_flags_0_4: 3, etf_5d_m: -280, ex_7d_btc: -4200 }, credit_mstr: { status: 'KUNING', hy_oas_pct: 3.21, vix: 17.4, mstr_usd: 142.5, mstr_5d_pct: -6.2 }, event_regime: { status: 'MERAH', next_event: 'FOMC 27 Jan' } } },
+    },
+    next_action_triggers_usd: {
+      invest_deep_value_buy_45pct_usd: 57300,
+      invest_extreme_value_buy_60pct_usd: 48705,
+      bear_radar_1d_supertrend_flip_usd: 53200,
+      trade_4h_ema200_regime_usd: 53800,
+    },
+  };
 
+  const lvls = collectLevels({ data: htfMock }, { data: ltfOut }, { data: radarsObj });
+  assert.ok(lvls.some(l => l.src === 'SIKLUS' && l.value === Math.round(57300 * 0.80)), 'level MVRV 0,80 ikut masuk');
+  assert.ok(lvls.some(l => l.src === 'OPSI' && l.value === 50000), 'Active-Band Max Pain Deribit ikut masuk');
 
+  // 3) Full 5-Screen DOM Render Smoke Test (verifies zero thrown errors and zero undefined/NaN text)
+  class MockNode {
+    constructor(tag = '#text', text = '') {
+      this.tag = tag; this.text = text; this.attrs = {}; this.style = {}; this.children = [];
+      this.clientWidth = 640; this.scrollWidth = 640; this.offsetWidth = 100;
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    addEventListener() {}
+    appendChild(n) { this.children.push(n); return n; }
+    append(...ns) { for (const n of ns) this.appendChild(n); }
+    replaceChildren(...ns) { this.children = []; this.append(...ns); }
+    getBoundingClientRect() { return { left: 0, width: 640 }; }
+    toText() { return this.tag === '#text' ? this.text : this.children.map(c => c.toText()).join(' '); }
+  }
+  const prevGlobals = { Node: globalThis.Node, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver };
+  const prevSnap = state.snap, prevTicker = state.ticker, prevEngine = state.engine;
+  try {
+    globalThis.Node = MockNode;
+    globalThis.document = {
+      createElement: t => new MockNode(t),
+      createElementNS: (_ns, t) => new MockNode(t),
+      createTextNode: txt => new MockNode('#text', txt),
+      dispatchEvent: () => {},
+    };
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+
+    state.snap = {
+      schema: 1,
+      built_at_utc: '2026-12-30T14:00:00Z',
+      htf: { ok: true, fresh: true, data: htfMock },
+      ltf: { ok: true, fresh: true, sigma_4h_bar: sigma, sigma_exact: true, data: ltfOut },
+      scalp: { ok: true, fresh: true, source: 'SYNTHETIC', data: scalpOut },
+      price: { source: 'SYNTHETIC', hourly: hourlyCloses(feeds.bars15m), stats_24h: stats24h(feeds.bars15m) },
+      micro: { ok: true, fresh: true, at_utc: '2026-12-30T14:00:00Z', data: sampleMicro },
+      radars: { ok: true, fresh: true, at_utc: '2026-12-30T14:00:00Z', data: radarsObj },
+      derivs: { ok: true, fresh: true, at_utc: '2026-12-30T14:00:00Z', exchanges: {}, funding_hist: {}, options: { at_ms: nowDec30, total_oi_btc: 95000, expiries: [{ expiry_ms: Date.parse('2027-01-29T08:00:00Z'), max_pain_usd: 54000, put_call_oi: 0.84, atm_iv_pct: 51.2, oi_btc: 42100 }] } },
+      journal: [],
+    };
+    state.ticker = { price: ltfOut.price_usd, change_pct: 1.2, ts: nowDec30, src: 'TEST' };
+    state.engine = { computeCalibratedProbabilities };
+
+    assert.ok(radarsModel()?.data && microModel()?.data);
+
+    const flattenText = nodes => {
+      const root = new MockNode('main');
+      const walk = xs => { for (const x of (xs || [])) { if (!x) continue; if (Array.isArray(x)) walk(x); else root.appendChild(x); } };
+      walk(nodes);
+      return root.toText();
+    };
+
+    const ringkasTxt = flattenText(viewRingkasan());
+    const htfTxt = flattenText(viewHtf());
+    const ltfTxt = flattenText(viewLtf());
+    const derivTxt = flattenText(viewDerivatif(() => {}));
+    const scalpTxt = flattenText(viewScalp());
+
+    for (const [name, txt] of [['Ringkasan', ringkasTxt], ['HTF', htfTxt], ['LTF', ltfTxt], ['Derivatif', derivTxt], ['Scalp', scalpTxt]]) {
+      assert.ok(!/\bundefined\b|\bNaN\b/.test(txt), `${name} mengandung undefined/NaN`);
+    }
+    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.25)') && ringkasTxt.includes('Cek dasar siklus bear (Hukum #14)'));
+    assert.ok(htfTxt.includes('Anatomi dasar siklus bear sejati vs palsu (Hukum #14') && htfTxt.includes('29JAN27'));
+    assert.ok(ltfTxt.includes('Diagnostik pasar sideways (Chop), peluang arah 3-way & sumbu tipuan (v1.3)') && ltfTxt.includes('9 radar jebakan likuidasi'));
+    assert.ok(derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
+    assert.ok(scalpTxt.includes('7/7'));
+  } finally {
+    globalThis.Node = prevGlobals.Node;
+    globalThis.document = prevGlobals.document;
+    globalThis.ResizeObserver = prevGlobals.ResizeObserver;
+    state.snap = prevSnap;
+    state.ticker = prevTicker;
+    state.engine = prevEngine;
+  }
+});
