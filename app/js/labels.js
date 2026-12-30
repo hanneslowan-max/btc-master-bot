@@ -294,3 +294,23 @@ const DOMINANT_3WAY = {
 };
 export const dominant3Way = code => pick(DOMINANT_3WAY, code);
 
+const OI_REGIME = {
+  SHORT_COVERING: { label: 'Short covering (shorters tutup posisi, bukan beli baru)', tone: 'warning' },
+  NEW_LONGS_ENTERING: { label: 'Long baru masuk (cek dukungan Coinbase AS)', tone: 'info' },
+  NEW_SHORTS_ENTERING: { label: 'Shorters baru masuk menekan harga', tone: 'serious' },
+  LONG_LIQUIDATION_FLUSH: { label: 'Cuci / likuidasi posisi Long', tone: 'critical' },
+  FLAT_BALANCED: { label: 'Kontrak tenang / seimbang', tone: 'neutral' },
+  UNAVAILABLE: { label: 'Menunggu data OI per jam', tone: 'neutral' },
+};
+export const oiRegimeMeta = code => OI_REGIME[code] ?? { label: tidy(code), tone: 'neutral' };
+
+const FLOW_DRIVER = {
+  GENUINE_SPOT_LED: { label: 'Didorong belanja tunai (Spot)', tone: 'good' },
+  HOLLOW_PERP_LED: { label: 'Reli kosong utang (Perp >> Spot)', tone: 'warning' },
+  SPOT_SELLING_PRESSURE: { label: 'Tekanan jual tunai (Spot)', tone: 'critical' },
+  PERP_SHORT_PRESSURE: { label: 'Tekanan jual kontrak (Perp)', tone: 'serious' },
+  MIXED_NEUTRAL: { label: 'Spot & Perp berimbang', tone: 'neutral' },
+};
+export const flowDriverMeta = code => FLOW_DRIVER[code] ?? { label: tidy(code), tone: 'neutral' };
+
+

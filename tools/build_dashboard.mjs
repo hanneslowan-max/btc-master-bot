@@ -309,12 +309,181 @@ async function buildScalp() {
   return { ok: true, fresh: true, error: null, source: feeds.source, data: out };
 }
 
+// Summarizes 1H/4H Spot vs Perp Taker Delta, short-term Coin-OI regime (Short Covering vs New Longs/Shorts),
+// and Spot Orderbook Bid/Ask Walls + Air Pockets (empty liquidity gaps >= 2 buckets / >= $1,000).
+export function summarizeOrderflowAndWalls(micro, eng = null) {
+  if (!micro) return { intraday_flow: null, orderbook_walls: null };
+  const livePx = micro.live_spot_usd ?? eng?.price_usd ?? micro.bin_closed_1h_bar?.c ?? null;
+
+  // 1) 1H & 4H Spot vs Perp Taker Delta + Coin-OI 1H/4H Regime
+  const raw1h = Array.isArray(micro.bin_1h_bars) && micro.bin_1h_bars.length >= 5
+    ? micro.bin_1h_bars
+    : (Array.isArray(micro.closed_1h_bars) ? micro.closed_1h_bars : []);
+  const perpMap = micro.perp_oi_1h_map instanceof Map ? micro.perp_oi_1h_map : null;
+
+  let price1hPct = null, price4hPct = null;
+  let spot1hBtc = micro.binance_spot_delta_1h_btc ?? null;
+  let spot4hBtc = micro.bin_spot_delta_4h_latest_btc ?? null;
+  let perp1hBtc = null, perp4hBtc = null;
+  let oiLatestBtc = null, oi1hChgBtc = null, oi1hChgPct = null, oi4hChgBtc = null, oi4hChgPct = null;
+
+  if (raw1h.length >= 2) {
+    const cur = raw1h[raw1h.length - 1], prev1 = raw1h[raw1h.length - 2];
+    if (cur?.c > 0 && prev1?.c > 0) price1hPct = +(((cur.c / prev1.c) - 1) * 100).toFixed(2);
+    if (spot1hBtc == null && cur?.delta != null) spot1hBtc = Math.round(cur.delta);
+    if (raw1h.length >= 5) {
+      const prev4 = raw1h[raw1h.length - 5];
+      if (cur?.c > 0 && prev4?.c > 0) price4hPct = +(((cur.c / prev4.c) - 1) * 100).toFixed(2);
+      if (spot4hBtc == null) {
+        const last4 = raw1h.slice(-4);
+        if (last4.every(b => typeof b.delta === 'number')) {
+          spot4hBtc = Math.round(last4.reduce((s, b) => s + b.delta, 0));
+        }
+      }
+    }
+    if (perpMap && perpMap.size > 0) {
+      const pCur = perpMap.get(cur.t), pPrev1 = perpMap.get(prev1.t);
+      if (pCur?.perp_delta_btc != null) perp1hBtc = Math.round(pCur.perp_delta_btc);
+      const last4Perp = raw1h.slice(-4).map(b => perpMap.get(b.t)?.perp_delta_btc).filter(v => v != null && isFinite(v));
+      if (last4Perp.length >= 3) perp4hBtc = Math.round(last4Perp.reduce((s, v) => s + v, 0));
+
+      if (pCur?.oi_btc > 0) {
+        oiLatestBtc = Math.round(pCur.oi_btc);
+        if (pPrev1?.oi_btc > 0) {
+          oi1hChgBtc = Math.round(pCur.oi_btc - pPrev1.oi_btc);
+          oi1hChgPct = +(((pCur.oi_btc / pPrev1.oi_btc) - 1) * 100).toFixed(2);
+        }
+        if (raw1h.length >= 5) {
+          const pPrev4 = perpMap.get(raw1h[raw1h.length - 5].t);
+          if (pPrev4?.oi_btc > 0) {
+            oi4hChgBtc = Math.round(pCur.oi_btc - pPrev4.oi_btc);
+            oi4hChgPct = +(((pCur.oi_btc / pPrev4.oi_btc) - 1) * 100).toFixed(2);
+          }
+        }
+      }
+    }
+  }
+
+  const classifyOiMove = (pxPct, oiPct) => {
+    if (pxPct == null || oiPct == null) return 'UNAVAILABLE';
+    if (pxPct >= 0.12 && oiPct <= -0.06) return 'SHORT_COVERING';
+    if (pxPct >= 0.12 && oiPct >= 0.06) return 'NEW_LONGS_ENTERING';
+    if (pxPct <= -0.12 && oiPct >= 0.06) return 'NEW_SHORTS_ENTERING';
+    if (pxPct <= -0.12 && oiPct <= -0.06) return 'LONG_LIQUIDATION_FLUSH';
+    return 'FLAT_BALANCED';
+  };
+
+  let flowDriver1h = 'MIXED_NEUTRAL';
+  if (perp1hBtc != null && perp1hBtc >= 150 && (spot1hBtc ?? 0) < perp1hBtc * 0.35) flowDriver1h = 'HOLLOW_PERP_LED';
+  else if (spot1hBtc != null && spot1hBtc >= 120 && (perp1hBtc == null || spot1hBtc >= perp1hBtc * 0.5)) flowDriver1h = 'GENUINE_SPOT_LED';
+  else if (spot1hBtc != null && spot1hBtc <= -120) flowDriver1h = 'SPOT_SELLING_PRESSURE';
+  else if (perp1hBtc != null && perp1hBtc <= -150 && (spot1hBtc ?? 0) > -60) flowDriver1h = 'PERP_SHORT_PRESSURE';
+
+  const intradayFlow = {
+    price_1h_chg_pct: price1hPct,
+    price_4h_chg_pct: price4hPct,
+    spot_delta_1h_btc: spot1hBtc,
+    spot_delta_live_1h_btc: micro.binance_spot_delta_live_1h_btc ?? null,
+    spot_delta_4h_btc: spot4hBtc,
+    spot_delta_4h_live_btc: micro.bin_spot_delta_4h_live_btc ?? null,
+    perp_delta_1h_btc: perp1hBtc,
+    perp_delta_4h_btc: perp4hBtc,
+    perp_delta_source: micro.perp_delta_source ?? null,
+    flow_driver_1h: flowDriver1h,
+    oi_source: micro.perp_oi_source ?? null,
+    oi_latest_btc: oiLatestBtc,
+    oi_1h_chg_btc: oi1hChgBtc,
+    oi_1h_chg_pct: oi1hChgPct,
+    oi_4h_chg_btc: oi4hChgBtc,
+    oi_4h_chg_pct: oi4hChgPct,
+    oi_regime_1h: classifyOiMove(price1hPct, oi1hChgPct),
+    oi_regime_4h: classifyOiMove(price4hPct, oi4hChgPct),
+    okx_oi_6h_chg_pct: micro.okx_oi_6h_chg_pct ?? null,
+    okx_oi_24h_chg_pct: micro.okx_oi_24h_chg_pct ?? null,
+    okx_taker_buy_1h_m: micro.okx_taker_1h_buy_m ?? null,
+    okx_taker_sell_1h_m: micro.okx_taker_1h_sell_m ?? null,
+    okx_next_funding_8h_pct: micro.okx_next_funding_8h_pct ?? null,
+    hl_oi_btc: micro.hl_oi_btc ?? null,
+    hl_basis_usd: micro.hl_basis_usd ?? null,
+    hl_prem_bps: micro.hl_prem_bps ?? null,
+  };
+
+  // 2) Orderbook Bid/Ask Walls (Coinbase + Binance Spot) + Air-Pocket Detector
+  const bids = Array.isArray(micro.bid_walls) ? micro.bid_walls.slice(0, 8) : [];
+  const asks = Array.isArray(micro.ask_walls) ? micro.ask_walls.slice(0, 8) : [];
+  const step = livePx >= 80000 ? 1000 : 500;
+  const minGap = step * 2; // >= $1,000 ($2,000 when >= $80k) with no >=60/40 BTC wall
+
+  let downsideAirPocket = null;
+  if (livePx > 0 && bids.length) {
+    let prevFloor = Math.floor(livePx / step) * step;
+    for (const w of bids) {
+      const gap = prevFloor - w.hi;
+      if (gap >= minGap) {
+        downsideAirPocket = {
+          from_usd: prevFloor,
+          to_usd: w.hi,
+          gap_usd: Math.round(gap),
+          gap_pct: +((gap / livePx) * 100).toFixed(2),
+          landing_wall_label: `$${w.lo.toLocaleString('en-US')}–$${w.hi.toLocaleString('en-US')} (${w.btc} BTC)`,
+        };
+        break;
+      }
+      prevFloor = w.lo;
+    }
+  }
+
+  let upsideAirPocket = null;
+  if (livePx > 0 && asks.length) {
+    let prevCeil = Math.ceil(livePx / step) * step;
+    for (const w of asks) {
+      const gap = w.lo - prevCeil;
+      if (gap >= minGap) {
+        upsideAirPocket = {
+          from_usd: prevCeil,
+          to_usd: w.lo,
+          gap_usd: Math.round(gap),
+          gap_pct: +((gap / livePx) * 100).toFixed(2),
+          ceiling_wall_label: `$${w.lo.toLocaleString('en-US')}–$${w.hi.toLocaleString('en-US')} (${w.btc} BTC)`,
+        };
+        break;
+      }
+      prevCeil = w.hi;
+    }
+  }
+
+  const bidSum = +(bids.slice(0, 6).reduce((s, w) => s + (w.btc || 0), 0)).toFixed(1);
+  const askSum = +(asks.slice(0, 6).reduce((s, w) => s + (w.btc || 0), 0)).toFixed(1);
+  const orderbookWalls = (bids.length || asks.length) ? {
+    ref_spot_usd: livePx ? Math.round(livePx) : null,
+    bucket_step_usd: step,
+    bid_top6_total_btc: bidSum,
+    ask_top6_total_btc: askSum,
+    bid_ask_ratio: askSum > 0 ? +(bidSum / askSum).toFixed(2) : null,
+    bids: bids.map(w => ({
+      ...w,
+      dist_pct: livePx > 0 ? +((((w.hi + w.lo) * 0.5 / livePx) - 1) * 100).toFixed(2) : null,
+    })),
+    asks: asks.map(w => ({
+      ...w,
+      dist_pct: livePx > 0 ? +((((w.hi + w.lo) * 0.5 / livePx) - 1) * 100).toFixed(2) : null,
+    })),
+    downside_air_pocket: downsideAirPocket,
+    upside_air_pocket: upsideAirPocket,
+  } : null;
+
+  return { intraday_flow: intradayFlow, orderbook_walls: orderbookWalls };
+}
+
 // Assembles all continuous 1H/4H/8H/12H tactical & microstructure radars from btc_ltf_alert.mjs (v1.25).
 export function buildLtfRadars({ micro, eng = null, bars4h = null, nowMs = Date.now() } = {}) {
   if (!micro) return null;
+  const { intraday_flow, orderbook_walls } = summarizeOrderflowAndWalls(micro, eng);
   return {
     at_utc: iso(nowMs),
     bar_utc: eng?.decision_timestamp_utc ?? null,
+    intraday_flow,
+    orderbook_walls,
     support_resistance: eng ? computeSupportResistance({ eng, micro }) : null,
     long_washout: evaluateLongWashout(micro),
     short_washout: evaluateShortWashout(micro, eng),

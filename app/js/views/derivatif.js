@@ -21,11 +21,40 @@ export function viewDerivatif(rerender) {
   return [
     h('div', { class: 'page-head' }, h('h1', null, 'Derivatif BTC'),
       h('p', { class: 'sub' }, 'Semua angka dari API publik exchange, tanpa API key. Diperbarui tiap 2 menit selama layar ini terbuka.')),
+    shortTermOiCard() ? h('div', { class: 'row' }, shortTermOiCard()) : null,
     h('div', { class: 'row' }, exchangeCard(m)),
     h('div', { class: 'row' }, fundingBreadthCard(m)),
     h('div', { class: 'row' }, fundingCard(m, rerender)),
     h('div', { class: 'row' }, optionsCard(m)),
   ];
+}
+
+// ---------- Short-Term 1H / 4H / 6H OI & Perp vs Spot Flow Diagnosis ----------
+function shortTermOiCard() {
+  const rad = radarsModel(), mic = microModel();
+  const fl = rad?.data?.intraday_flow;
+  if (!fl) return null;
+  const oi1 = L.oiRegimeMeta(fl.oi_regime_1h), oi4 = L.oiRegimeMeta(fl.oi_regime_4h);
+  const drv = L.flowDriverMeta(fl.flow_driver_1h);
+  return card({
+    title: 'Diagnosa kontrak jangka pendek (1 jam · 4 jam · 6 jam)',
+    sub: rad?.at_utc ? `Membedakan Short Covering vs Long/Short baru masuk pada snapshot ${wibDateTime(rad.at_utc)} (${ago(rad.at_utc)})` : 'Perubahan Coin-OI & Perp Taker Delta per jam',
+    aside: chip(oi1.tone, oi1.label),
+    cls: 'wide',
+    body: [
+      h('p', { class: 'verdict' }, `1 jam terakhir: ${oi1.label} · Penggerak orderflow: ${drv.label}`),
+      kv([
+        ['Perubahan harga vs ΔOI 1 jam', `${pct(fl.price_1h_chg_pct, 2)} · ΔOI ${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)})`, oi1.label],
+        ['Perubahan harga vs ΔOI 4 jam', `${pct(fl.price_4h_chg_pct, 2)} · ΔOI ${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)})`, oi4.label],
+        ['Adu PerpΔ vs SpotΔ (1 jam / 4 jam)', `Perp ${signed(fl.perp_delta_1h_btc, 0, ' BTC')} vs Spot ${signed(fl.spot_delta_1h_btc, 0, ' BTC')}`,
+          `4 jam: Perp ${signed(fl.perp_delta_4h_btc, 0, ' BTC')} vs Spot ${signed(fl.spot_delta_4h_btc, 0, ' BTC')}`],
+        ['OKX OI 6 jam & Taker 1 jam', `OI 6j ${pct(fl.okx_oi_6h_chg_pct ?? mic?.data?.okx_oi_6h_chg_pct, 2)}`,
+          (fl.okx_taker_buy_1h_m != null && fl.okx_taker_sell_1h_m != null) ? `taker beli $${num(fl.okx_taker_buy_1h_m, 1)} jt vs jual $${num(fl.okx_taker_sell_1h_m, 1)} jt` : null],
+        ['Hyperliquid OI & Prediksi Funding OKX', fl.hl_oi_btc != null ? `${num(fl.hl_oi_btc, 0)} BTC (basis ${signed(fl.hl_basis_usd, 1, ' USD')})` : '–',
+          fl.okx_next_funding_8h_pct != null ? `prediksi funding OKX berikutnya ${funding(fl.okx_next_funding_8h_pct)}` : null],
+      ]),
+    ],
+  });
 }
 
 // ---------- Per exchange ----------

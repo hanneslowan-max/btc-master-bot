@@ -48,7 +48,7 @@ import { formatTelegramHtml } from '../btc_master_engine.mjs';
 import * as F from '../app/js/format.js';
 import * as L from '../app/js/labels.js';
 import { hourlyCloses, raceFirst, sigma4hBar, sigmaFromHud, stats24h, touchPct } from '../app/js/ltf_core.js';
-import { BRIEFS_SCHEMA, SNAPSHOT_SCHEMA, advanceBriefs, assembleSite, buildLtfRadars, parseWatchLevels, publicHtf, readJournal } from './build_dashboard.mjs';
+import { BRIEFS_SCHEMA, SNAPSHOT_SCHEMA, advanceBriefs, assembleSite, buildLtfRadars, parseWatchLevels, publicHtf, readJournal, summarizeOrderflowAndWalls } from './build_dashboard.mjs';
 import * as D from '../app/js/derivs_core.js';
 import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
 import { state, derivsModel, factsNow, scalpModel, radarsModel, microModel } from '../app/js/store.js';
@@ -2398,6 +2398,24 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     gate_long_liq_12h_usd_m: 4.2,
     gate_short_liq_12h_usd_m: 2.8,
     deribit_otm_skew_pts: 16.4,
+    okx_oi_6h_chg_pct: -1.42,
+    okx_oi_24h_chg_pct: -2.85,
+    okx_taker_1h_buy_m: 148.5,
+    okx_taker_1h_sell_m: 112.0,
+    okx_next_funding_8h_pct: 0.0012,
+    hl_oi_btc: 24650,
+    hl_basis_usd: -14.2,
+    hl_prem_bps: -2.9,
+    perp_oi_source: 'BYBIT_LINEAR_BTC',
+    perp_delta_source: 'BINANCE_PERP_BTC',
+    bid_walls: [
+      { lo: Math.floor(ltfOut.price_usd / 500) * 500 - 1500, hi: Math.floor(ltfOut.price_usd / 500) * 500 - 1000, btc: 245.5 },
+      { lo: Math.floor(ltfOut.price_usd / 500) * 500 - 3500, hi: Math.floor(ltfOut.price_usd / 500) * 500 - 3000, btc: 410.0 },
+    ],
+    ask_walls: [
+      { lo: Math.ceil(ltfOut.price_usd / 500) * 500 + 1000, hi: Math.ceil(ltfOut.price_usd / 500) * 500 + 1500, btc: 190.2 },
+      { lo: Math.ceil(ltfOut.price_usd / 500) * 500 + 2500, hi: Math.ceil(ltfOut.price_usd / 500) * 500 + 3000, btc: 320.8 },
+    ],
     deribit_major_expiry: {
       expiry_code: '29JAN27',
       expiry_utc: '2027-01-29T08:00:00.000Z',
@@ -2413,7 +2431,29 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
       nearest_call_magnet_usd: 50000,
     },
   };
+  // Attach 6 closed 1H bars + perp_oi_1h_map simulating a Hollow Perp Short-Covering bounce (price up, PerpΔ +620 >> SpotΔ +40, OI dropping -950 BTC)
+  const mock1h = Array.from({ length: 6 }, (_, k) => ({
+    t: nowDec30 - (6 - k) * 3600000,
+    o: ltfOut.price_usd - (6 - k) * 180,
+    h: ltfOut.price_usd - (5 - k) * 180 + 40,
+    l: ltfOut.price_usd - (6 - k) * 180 - 30,
+    c: k === 5 ? ltfOut.price_usd : ltfOut.price_usd - (5 - k) * 180,
+    v: 1100,
+    delta: k === 5 ? 40 : 25,
+  }));
+  const mockPerpMap = new Map(mock1h.map((b, k) => [b.t, { oi_btc: 68000 - k * 320, perp_delta_btc: k === 5 ? 620 : 180 }]));
+  Object.defineProperty(sampleMicro, 'bin_1h_bars', { value: mock1h, enumerable: false });
+  Object.defineProperty(sampleMicro, 'perp_oi_1h_map', { value: mockPerpMap, enumerable: false });
   Object.defineProperty(sampleMicro, 'bin_4h_bars', { value: feeds.bars4h, enumerable: false });
+
+  const flowWalls = summarizeOrderflowAndWalls(sampleMicro, ltfOut);
+  assert.equal(flowWalls.intraday_flow.oi_regime_1h, 'SHORT_COVERING');
+  assert.equal(flowWalls.intraday_flow.oi_regime_4h, 'SHORT_COVERING');
+  assert.equal(flowWalls.intraday_flow.flow_driver_1h, 'HOLLOW_PERP_LED');
+  assert.equal(flowWalls.intraday_flow.oi_1h_chg_btc, -320);
+  assert.ok(flowWalls.orderbook_walls.downside_air_pocket?.gap_usd >= 1000, 'celah ruang kosong bawah terdeteksi');
+  assert.ok(flowWalls.orderbook_walls.upside_air_pocket?.gap_usd >= 1000, 'celah ruang kosong atas terdeteksi');
+
   const radarsObj = buildLtfRadars({ micro: sampleMicro, eng: ltfOut, bars4h: feeds.bars4h, nowMs: nowDec30 });
   assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar);
   const serialized = JSON.stringify(radarsObj);
@@ -2524,10 +2564,10 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     for (const [name, txt] of [['Ringkasan', ringkasTxt], ['HTF', htfTxt], ['LTF', ltfTxt], ['Derivatif', derivTxt], ['Scalp', scalpTxt]]) {
       assert.ok(!/\bundefined\b|\bNaN\b/.test(txt), `${name} mengandung undefined/NaN`);
     }
-    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.25)') && ringkasTxt.includes('Cek dasar siklus bear (Hukum #14)'));
+    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.25)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
     assert.ok(htfTxt.includes('Anatomi dasar siklus bear sejati vs palsu (Hukum #14') && htfTxt.includes('29JAN27'));
-    assert.ok(ltfTxt.includes('Diagnostik pasar sideways (Chop), peluang arah 3-way & sumbu tipuan (v1.3)') && ltfTxt.includes('9 radar jebakan likuidasi'));
-    assert.ok(derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
+    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('9 radar jebakan likuidasi'));
+    assert.ok(derivTxt.includes('Diagnosa kontrak jangka pendek (1 jam · 4 jam · 6 jam)') && derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
     assert.ok(scalpTxt.includes('7/7'));
   } finally {
     globalThis.Node = prevGlobals.Node;

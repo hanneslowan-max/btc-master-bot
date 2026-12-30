@@ -209,6 +209,19 @@ function jeroanRadarCard(radars, micro) {
   if (w2.triggered) structParts.push(`Wave-2 Sweep aktif (TP ${usd(w2.take_profit_usd)}, SL ${usd(w2.stop_loss_usd)})`);
   const structTone = mt.active ? L.mTopMeta(mt.tier).tone : bw.active ? L.bartMeta(bw.stage).tone : w2.triggered ? 'good' : 'neutral';
 
+  const fl = r.intraday_flow || {}, ow = r.orderbook_walls || null;
+  const oi1Meta = L.oiRegimeMeta(fl.oi_regime_1h);
+  const drvMeta = L.flowDriverMeta(fl.flow_driver_1h);
+  const pocketParts = [];
+  if (ow?.downside_air_pocket) {
+    const p = ow.downside_air_pocket;
+    pocketParts.push(`Ruang kosong bawah ${usd(p.from_usd)} → ${usd(p.to_usd)} (tipis ${usd(p.gap_usd)})`);
+  }
+  if (ow?.upside_air_pocket) {
+    const p = ow.upside_air_pocket;
+    pocketParts.push(`Ruang kosong atas ${usd(p.from_usd)} → ${usd(p.to_usd)} (tipis ${usd(p.gap_usd)})`);
+  }
+
   const atStamp = radars?.at_utc || micro?.at_utc;
   return card({
     title: 'Radar jeroan & jebakan pasar (v1.25)',
@@ -219,28 +232,34 @@ function jeroanRadarCard(radars, micro) {
       h('p', { class: 'verdict' }, headline),
       h('ul', { class: 'pillars' },
         h('li', null,
-          h('div', { class: 'pillar-head' }, h('span', null, '1. Investor besar AS (Coinbase) & belanja tunai (Spot)'), cbChip),
+          h('div', { class: 'pillar-head' }, h('span', null, '1. Investor AS (Coinbase) & adu Tunai (Spot) vs Utang (Perp)'), cbChip),
           h('p', { class: 'pillar-detail' },
-            `Selisih harga AS ${signed(m.cb_prem_usd, 0, ' USD')} · perubahan 24j ${signed(m.cb_prem_improve24h_bps, 1, ' bps')} · Spot Binance 1j tutup ${signed(m.binance_spot_delta_1h_btc, 0, ' BTC')}${m.binance_spot_delta_live_1h_btc != null ? ` (jam berjalan ${signed(m.binance_spot_delta_live_1h_btc, 0, ' BTC')})` : ''} · status beli tunai: ${sbr.triggered ? 'MASUK KUAT' : sbr.live_building ? 'mulai masuk di jam berjalan' : 'belum dominan'}.`)),
+            `Selisih AS ${signed(m.cb_prem_usd, 0, ' USD')} · pulih 24j ${signed(m.cb_prem_improve24h_bps, 1, ' bps')} · SpotΔ 1j ${signed(fl.spot_delta_1h_btc ?? m.binance_spot_delta_1h_btc, 0, ' BTC')}${m.binance_spot_delta_live_1h_btc != null ? ` (berjalan ${signed(m.binance_spot_delta_live_1h_btc, 0, ' BTC')})` : ''}${fl.perp_delta_1h_btc != null ? ` vs PerpΔ 1j ${signed(fl.perp_delta_1h_btc, 0, ' BTC')} (${drvMeta.label})` : ''}.`)),
         h('li', null,
-          h('div', { class: 'pillar-head' }, h('span', null, '2. Sebaran funding 9 bursa (cek jebakan Split Funding)'), chip(fbMeta.tone, fbMeta.label, { strong: false })),
+          h('div', { class: 'pillar-head' }, h('span', null, '2. Diagnosa kontrak OI 1j / 4j (Short Covering vs Posisi Baru)'), chip(oi1Meta.tone, oi1Meta.label, { strong: false })),
+          h('p', { class: 'pillar-detail' },
+            fl.oi_1h_chg_pct != null
+              ? `ΔOI 1j ${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)}) · ΔOI 4j ${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)} → ${L.oiRegimeMeta(fl.oi_regime_4h).label})${fl.okx_oi_6h_chg_pct != null ? ` · OKX OI 6j ${pct(fl.okx_oi_6h_chg_pct, 2)}` : ''}.`
+              : (m.okx_oi_6h_chg_pct != null ? `OKX OI 6j ${pct(m.okx_oi_6h_chg_pct, 2)} · 24j ${pct(m.okx_oi_24h_chg_pct, 1)}.` : 'Menunggu pembacaan perubahan OI per jam.'))),
+        h('li', null,
+          h('div', { class: 'pillar-head' }, h('span', null, '3. Sebaran funding 9 bursa (cek jebakan Split Funding)'), chip(fbMeta.tone, fbMeta.label, { strong: false })),
           h('p', { class: 'pillar-detail' },
             fb.venue_count
               ? `Negatif di ${num(fb.neg_count)} dari ${num(fb.venue_count)} bursa · median ${signed(fb.median_funding_8h_pct ?? fb.median_pct, 4, '%')} / 8j${fb.negative_venues?.length ? ` (bursa minus: ${fb.negative_venues.join(', ')})` : ''}. Ingat: baru 1–2 bursa minus bukanlah sinyal squeeze.`
               : 'Menunggu pembacaan sebaran funding multi-bursa.')),
         h('li', null,
-          h('div', { class: 'pillar-head' }, h('span', null, '3. Perisai squeeze & posisi trader yang nyangkut'), chip(trapTone, trapParts.length ? `${num(trapParts.length)} radar menyala` : 'Bersih / aman', { strong: false })),
+          h('div', { class: 'pillar-head' }, h('span', null, '4. Perisai squeeze & posisi trader yang nyangkut'), chip(trapTone, trapParts.length ? `${num(trapParts.length)} radar menyala` : 'Bersih / aman', { strong: false })),
           h('p', { class: 'pillar-detail' }, trapParts.length ? trapParts.join(' · ') : 'Tidak ada penumpukan shorters baru maupun posisi Long/Short pucuk-lantai yang terjebak saat ini.')),
         h('li', null,
-          h('div', { class: 'pillar-head' }, h('span', null, '4. Pola pucuk/dasar musim turun (M-Top 4H, Bart 17/17, Weekly Open)'), chip(structTone, structParts.length ? 'Aktif dipantau' : 'Tidak aktif', { strong: false })),
+          h('div', { class: 'pillar-head' }, h('span', null, '5. Pola pucuk/dasar musim turun (M-Top 4H, Bart 17/17, Weekly Open)'), chip(structTone, structParts.length ? 'Aktif dipantau' : 'Tidak aktif', { strong: false })),
           h('p', { class: 'pillar-detail' }, structParts.length ? structParts.join(' · ') : 'Tidak ada pola pucuk huruf M 4H, pola Bart, atau pantulan Weekly Open yang sedang menyala.')),
         h('li', null,
           h('div', { class: 'pillar-head' },
-            h('span', null, '5. Cuci utang (leverage), radar swing 8H & dinding terdekat'),
+            h('span', null, '6. Cuci utang, tembok antrean orderbook (BTC) & ruang kosong'),
             chip(L.swingStageMeta(bt.stage).tone, bt.swing_engine_mode === 'BEAR_SWING_MODE' ? 'Mode Bear Swing' : 'Mode Bull Swing', { strong: false })),
           h('p', { class: 'pillar-detail' },
-            `Cuci Long ${num(lw.score ?? 0)}/6 (${L.washoutMeta(lw.status).label}) · Cuci Short ${num(sw.score ?? 0)}/6 (${L.washoutMeta(sw.status).label}) · Swing 8H: ${L.swingStageMeta(bt.stage).label}${sr.s1_label ? ` · Lantai terdekat ${sr.s1_label}${sr.s2_label ? ' → ' + sr.s2_label : ''} · Atap ${sr.r1_label || '–'}` : ''}.`))),
-      h('a', { class: 'more', href: '#/ltf' }, 'Buka rincian lengkap 15 radar di Engine LTF'),
+            `Cuci Long ${num(lw.score ?? 0)}/6 · Cuci Short ${num(sw.score ?? 0)}/6${ow ? ` · Tebal 6 lantai Bid ${num(ow.bid_top6_total_btc, 0)} BTC vs 6 atap Ask ${num(ow.ask_top6_total_btc, 0)} BTC` : (sr.s1_label ? ` · Lantai ${sr.s1_label} · Atap ${sr.r1_label || '–'}` : '')}${pocketParts.length ? ' · ' + pocketParts.join(' · ') : ''}.`))),
+      h('a', { class: 'more', href: '#/ltf' }, 'Buka tabel tembok antrean BTC & rincian lengkap 15 radar di Engine LTF'),
     ],
   });
 }

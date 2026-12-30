@@ -263,9 +263,92 @@ function tacticalRadarsSection() {
   }
   const r = rad.data, m = mic?.data || {};
   return [
+    h('div', { class: 'row' }, spotVsPerpOiCard(r, m), orderbookWallsCard(r)),
     h('div', { class: 'row' }, swing8hCard(r), washoutSpotCard(r, m)),
     h('div', { class: 'row' }, trapMatrixCard(r, rad.at_utc)),
   ];
+}
+
+function spotVsPerpOiCard(r, m) {
+  const fl = r.intraday_flow || {};
+  const oi1 = L.oiRegimeMeta(fl.oi_regime_1h), oi4 = L.oiRegimeMeta(fl.oi_regime_4h);
+  const drv = L.flowDriverMeta(fl.flow_driver_1h);
+  const spot1 = fl.spot_delta_1h_btc ?? m.binance_spot_delta_1h_btc;
+  const spot4 = fl.spot_delta_4h_btc ?? m.bin_spot_delta_4h_latest_btc;
+  const tkBuy = fl.okx_taker_buy_1h_m ?? m.okx_taker_1h_buy_m;
+  const tkSell = fl.okx_taker_sell_1h_m ?? m.okx_taker_1h_sell_m;
+  return card({
+    title: 'Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J',
+    sub: 'Membedakan kenaikan asli tunai vs short covering vs pembeli pucuk baru',
+    aside: chip(oi1.tone, oi1.label),
+    body: [
+      h('p', { class: 'verdict' }, `${drv.label} · 1 jam: ${oi1.label}`),
+      kv([
+        ['Spot Taker Delta (1j / 4j tutup)', `${signed(spot1, 0, ' BTC')} / ${signed(spot4, 0, ' BTC')}`,
+          m.binance_spot_delta_live_1h_btc != null ? `jam berjalan ${signed(m.binance_spot_delta_live_1h_btc, 0, ' BTC')}` : null],
+        ['Perp Taker Delta (1j / 4j tutup)', `${signed(fl.perp_delta_1h_btc, 0, ' BTC')} / ${signed(fl.perp_delta_4h_btc, 0, ' BTC')}`,
+          fl.perp_delta_source ? `sumber ${fl.perp_delta_source}` : null],
+        ['Taker Kontrak OKX 1 jam', (tkBuy != null && tkSell != null) ? `Beli $${num(tkBuy, 1)} jt vs Jual $${num(tkSell, 1)} jt` : '–',
+          (tkBuy > 0 && tkSell > 0) ? `rasio beli/jual ${num(tkBuy / tkSell, 2)}×` : null],
+        ['Perubahan Coin-OI 1 jam', fl.oi_1h_chg_pct != null ? `${signed(fl.oi_1h_chg_btc, 0, ' BTC')} (${pct(fl.oi_1h_chg_pct, 2)})` : '–',
+          fl.oi_latest_btc ? `total ${num(fl.oi_latest_btc, 0)} BTC (${fl.oi_source || 'Perp'})` : null],
+        ['Perubahan Coin-OI 4 jam', fl.oi_4h_chg_pct != null ? `${signed(fl.oi_4h_chg_btc, 0, ' BTC')} (${pct(fl.oi_4h_chg_pct, 2)})` : '–', oi4.label],
+        ['Perubahan OI OKX 6 jam / 24 jam', `${pct(fl.okx_oi_6h_chg_pct ?? m.okx_oi_6h_chg_pct, 2)} / ${pct(fl.okx_oi_24h_chg_pct ?? m.okx_oi_24h_chg_pct, 1)}`],
+        ['Hyperliquid OI & Basis Perp', fl.hl_oi_btc != null ? `${num(fl.hl_oi_btc, 0)} BTC` : '–',
+          fl.hl_basis_usd != null ? `basis ${signed(fl.hl_basis_usd, 1, ' USD')} (${signed(fl.hl_prem_bps, 1, ' bps')})` : null],
+        ['Prediksi Funding OKX Berikutnya', fl.okx_next_funding_8h_pct != null ? signed(fl.okx_next_funding_8h_pct, 4, '%') : '–'],
+      ]),
+    ],
+  });
+}
+
+function orderbookWallsCard(r) {
+  const ow = r.orderbook_walls;
+  if (!ow) {
+    return card({
+      title: 'Tembok antrean orderbook (Spot) & ruang kosong',
+      sub: 'Gabungan antrean beli/jual tebal Binance + Coinbase Spot (±15%)',
+      body: [empty('Data buku antrean orderbook spot belum tersedia pada snapshot ini.')],
+    });
+  }
+  const ratio = ow.bid_ask_ratio;
+  const sideChip = ratio == null ? chip('neutral', 'Orderbook aktif')
+    : ratio >= 1.25 ? chip('good', `Lantai Bid ${num(ratio, 2)}× lebih tebal`)
+    : ratio <= 0.80 ? chip('warning', `Atap Ask ${num(1 / Math.max(ratio, 0.01), 2)}× lebih tebal`)
+    : chip('info', `Bid vs Ask imbang (${num(ratio, 2)}×)`);
+
+  const rows = [
+    ...(ow.asks || []).slice(0, 4).reverse().map(w => [
+      chip('critical', 'Atap Jual (Ask)', { strong: false }),
+      `${usd(w.lo)} – ${usd(w.hi)}`,
+      `${num(w.btc, 1)} BTC`,
+      pct(w.dist_pct, 2),
+    ]),
+    ...(ow.bids || []).slice(0, 4).map(w => [
+      chip('good', 'Lantai Beli (Bid)', { strong: false }),
+      `${usd(w.lo)} – ${usd(w.hi)}`,
+      `${num(w.btc, 1)} BTC`,
+      pct(w.dist_pct, 2),
+    ]),
+  ];
+
+  const downP = ow.downside_air_pocket, upP = ow.upside_air_pocket;
+  return card({
+    title: 'Tembok antrean orderbook (Spot) & ruang kosong',
+    sub: `Gabungan buku antrean tunai Binance + Coinbase Spot · total 6 Bid ${num(ow.bid_top6_total_btc, 0)} BTC vs 6 Ask ${num(ow.ask_top6_total_btc, 0)} BTC`,
+    aside: sideChip,
+    body: [
+      rows.length
+        ? table([{ label: 'Sisi' }, { label: 'Zona Harga', num: true }, { label: 'Tebal Antrean', num: true }, { label: 'Jarak', num: true }], rows, { dense: true })
+        : empty('Tidak ada tembok antrean ≥ 40–60 BTC di dekat harga saat ini.'),
+      kv([
+        ['Ruang kosong bawah (Air Pocket)', downP ? `${usd(downP.from_usd)} → ${usd(downP.to_usd)}` : 'Tidak ada celah lebar (< $1.000)',
+          downP ? `celah tipis ${usd(downP.gap_usd)} (−${num(downP.gap_pct, 1)}%) sebelum lantai ${idText(downP.landing_wall_label)}` : 'lantai antrean bawah rapat'],
+        ['Ruang kosong atas (Air Pocket)', upP ? `${usd(upP.from_usd)} → ${usd(upP.to_usd)}` : 'Tidak ada celah lebar (< $1.000)',
+          upP ? `celah tipis ${usd(upP.gap_usd)} (+${num(upP.gap_pct, 1)}%) sebelum atap ${idText(upP.ceiling_wall_label)}` : 'atap antrean atas rapat'],
+      ]),
+    ],
+  });
 }
 
 function swing8hCard(r) {
