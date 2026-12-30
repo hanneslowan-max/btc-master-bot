@@ -413,6 +413,14 @@ function swing8hCard(r) {
 function washoutSpotCard(r, m) {
   const lw = r.long_washout || {}, sw = r.short_washout || {}, sbr = r.spot_buying_return || {}, ps = r.pump_signal || {};
   const lm = L.washoutMeta(lw.status), sm = L.washoutMeta(sw.status);
+  const pos = r.positioning_ls;
+  const lsRow = pos && (pos.retail_count || pos.whale_pos_count)
+    ? [
+        'Ritel vs Paus / Whale (6 bursa)',
+        `Ritel median ${num(pos.retail_median_ls, 2)}× (${num(pos.retail_count)} bursa)`,
+        `Paus Posisi median ${num(pos.whale_pos_median_ls, 2)}× (${num(pos.whale_pos_count)} bursa)${pos.whale_short_venues?.length ? ` · Net Short: ${pos.whale_short_venues.join(', ')}` : ''}`,
+      ]
+    : ['Ritel vs Whale (OKX / Gate)', `Ritel L/S ${num(m.okx_ls_1h, 2)}`, `Whale TopPos OKX ${num(m.okx_top_pos_ls_1h, 2)}${m.gate_top_pos_ls_1h != null ? ` · Gate ${num(m.gate_top_pos_ls_1h, 2)}` : ''}`];
   return card({
     title: 'Cuci posisi utang (leverage) & arus spot 1H',
     sub: 'Skor pembersihan Long/Short (0–6) + konfirmasi pembeli tunai & institusi AS',
@@ -424,10 +432,11 @@ function washoutSpotCard(r, m) {
         ['Pembeli tunai Spot 1H', sbr.triggered ? `TERKONFIRMASI (${L.tidy(sbr.path)})` : sbr.live_building ? 'Mulai deras di jam berjalan' : 'Belum dominan',
           `tutup 1j ${signed(m.binance_spot_delta_1h_btc ?? sbr.spot_delta_1h_btc, 0, ' BTC')}${m.binance_spot_delta_live_1h_btc != null ? ` · berjalan ${signed(m.binance_spot_delta_live_1h_btc, 0, ' BTC')}` : ''}`],
         ['Investor AS (Coinbase Premium)', signed(m.cb_prem_bps, 1, ' bps'), `close 1j ${signed(m.cb_prem_closed_1h_bps, 1, ' bps')} · pulih 72j ${signed(m.cb_prem_improve72h_bps, 1, ' bps')}`],
-        ['Ritel vs Whale (OKX / Gate)', `Ritel L/S ${num(m.okx_ls_1h, 2)}`, `Whale TopPos OKX ${num(m.okx_top_pos_ls_1h, 2)}${m.gate_top_pos_ls_1h != null ? ` · Gate ${num(m.gate_top_pos_ls_1h, 2)}` : ''}`],
+        lsRow,
         ['Likuidasi 12 jam (Gate.io)', `Long $${num(m.gate_long_liq_12h_usd_m, 1)} jt · Short $${num(m.gate_short_liq_12h_usd_m, 1)} jt`],
         ['Skor dorongan pump 1H', `${num(ps.score ?? 0)} / 6`, ps.status === 'CONFIRMED' ? 'Breakout spot + AS valid' : ps.is_counter_trend_bear ? 'Pantulan lawan arus 4H Bear (hati-hati)' : 'Belum breakout penuh'],
       ]),
+      h('a', { class: 'more', href: '#/derivatif' }, 'Buka rincian L/S Ritel vs Paus di 6 exchange'),
     ],
   });
 }

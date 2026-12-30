@@ -1,6 +1,7 @@
 // App state and the read models the screens draw from.
 import { EXCHANGES, totals } from './derivs_core.js';
 import { buildFacts } from './brief_core.js';
+import { mergePositioningLs } from './micro_core.js';
 
 export const state = {
   route: 'ringkasan',
@@ -13,7 +14,7 @@ export const state = {
   scalpLive: null,         // { out, source, at } computed in the browser every 15m
   scalpLiveStatus: 'idle', // idle | loading | ok | error
   scalpLiveError: null,
-  microLive: null,         // { at_ms, at_utc, cb, microPatch, intraday_flow, orderbook_walls } every 2m in browser
+  microLive: null,         // { at_ms, at_utc, cb, microPatch, intraday_flow, orderbook_walls, positioning_ls } every 2m in browser
   microLiveStatus: 'idle', // idle | loading | ok | error
   microLiveError: null,
   engine: null,          // LTF engine functions once imported in the browser
@@ -69,11 +70,15 @@ export function radarsModel() {
   const snapMs = snapAtUtc ? Date.parse(snapAtUtc) : -Infinity;
   const useLive = Boolean(live && live.at_ms >= snapMs);
   const baseData = blk?.data || {};
+  const mergedLs = mergePositioningLs(baseData.positioning_ls, useLive ? live.positioning_ls : null, state.derivs?.cur)
+    || baseData.positioning_ls
+    || null;
   const data = useLive ? {
     ...baseData,
     intraday_flow: { ...(baseData.intraday_flow || {}), ...(live.intraday_flow || {}) },
     orderbook_walls: live.orderbook_walls || baseData.orderbook_walls || null,
-  } : baseData;
+    positioning_ls: mergedLs,
+  } : (mergedLs !== baseData.positioning_ls ? { ...baseData, positioning_ls: mergedLs } : baseData);
   return {
     data,
     at_utc: snapAtUtc ?? live?.at_utc ?? null,

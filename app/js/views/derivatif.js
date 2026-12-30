@@ -18,11 +18,13 @@ const list = names => (names.length <= 1 ? names.join('') : names.slice(0, -1).j
 
 export function viewDerivatif(rerender) {
   const m = derivsModel();
+  const lsCard = whaleVsRetailCard();
   return [
     h('div', { class: 'page-head' }, h('h1', null, 'Derivatif BTC'),
       h('p', { class: 'sub' }, 'Semua angka dari API publik exchange, tanpa API key. Diperbarui tiap 2 menit selama layar ini terbuka.')),
     shortTermOiCard() ? h('div', { class: 'row' }, shortTermOiCard()) : null,
     h('div', { class: 'row' }, exchangeCard(m)),
+    lsCard ? h('div', { class: 'row' }, lsCard) : null,
     h('div', { class: 'row' }, fundingBreadthCard(m)),
     h('div', { class: 'row' }, fundingCard(m, rerender)),
     h('div', { class: 'row' }, optionsCard(m)),
@@ -112,6 +114,88 @@ function exchangeCard(m) {
         h('li', null, 'Tanda – berarti exchange tidak menerbitkan angka itu, atau angkanya tidak bisa dibaca dari perangkat ini.'),
         stale.length ? h('li', null, `${list(stale)}: perangkat ini belum mendapat jawaban, jadi seluruh barisnya dari snapshot server.`) : null,
         filled.map(r => h('li', null, `${r.name}: ${list(r.filled.map(k => FIELD[k]))} dari snapshot server ${wibTime(r.filledAt)}, karena tidak bisa dibaca langsung oleh browser.`))),
+    ],
+  });
+}
+
+// ---------- Multi-Exchange Retail (Account) vs Whale / Top-Trader (Position & Account) L/S ----------
+function whaleVsRetailCard() {
+  const rad = radarsModel(), mic = microModel();
+  const pos = rad?.data?.positioning_ls;
+  if (!pos?.venues?.length) return null;
+
+  const reg = L.lsRegimeMeta(pos.regime);
+  const liveMs = rad?.live_at_ms || mic?.live_at_ms || null;
+  const shortWhaleTxt = pos.whale_short_venues?.length
+    ? `Paus pasang posisi Net Short (< 1,00×) di ${list(pos.whale_short_venues)}.`
+    : (pos.whale_acc_short_venues?.length
+        ? `Mayoritas akun Paus di ${list(pos.whale_acc_short_venues)} condong Short (< 1,00×).`
+        : 'Belum ada bursa dengan ukuran posisi Paus Net Short (< 1,00×).');
+
+  const headline = `Median Ritel (${num(pos.retail_count)} bursa): ${pos.retail_median_ls != null ? `${num(pos.retail_median_ls, 2)}× (${num(pos.retail_long_pct, 0)}% akun Long)` : '–'} · Median Ukuran Posisi Paus (${num(pos.whale_pos_count)} bursa): ${pos.whale_pos_median_ls != null ? `${num(pos.whale_pos_median_ls, 2)}× (${num(pos.whale_pos_long_pct, 0)}% posisi Long)` : '–'}. ${shortWhaleTxt}`;
+
+  const fmtLsCell = (ratio, longPct, extra = null) => {
+    if (ratio == null) return '–';
+    const sub = [
+      longPct != null ? `${num(longPct, 0)}% Long` : null,
+      ratio < 1.0 ? 'Net Short' : null,
+      extra,
+    ].filter(Boolean).join(' · ');
+    return h('span', { class: 'two' }, `${num(ratio, 2)}×`, sub ? h('small', null, sub) : null);
+  };
+
+  const rows = pos.venues.map(v => {
+    const srcNote = [
+      v.whale_scope || 'khusus akun ritel',
+      v.origin === 'live' ? 'langsung 2m' : v.origin === 'snapshot' ? 'snapshot 1j' : 'belum terbaca',
+    ].join(' · ');
+    const st = L.lsStanceMeta(v.stance);
+    return [
+      h('span', { class: 'two two-left' }, v.name, h('small', null, srcNote)),
+      fmtLsCell(v.retail_ls, v.retail_long_pct),
+      fmtLsCell(v.whale_pos_ls, v.whale_pos_long_pct),
+      v.whale_acc_ls != null
+        ? fmtLsCell(v.whale_acc_ls, null, v.whale_hedged_pct != null ? `${num(v.whale_hedged_pct, 0)}% hedged` : null)
+        : '–',
+      v.origin === 'none' ? '–' : chip(st.tone, st.label, { strong: false }),
+    ];
+  });
+
+  rows.push({
+    cls: 'row-total',
+    cells: [
+      `Median lintas bursa`,
+      pos.retail_median_ls != null ? `${num(pos.retail_median_ls, 2)}× (${num(pos.retail_count)} bursa)` : '–',
+      pos.whale_pos_median_ls != null ? `${num(pos.whale_pos_median_ls, 2)}× (${num(pos.whale_pos_count)} bursa)` : '–',
+      '–',
+      reg.label,
+    ],
+  });
+
+  return card({
+    title: 'Adu Posisi Ritel (Semua Akun) vs Paus / Whale (Ukuran Posisi) · 6 Bursa',
+    sub: liveMs
+      ? `Binance, Bybit, Bitget & Gate.io langsung tiap 2 menit (${wibTime(liveMs)}) · OKX & HTX dari snapshot server`
+      : 'Gabungan rasio Long/Short akun ritel vs ukuran posisi Top Trader (Whale) lintas bursa',
+    aside: chip(reg.tone, reg.label),
+    cls: 'wide',
+    body: [
+      h('p', { class: 'verdict' }, headline),
+      table(
+        [
+          { label: 'Exchange' },
+          { label: 'Ritel (Semua Akun)', num: true },
+          { label: 'Paus (Ukuran Posisi)', num: true },
+          { label: 'Paus (Jumlah Akun)', num: true },
+          { label: 'Sikap Paus vs Ritel' },
+        ],
+        rows,
+        { minWidth: 640, sticky: true, caption: 'Perbandingan rasio Long/Short akun ritel dan posisi whale di 6 exchange' }
+      ),
+      h('ul', { class: 'notes' },
+        h('li', null, 'Ritel (Semua Akun) menghitung jumlah kepala (1 akun modal $50 sama bobotnya dengan 1 akun modal $1 juta). Paus (Ukuran Posisi) menghitung total ukuran koin BTC milik 5%–20% trader bermodal terbesar.'),
+        h('li', null, 'Angka > 1,00× artinya lebih berat Long; < 1,00× artinya Net Short. Sesuai Hukum #14, ritel baru resmi kapok/kapitulasi di dasar siklus saat L/S ritel anjlok ke ≤ 1,20× pada H+1..+3 pasca-low.'),
+        h('li', null, 'Bybit & Bitget tidak mempublikasikan rasio ukuran posisi khusus Whale, HTX hanya mempublikasikan akun Elite/Whale, sedangkan Hyperliquid, Deribit, dan Kraken tidak menerbitkan statistik L/S di API publik.')),
     ],
   });
 }

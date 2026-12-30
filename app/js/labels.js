@@ -313,4 +313,22 @@ const FLOW_DRIVER = {
 };
 export const flowDriverMeta = code => FLOW_DRIVER[code] ?? { label: tidy(code), tone: 'neutral' };
 
+const LS_STANCE = {
+  WHALE_SHORT_VS_RETAIL_LONG: { label: 'Paus lawan arus Short vs Ritel Long', tone: 'critical' },
+  WHALE_NET_SHORT: { label: 'Paus pasang Net Short (< 1,00×)', tone: 'serious' },
+  WHALE_LESS_LONG: { label: 'Paus lebih hati-hati dari Ritel', tone: 'warning' },
+  WHALE_ACCUM_VS_RETAIL_FEAR: { label: 'Paus serok Long saat Ritel takut', tone: 'good' },
+  BOTH_LONG: { label: 'Ritel & Paus sama-sama condong Long', tone: 'info' },
+  RETAIL_CROWDED_LONG: { label: 'Ritel ramai nge-Long (data Paus tidak dibuka)', tone: 'warning' },
+  RETAIL_COOL_OR_FEAR: { label: 'Ritel dingin / kapok Long (≤ 1,20×)', tone: 'good' },
+  BALANCED: { label: 'Imbang / netral', tone: 'neutral' },
+};
+export const lsStanceMeta = code => LS_STANCE[code] ?? { label: tidy(code), tone: 'neutral' };
 
+const LS_REGIME = {
+  RETAIL_LONG_WHALE_SPLIT_SHORT: { label: 'Ritel ramai Long · sebagian Paus lawan arus Short', tone: 'warning' },
+  RETAIL_CROWDED_LONG_ALL: { label: 'Ritel padat di sisi Long (belum kapitulasi)', tone: 'serious' },
+  RETAIL_CAPITULATED_BOTTOM_ZONE: { label: 'Ritel sudah dingin / kapok Long (≤ 1,20×)', tone: 'good' },
+  BALANCED: { label: 'Posisi Ritel & Paus berimbang', tone: 'info' },
+};
+export const lsRegimeMeta = code => LS_REGIME[code] ?? { label: tidy(code), tone: 'neutral' };

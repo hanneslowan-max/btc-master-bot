@@ -65,6 +65,50 @@ async function fetchPrimaryOi() {
   return null;
 }
 
+async function fetchLivePositioningLs() {
+  const [binGlob, binTopPos, binTopAcc, bybAcc, bgAcc, gateStats] = await Promise.all([
+    soft(getJson('https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=1')),
+    soft(getJson('https://fapi.binance.com/futures/data/topLongShortPositionRatio?symbol=BTCUSDT&period=1h&limit=1')),
+    soft(getJson('https://fapi.binance.com/futures/data/topLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=1')),
+    soft(getJson('https://api.bybit.com/v5/market/account-ratio?category=linear&symbol=BTCUSDT&period=1h&limit=1')),
+    soft(getJson('https://api.bitget.com/api/v2/mix/market/account-long-short?symbol=BTCUSDT&period=1h')),
+    soft(getJson('https://api.gateio.ws/api/v4/futures/usdt/contract_stats?contract=BTC_USDT&interval=1h&limit=1')),
+  ]);
+
+  const out = {};
+  const bG = Array.isArray(binGlob) && binGlob.length ? +binGlob[binGlob.length - 1]?.longShortRatio : null;
+  const bP = Array.isArray(binTopPos) && binTopPos.length ? +binTopPos[binTopPos.length - 1]?.longShortRatio : null;
+  const bA = Array.isArray(binTopAcc) && binTopAcc.length ? +binTopAcc[binTopAcc.length - 1]?.longShortRatio : null;
+  if (bG > 0 || bP > 0 || bA > 0) {
+    out.binance = { origin: 'live', retail_ls: bG > 0 ? bG : null, whale_pos_ls: bP > 0 ? bP : null, whale_acc_ls: bA > 0 ? bA : null };
+  }
+
+  const byL = bybAcc?.result?.list?.[0];
+  const byBuy = +byL?.buyRatio, bySell = +byL?.sellRatio;
+  if (byBuy > 0 && bySell > 0) {
+    out.bybit = { origin: 'live', retail_ls: byBuy / bySell };
+  }
+
+  let bgNewest = null;
+  for (const r of (Array.isArray(bgAcc?.data) ? bgAcc.data : [])) {
+    if (!bgNewest || Number(r.ts) > Number(bgNewest.ts)) bgNewest = r;
+  }
+  if (+bgNewest?.longShortAccountRatio > 0) {
+    out.bitget = { origin: 'live', retail_ls: +bgNewest.longShortAccountRatio };
+  }
+
+  const gRow = Array.isArray(gateStats) && gateStats.length ? gateStats[gateStats.length - 1] : null;
+  if (gRow && (+gRow.lsr_account > 0 || +gRow.top_lsr_size > 0 || +gRow.top_lsr_account > 0)) {
+    out.gate = {
+      origin: 'live',
+      retail_ls: +gRow.lsr_account > 0 ? +gRow.lsr_account : null,
+      whale_pos_ls: +gRow.top_lsr_size > 0 ? +gRow.top_lsr_size : null,
+      whale_acc_ls: +gRow.top_lsr_account > 0 ? +gRow.top_lsr_account : null,
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export async function refreshMicroLive({ force = false } = {}) {
   const now = Date.now();
   if (busy) return false;
@@ -84,6 +128,7 @@ export async function refreshMicroLive({ force = false } = {}) {
       hlMeta,
       okxOi,
       okxFr,
+      lsVenues,
       binBook,
       cbBook,
     ] = await Promise.all([
@@ -95,6 +140,7 @@ export async function refreshMicroLive({ force = false } = {}) {
       soft(getJson('https://api.hyperliquid.xyz/info', { type: 'metaAndAssetCtxs' })),
       soft(getJson('https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=BTC-USDT-SWAP')),
       soft(getJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP')),
+      fetchLivePositioningLs(),
       wantBook ? soft(getJson('https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=1000')) : Promise.resolve(null),
       wantBook ? soft(getJson('https://api.exchange.coinbase.com/products/BTC-USD/book?level=2')) : Promise.resolve(null),
     ]);
@@ -157,6 +203,7 @@ export async function refreshMicroLive({ force = false } = {}) {
       cbBook,
       binBook,
       prevWalls: state.microLive?.orderbook_walls ?? null,
+      lsVenues,
     });
 
     if (!parsed) throw new Error('sumber mikrostruktur langsung belum merespons');

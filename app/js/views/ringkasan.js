@@ -284,7 +284,17 @@ function jeroanRadarCard(radars, micro) {
             h('span', null, '6. Cuci utang, tembok antrean orderbook (BTC) & ruang kosong'),
             chip(L.swingStageMeta(bt.stage).tone, bt.swing_engine_mode === 'BEAR_SWING_MODE' ? 'Mode Bear Swing' : 'Mode Bull Swing', { strong: false })),
           h('p', { class: 'pillar-detail' },
-            `Cuci Long ${num(lw.score ?? 0)}/6 · Cuci Short ${num(sw.score ?? 0)}/6${ow ? ` · Tebal 6 lantai Bid ${num(ow.bid_top6_total_btc, 0)} BTC vs 6 atap Ask ${num(ow.ask_top6_total_btc, 0)} BTC` : (sr.s1_label ? ` · Lantai ${sr.s1_label} · Atap ${sr.r1_label || '–'}` : '')}${pocketParts.length ? ' · ' + pocketParts.join(' · ') : ''}.`))),
+            `Cuci Long ${num(lw.score ?? 0)}/6 · Cuci Short ${num(sw.score ?? 0)}/6${ow ? ` · Tebal 6 lantai Bid ${num(ow.bid_top6_total_btc, 0)} BTC vs 6 atap Ask ${num(ow.ask_top6_total_btc, 0)} BTC` : (sr.s1_label ? ` · Lantai ${sr.s1_label} · Atap ${sr.r1_label || '–'}` : '')}${pocketParts.length ? ' · ' + pocketParts.join(' · ') : ''}.`)),
+        r.positioning_ls ? (() => {
+          const pos = r.positioning_ls, reg = L.lsRegimeMeta(pos.regime);
+          return h('li', null,
+            h('div', { class: 'pillar-head' },
+              h('span', null, '7. Adu posisi Ritel (Akun) vs Paus / Whale (Ukuran Posisi · 6 bursa)'),
+              chip(reg.tone, reg.label, { strong: false })),
+            h('p', { class: 'pillar-detail' },
+              `Median Ritel ${pos.retail_median_ls != null ? `${num(pos.retail_median_ls, 2)}× (${num(pos.retail_count)} bursa, ${num(pos.retail_long_pct, 0)}% akun Long)` : '–'} vs Ukuran Posisi Paus ${pos.whale_pos_median_ls != null ? `${num(pos.whale_pos_median_ls, 2)}× (${num(pos.whale_pos_count)} bursa)` : '–'}${pos.whale_short_venues?.length ? ` · Paus Net Short (< 1,00×) di ${pos.whale_short_venues.join(', ')}` : ''}.`),
+          );
+        })() : null),
       h('div', { class: 'actions', style: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' } },
         h('button', {
           type: 'button',
@@ -293,7 +303,8 @@ function jeroanRadarCard(radars, micro) {
           disabled: microBusy,
           onClick: () => document.dispatchEvent(new CustomEvent('app:refresh-micro')),
         }, microBusy ? 'Memperbarui jeroan…' : 'Perbarui jeroan sekarang'),
-        h('a', { class: 'more', href: '#/ltf' }, 'Buka tabel tembok antrean BTC & rincian lengkap 15 radar di Engine LTF')),
+        h('a', { class: 'more', href: '#/derivatif' }, 'Tabel L/S Ritel vs Paus 6 bursa'),
+        h('a', { class: 'more', href: '#/ltf' }, 'Tabel tembok BTC & 15 radar di Engine LTF')),
     ],
   });
 }

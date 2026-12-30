@@ -116,6 +116,135 @@ export function buildLiveOrderbookWalls({ livePx, cbBook = null, binBook = null 
   };
 }
 
+export const LS_VENUES = [
+  { id: 'binance', name: 'Binance', whale_scope: 'Top 20% margin' },
+  { id: 'okx', name: 'OKX', whale_scope: 'Top 5% trader' },
+  { id: 'bybit', name: 'Bybit', whale_scope: null },
+  { id: 'bitget', name: 'Bitget', whale_scope: null },
+  { id: 'gate', name: 'Gate.io', whale_scope: 'Top trader' },
+  { id: 'htx', name: 'HTX', whale_scope: 'Top 20% elite' },
+];
+
+const posNum = v => {
+  const x = Number(v);
+  return v != null && v !== '' && isFinite(x) && x > 0 ? x : null;
+};
+
+const lsLongPct = ls => (ls > 0 ? +((ls / (1 + ls)) * 100).toFixed(1) : null);
+
+function medianArr(vals) {
+  if (!vals.length) return null;
+  const s = [...vals].sort((a, b) => a - b);
+  const m = s.length % 2 === 1 ? s[(s.length - 1) / 2] : 0.5 * (s[s.length / 2 - 1] + s[s.length / 2]);
+  return +m.toFixed(2);
+}
+
+function meanArr(vals) {
+  if (!vals.length) return null;
+  return +(vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2);
+}
+
+export function classifyVenueLsStance(retailLs, whalePosLs) {
+  if (whalePosLs != null && whalePosLs < 1.0 && retailLs != null && retailLs >= 1.25) return 'WHALE_SHORT_VS_RETAIL_LONG';
+  if (whalePosLs != null && whalePosLs < 1.0) return 'WHALE_NET_SHORT';
+  if (retailLs != null && retailLs >= 1.35 && whalePosLs != null && whalePosLs <= retailLs * 0.82) return 'WHALE_LESS_LONG';
+  if (retailLs != null && retailLs <= 1.20 && whalePosLs != null && whalePosLs >= 1.15) return 'WHALE_ACCUM_VS_RETAIL_FEAR';
+  if (retailLs != null && retailLs >= 1.25 && whalePosLs != null && whalePosLs >= 1.15) return 'BOTH_LONG';
+  if (whalePosLs == null && retailLs != null && retailLs >= 1.50) return 'RETAIL_CROWDED_LONG';
+  if (retailLs != null && retailLs <= 1.20) return 'RETAIL_COOL_OR_FEAR';
+  return 'BALANCED';
+}
+
+export function summarizePositioningLs(venuesMap = {}) {
+  if (!venuesMap || typeof venuesMap !== 'object') return null;
+  const venues = [];
+  for (const meta of LS_VENUES) {
+    const raw = venuesMap[meta.id] || {};
+    const retailLs = posNum(raw.retail_ls);
+    const whalePosLs = posNum(raw.whale_pos_ls);
+    const whaleAccLs = posNum(raw.whale_acc_ls);
+    const hedged = raw.whale_hedged_pct != null && isFinite(Number(raw.whale_hedged_pct)) && Number(raw.whale_hedged_pct) >= 0
+      ? +Number(raw.whale_hedged_pct).toFixed(0)
+      : null;
+    venues.push({
+      id: meta.id,
+      name: meta.name,
+      whale_scope: meta.whale_scope,
+      origin: (retailLs != null || whalePosLs != null || whaleAccLs != null) ? (raw.origin || 'snapshot') : 'none',
+      retail_ls: retailLs != null ? +retailLs.toFixed(2) : null,
+      retail_long_pct: lsLongPct(retailLs),
+      whale_pos_ls: whalePosLs != null ? +whalePosLs.toFixed(2) : null,
+      whale_pos_long_pct: lsLongPct(whalePosLs),
+      whale_acc_ls: whaleAccLs != null ? +whaleAccLs.toFixed(2) : null,
+      whale_hedged_pct: hedged,
+      stance: classifyVenueLsStance(retailLs, whalePosLs),
+    });
+  }
+
+  const retailVals = venues.map(v => v.retail_ls).filter(v => v != null);
+  const whalePosVals = venues.map(v => v.whale_pos_ls).filter(v => v != null);
+  if (!retailVals.length && !whalePosVals.length) return null;
+
+  const retailMedian = medianArr(retailVals);
+  const whalePosMedian = medianArr(whalePosVals);
+  const whaleShortVenues = venues.filter(v => v.whale_pos_ls != null && v.whale_pos_ls < 1.0).map(v => v.name);
+  const whaleAccShortVenues = venues.filter(v => v.whale_acc_ls != null && v.whale_acc_ls < 1.0 && !(v.whale_pos_ls < 1.0)).map(v => v.name);
+
+  let regime = 'BALANCED';
+  if (retailMedian != null && retailMedian <= 1.20) {
+    regime = 'RETAIL_CAPITULATED_BOTTOM_ZONE';
+  } else if (retailMedian != null && retailMedian >= 1.35 && whaleShortVenues.length >= 1) {
+    regime = 'RETAIL_LONG_WHALE_SPLIT_SHORT';
+  } else if (retailMedian != null && retailMedian >= 1.50) {
+    regime = 'RETAIL_CROWDED_LONG_ALL';
+  }
+
+  return {
+    venues,
+    retail_count: retailVals.length,
+    retail_median_ls: retailMedian,
+    retail_mean_ls: meanArr(retailVals),
+    retail_long_pct: lsLongPct(retailMedian),
+    whale_pos_count: whalePosVals.length,
+    whale_pos_median_ls: whalePosMedian,
+    whale_pos_mean_ls: meanArr(whalePosVals),
+    whale_pos_long_pct: lsLongPct(whalePosMedian),
+    whale_short_venues: whaleShortVenues,
+    whale_acc_short_venues: whaleAccShortVenues,
+    regime,
+  };
+}
+
+// Per-venue merge: live browser readings (Binance, Bybit, Bitget, Gate.io) override server
+// snapshot readings, while non-CORS server venues (OKX rubik, HTX elite) stay intact.
+export function mergePositioningLs(snapPos = null, livePos = null, derivsCur = null) {
+  const map = {};
+  for (const v of (snapPos?.venues || [])) {
+    if (v.origin !== 'none') map[v.id] = { ...v, origin: 'snapshot' };
+  }
+  if (derivsCur && typeof derivsCur === 'object') {
+    for (const meta of LS_VENUES) {
+      const d = derivsCur[meta.id];
+      if (d?.ok && d.data?.ls_ratio > 0) {
+        const prev = map[meta.id] || {};
+        map[meta.id] = { ...prev, retail_ls: d.data.ls_ratio, origin: 'live' };
+      }
+    }
+  }
+  for (const v of (livePos?.venues || [])) {
+    if (v.origin === 'none') continue;
+    const prev = map[v.id] || {};
+    map[v.id] = {
+      retail_ls: v.retail_ls ?? prev.retail_ls ?? null,
+      whale_pos_ls: v.whale_pos_ls ?? prev.whale_pos_ls ?? null,
+      whale_acc_ls: v.whale_acc_ls ?? prev.whale_acc_ls ?? null,
+      whale_hedged_pct: v.whale_hedged_pct ?? prev.whale_hedged_pct ?? null,
+      origin: 'live',
+    };
+  }
+  return summarizePositioningLs(map);
+}
+
 export function parseLiveMicroPayload({
   nowMs = Date.now(),
   cbPx = null,
@@ -133,6 +262,7 @@ export function parseLiveMicroPayload({
   cbBook = null,
   binBook = null,
   prevWalls = null,
+  lsVenues = null,
 } = {}) {
   let cbPremUsd = null, cbPremBps = null;
   if (cbPx > 0 && refSpotPx > 0) {
@@ -255,6 +385,9 @@ export function parseLiveMicroPayload({
   putFlow('hl_prem_bps', hlPremBps);
   putFlow('okx_next_funding_8h_pct', okxNextFundingPct);
 
+  const positioningLs = lsVenues ? summarizePositioningLs(lsVenues) : null;
+  const gateLive = lsVenues?.gate;
+
   const microPatch = {};
   const putMic = (k, v) => { if (v != null && (typeof v !== 'number' || isFinite(v))) microPatch[k] = v; };
   putMic('cb_prem_usd', cbPremUsd);
@@ -266,11 +399,13 @@ export function parseLiveMicroPayload({
   putMic('hl_basis_usd', hlBasisUsd);
   putMic('hl_prem_bps', hlPremBps);
   putMic('okx_next_funding_8h_pct', okxNextFundingPct);
+  if (gateLive?.retail_ls > 0) putMic('gate_acc_ls_1h', +Number(gateLive.retail_ls).toFixed(2));
+  if (gateLive?.whale_pos_ls > 0) putMic('gate_top_pos_ls_1h', +Number(gateLive.whale_pos_ls).toFixed(3));
 
   const freshWalls = buildLiveOrderbookWalls({ livePx, cbBook, binBook });
   const orderbookWalls = freshWalls || prevWalls || null;
 
-  const hasAny = Object.keys(intradayFlowPatch).length > 0 || Object.keys(microPatch).length > 0 || !!orderbookWalls;
+  const hasAny = Object.keys(intradayFlowPatch).length > 0 || Object.keys(microPatch).length > 0 || !!orderbookWalls || !!positioningLs;
   if (!hasAny) return null;
 
   return {
@@ -282,5 +417,6 @@ export function parseLiveMicroPayload({
     microPatch,
     intraday_flow: intradayFlowPatch,
     orderbook_walls: orderbookWalls,
+    positioning_ls: positioningLs,
   };
 }

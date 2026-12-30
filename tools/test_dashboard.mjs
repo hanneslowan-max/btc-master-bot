@@ -2594,6 +2594,17 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
       { t: hStart - 1 * 3600000, oi_btc: 118400 },
       { t: hStart, oi_btc: 118100 }, // closed 1H dropped -300 BTC (SHORT_COVERING), then live OI jumps to 118650 (+550 BTC = NEW_LONGS_ENTERING)
     ];
+    // Attach HTX elite snapshot onto radarsObj to verify server+browser 6-venue merge
+    const htxVenue = radarsObj.positioning_ls.venues.find(v => v.id === 'htx');
+    if (htxVenue) {
+      htxVenue.origin = 'snapshot';
+      htxVenue.whale_pos_ls = 0.87;
+      htxVenue.whale_pos_long_pct = 46.5;
+      htxVenue.whale_acc_ls = 5.13;
+      htxVenue.whale_hedged_pct = 51;
+      htxVenue.stance = 'WHALE_NET_SHORT';
+    }
+
     const liveParsed = parseLiveMicroPayload({
       nowMs: tLive,
       cbPx: 49190,
@@ -2609,6 +2620,12 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
       hlPremBps: -2.9,
       okxNextFundingPct: 0.0085,
       binBook: { bids: [['48900', '210'], ['47400', '340']], asks: [['49600', '260'], ['51200', '410']] },
+      lsVenues: {
+        binance: { origin: 'live', retail_ls: 1.85, whale_pos_ls: 1.92, whale_acc_ls: 2.02 },
+        bybit: { origin: 'live', retail_ls: 1.98 },
+        bitget: { origin: 'live', retail_ls: 2.31 },
+        gate: { origin: 'live', retail_ls: 1.29, whale_pos_ls: 1.15, whale_acc_ls: 0.52 },
+      },
     });
     assert.ok(liveParsed, 'live micro payload parsed');
     assert.equal(liveParsed.intraday_flow.oi_regime_1h, 'SHORT_COVERING');
@@ -2623,6 +2640,10 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
       assert.equal(radarsModel().origin, 'live');
       assert.equal(radarsModel().data.intraday_flow.oi_regime_live_1h, 'NEW_LONGS_ENTERING');
       assert.equal(radarsModel().data.intraday_flow.okx_oi_6h_chg_pct, radarsObj.intraday_flow.okx_oi_6h_chg_pct, 'snapshot fields preserved');
+      const mergedPos = radarsModel().data.positioning_ls;
+      assert.equal(mergedPos.retail_count, 5, '5 bursa ritel (Binance, OKX, Bybit, Bitget, Gate) tergabung');
+      assert.equal(mergedPos.whale_pos_count, 4, '4 bursa posisi paus (Binance, OKX, Gate, HTX) tergabung');
+      assert.ok(mergedPos.whale_short_venues.includes('OKX') && mergedPos.whale_short_venues.includes('HTX'));
       const ringkasLiveTxt = flattenText(viewRingkasan());
       const ltfLiveTxt = flattenText(viewLtf());
       const derivLiveTxt = flattenText(viewDerivatif(() => {}));
@@ -2630,6 +2651,9 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
         assert.ok(txt.includes('Jam ini: Long baru masuk'), 'chip langsung berubah ke Jam ini: Long baru masuk');
         assert.ok(!/\bundefined\b|\bNaN\b/.test(txt));
       }
+      assert.ok(derivLiveTxt.includes('Adu Posisi Ritel (Semua Akun) vs Paus / Whale (Ukuran Posisi) · 6 Bursa'));
+      assert.ok(ringkasLiveTxt.includes('7. Adu posisi Ritel (Akun) vs Paus / Whale (Ukuran Posisi · 6 bursa)'));
+      assert.ok(ltfLiveTxt.includes('Ritel vs Paus / Whale (6 bursa)'));
     } finally {
       state.microLive = prevMicroLive;
     }

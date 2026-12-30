@@ -54,6 +54,7 @@ import { EXCHANGES, totals } from '../app/js/derivs_core.js';
 import { fetchAllCurrent, fetchFundingHistory, fetchOptions } from '../app/js/derivs_fetch.js';
 import { buildFacts, cleanTitle, ltfBrief } from '../app/js/brief_core.js';
 import { idText } from '../app/js/format.js';
+import { summarizePositioningLs } from '../app/js/micro_core.js';
 
 export const SNAPSHOT_SCHEMA = 1;
 export const BRIEFS_SCHEMA = 1;
@@ -475,15 +476,87 @@ export function summarizeOrderflowAndWalls(micro, eng = null) {
   return { intraday_flow: intradayFlow, orderbook_walls: orderbookWalls };
 }
 
+async function fetchServerPositioningExtras() {
+  const getSoft = url => fetch(url, { signal: AbortSignal.timeout(8000), cache: 'no-store' })
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null);
+  const [okxTopAcc, gateStats, htxPos, htxAcc, binTopPos, binTopAcc] = await Promise.all([
+    getSoft('https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader?instId=BTC-USDT-SWAP&period=1H&limit=1'),
+    getSoft('https://api.gateio.ws/api/v4/futures/usdt/contract_stats?contract=BTC_USDT&interval=1h&limit=1'),
+    getSoft('https://api.hbdm.com/linear-swap-api/v1/swap_elite_position_ratio?contract_code=BTC-USDT&period=60min'),
+    getSoft('https://api.hbdm.com/linear-swap-api/v1/swap_elite_account_ratio?contract_code=BTC-USDT&period=60min'),
+    getSoft('https://fapi.binance.com/futures/data/topLongShortPositionRatio?symbol=BTCUSDT&period=1h&limit=1'),
+    getSoft('https://fapi.binance.com/futures/data/topLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=1'),
+  ]);
+
+  const okxWhaleAcc = +okxTopAcc?.data?.[0]?.[1];
+  const gRow = Array.isArray(gateStats) && gateStats.length ? gateStats[gateStats.length - 1] : null;
+  const hpList = htxPos?.data?.list, haList = htxAcc?.data?.list;
+  const hp = Array.isArray(hpList) && hpList.length ? hpList[hpList.length - 1] : null;
+  const ha = Array.isArray(haList) && haList.length ? haList[haList.length - 1] : null;
+  const htxPosLs = (+hp?.buy_ratio > 0 && +hp?.sell_ratio > 0) ? (+hp.buy_ratio / +hp.sell_ratio) : null;
+  const htxAccLs = (+ha?.buy_ratio > 0 && +ha?.sell_ratio > 0) ? (+ha.buy_ratio / +ha.sell_ratio) : null;
+  const htxHedgedPct = (ha?.locked_ratio != null && isFinite(+ha.locked_ratio) && +ha.locked_ratio >= 0) ? (+ha.locked_ratio * 100) : null;
+  const bP = Array.isArray(binTopPos) && binTopPos.length ? +binTopPos[binTopPos.length - 1]?.longShortRatio : null;
+  const bA = Array.isArray(binTopAcc) && binTopAcc.length ? +binTopAcc[binTopAcc.length - 1]?.longShortRatio : null;
+
+  return {
+    okx_whale_acc_ls: okxWhaleAcc > 0 ? okxWhaleAcc : null,
+    gate_whale_acc_ls: +gRow?.top_lsr_account > 0 ? +gRow.top_lsr_account : null,
+    htx_whale_pos_ls: htxPosLs,
+    htx_whale_acc_ls: htxAccLs,
+    htx_whale_hedged_pct: htxHedgedPct,
+    bin_whale_pos_ls: bP > 0 ? bP : null,
+    bin_whale_acc_ls: bA > 0 ? bA : null,
+  };
+}
+
 // Assembles all continuous 1H/4H/8H/12H tactical & microstructure radars from btc_ltf_alert.mjs (v1.25).
-export function buildLtfRadars({ micro, eng = null, bars4h = null, nowMs = Date.now() } = {}) {
+export function buildLtfRadars({ micro, eng = null, bars4h = null, derivs = null, lsExtras = null, nowMs = Date.now() } = {}) {
   if (!micro) return null;
   const { intraday_flow, orderbook_walls } = summarizeOrderflowAndWalls(micro, eng);
+  const ex = derivs?.exchanges || {};
+  const exLs = id => (ex[id]?.ok && ex[id].data?.ls_ratio > 0 ? ex[id].data.ls_ratio : null);
+  const positioning_ls = summarizePositioningLs({
+    binance: {
+      origin: 'snapshot',
+      retail_ls: exLs('binance'),
+      whale_pos_ls: lsExtras?.bin_whale_pos_ls ?? null,
+      whale_acc_ls: lsExtras?.bin_whale_acc_ls ?? null,
+    },
+    okx: {
+      origin: 'snapshot',
+      retail_ls: micro.okx_ls_1h ?? exLs('okx'),
+      whale_pos_ls: micro.okx_top_pos_ls_1h ?? null,
+      whale_acc_ls: lsExtras?.okx_whale_acc_ls ?? null,
+    },
+    bybit: {
+      origin: 'snapshot',
+      retail_ls: exLs('bybit'),
+    },
+    bitget: {
+      origin: 'snapshot',
+      retail_ls: exLs('bitget'),
+    },
+    gate: {
+      origin: 'snapshot',
+      retail_ls: micro.gate_acc_ls_1h ?? null,
+      whale_pos_ls: micro.gate_top_pos_ls_1h ?? null,
+      whale_acc_ls: lsExtras?.gate_whale_acc_ls ?? null,
+    },
+    htx: {
+      origin: 'snapshot',
+      whale_pos_ls: lsExtras?.htx_whale_pos_ls ?? null,
+      whale_acc_ls: lsExtras?.htx_whale_acc_ls ?? null,
+      whale_hedged_pct: lsExtras?.htx_whale_hedged_pct ?? null,
+    },
+  });
   return {
     at_utc: iso(nowMs),
     bar_utc: eng?.decision_timestamp_utc ?? null,
     intraday_flow,
     orderbook_walls,
+    positioning_ls,
     support_resistance: eng ? computeSupportResistance({ eng, micro }) : null,
     long_washout: evaluateLongWashout(micro),
     short_washout: evaluateShortWashout(micro, eng),
@@ -551,13 +624,14 @@ export async function buildSnapshot({ prev = null, prevBriefs = null, skipHtf = 
 
   if (microRaw) {
     try {
+      const lsExtras = await fetchServerPositioningExtras();
       const nowMs = Date.now();
       snap.radars = {
         ok: true,
         fresh: Boolean(snap.micro?.fresh && (!snap.ltf?.data || snap.ltf.fresh)),
         error: null,
         at_utc: iso(nowMs),
-        data: buildLtfRadars({ micro: microRaw, eng: snap.ltf?.data ?? null, bars4h: feeds?.bars4h ?? null, nowMs }),
+        data: buildLtfRadars({ micro: microRaw, eng: snap.ltf?.data ?? null, bars4h: feeds?.bars4h ?? null, derivs: snap.derivs, lsExtras, nowMs }),
       };
     } catch (e) { snap.radars = orPrevious('LTF tactical radars', e, prev?.radars); }
   } else {
