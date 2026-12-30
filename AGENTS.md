@@ -2,8 +2,9 @@
 
 Aturan di bawah ini bersifat **mutlak dan selalu aktif** di setiap sesi percakapan maupun pengembangan kode (baik di **Antigravity**, **Claude Code**, maupun **OpenAI Codex**):
 
-## 0. Pegangan Wajib Awal Sesi (4 Engine & 14 Hukum Empiris)
+## 0. Pegangan Wajib Awal Sesi & Cek Catatan Dulu (4 Engine, 14 Hukum Empiris, Nol Riset Ulang)
 - Sebelum menganalisis kondisi market BTC, mengaudit sinyal *top/bottom/pump*, atau mengubah kode engine, **WAJIB membaca `docs/ENGINE_LESSONS_PLAYBOOK.md`** terlebih dahulu agar memahami arsitektur 4-Engine produksi, 14 Hukum Empiris Orderflow (`2010–2026`), dan 12 Mitos CT yang sudah ditolak secara *out-of-sample*.
+- **Cek Catatan Dulu Sebelum Riset Ulang:** Setiap kali user bertanya tentang pola historis, perilaku *bottom/top/squeeze/funding/session*, atau klaim analis X/CT, periksa dulu apakah jawabannya beserta angka *backtest*-nya **sudah tercatat di `docs/ENGINE_LESSONS_PLAYBOOK.md`**. Jika sudah ada, **langsung jawab cepat dari catatan** (cukup tarik data *live* terbaru bila relevan) tanpa menjalankan riset historis ulang dari nol.
 
 ## 1. WAJIB Backtest Trading Kausal Dulu Sebelum Merekomendasikan Apa Pun di Luar Engine
 - **Dilarang keras** merekomendasikan, menyarankan, atau memvalidasi aturan, indikator, pola grafik, maupun "syarat tambahan yang bisa dipakai" **di luar ke-4 engine produksi** (`btc_master_engine.mjs`, `btc_ltf_alert.mjs`, `btc_ltf_engine.mjs`, `btc_scalp_engine.mjs`) **sebelum menjalankan *backtest* trading kausal terlebih dahulu**.
@@ -21,3 +22,8 @@ Aturan di bawah ini bersifat **mutlak dan selalu aktif** di setiap sesi percakap
 ## 3. Paritas `100%` SHA-256 & Verifikasi Unit Test Lintas Kedua Repo
 - File bersama (`btc_master_engine.mjs`, `btc_ltf_alert.mjs`, `btc_ltf_engine.mjs`, `btc_scalp_engine.mjs`, `lib/quant_core.mjs`, `docs/ENGINE_LESSONS_PLAYBOOK.md`, `AGENTS.md`, dan `CLAUDE.md`) wajib identik *byte-for-byte* (`sha256sum`) di `hanneslowan-max/btc-master-bot` dan `hanneslowan-max/btc-analysis`.
 - Wajib lulus `node --test tools/test_dashboard.mjs` dan `node btc_scalp_engine.mjs --verify-canary` sebelum *commit & push*.
+
+## 4. Auto-Catat & Auto-Sync Setiap Ada Temuan Empiris Baru (Tanpa Menunggu Disuruh User)
+- Setiap kali riset atau *backtest* kausal baru menghasilkan **temuan pelajaran penting yang belum ada di catatan** (baik **Hukum Empiris baru** yang lolos 5 syarat kausal maupun **Mitos/Teori populer baru** yang terbukti gagal), agen **WAJIB langsung otomatis tanpa menunggu diminta user**:
+  1. Mencatat ringkasan angkanya secara presisi (`N`, `IS` vs `OOS` `WR` & `PF` bersih `12 bps`, serta filter `Coinbase Premium` / `SpotΔ`) ke dalam `docs/ENGINE_LESSONS_PLAYBOOK.md` (dan memperbarui `AGENTS.md`, `CLAUDE.md`, serta *skill* `btc-quant-lessons` bila jumlah hukum/mitos berubah),
+  2. Menyinkronkan *byte-for-byte* (`sha256sum`) lintas `btc-master-bot` & `btc-analysis`, menjalankan verifikasi uji Aturan #3, dan langsung melakukan **`git commit` & `git push`** ke kedua repositori.

@@ -6,8 +6,10 @@ Dokumen ini mencatat seluruh hukum mikrostruktur & *orderflow* lintas siklus yan
 3. **`btc_ltf_engine.mjs` (`v1.3.0`)** — *Risk Shield*, Kerucut Volatilitas Terkalibrasi, *First-Passage Barrier Race*, & *Squeeze/Chop Fakeout HUD*.
 4. **`btc_scalp_engine.mjs` (`v1.1.0`)** — `15m` Trigger + `1H/4H` Anchor + **Global Session Liquidity Guard (`7/7`)** Two-Way (`LONG` & `SHORT`) *Net-of-Fee Orderflow Scalper*.
 
-> **⚠️ ATURAN TATA KELOLA MUTLAK #0 (WAJIB BACKTEST KAUSAL SEBELUM REKOMENDASI DI LUAR ENGINE):**
-> Dilarang merekomendasikan atau menyebut aturan, indikator, maupun "syarat modifikasi yang bisa dipakai" di luar ke-4 engine produksi di atas **sebelum menjalankan *backtest* trading kausal (*zero-lookahead* `f >= t_entry + 1`, bersih biaya `12 bps`, uji *In-Sample* & *Out-of-Sample* walk-forward)**. Statistik deskriptif jendela tumpang-tindih dilarang dipakai sebagai dasar rekomendasi.
+> **⚠️ ATURAN TATA KELOLA MUTLAK #0 & #4 (CEK CATATAN DULU, WAJIB BACKTEST KAUSAL, & AUTO-CATAT/AUTO-SYNC):**
+> 1. **Cek Catatan Dulu:** Selalu rujuk dokumen ini terlebih dahulu agar tidak mengulang riset historis yang angkanya sudah tervalidasi di bawah.
+> 2. **Wajib Backtest Kausal:** Dilarang merekomendasikan aturan/indikator/klaim di luar ke-4 engine produksi **sebelum menjalankan *backtest* trading kausal (*zero-lookahead* `f >= t_entry + 1`, bersih biaya `12 bps`, uji *In-Sample* & *Out-of-Sample* walk-forward, filter `Coinbase Premium` & `SpotΔ`)**.
+> 3. **Auto-Catat & Auto-Sync:** Setiap kali *backtest* kausal baru menemukan pelajaran penting atau mematahkan mitos baru yang belum ada di sini, **wajib langsung dicatat ke file ini, disinkronkan *byte-for-byte* (`sha256sum`), diverifikasi unit test/canary, dan di-*commit & push* otomatis ke `btc-master-bot` & `btc-analysis` tanpa menunggu diminta user**.
 
 ---
 
@@ -16,6 +18,7 @@ Dokumen ini mencatat seluruh hukum mikrostruktur & *orderflow* lintas siklus yan
 - **Aturan Engine:**
   - `Book 1 Invest` boleh mencicil spot berdasarkan valuasi (`MVRV < 1.00` -> `45%`, `MVRV < 0.85` -> `60%`).
   - `Book 2 Trade` & `Swing/Scalp` **dilarang all-in/leverage** selama `Wyckoff Smart Money Phase` masih `NET_DISTRIBUTION` dan `Coinbase Premium` masih negatif deras; wajib menunggu konfirmasi serapan *orderflow* nyata.
+  - **Jejak *Smart Whales* vs *Trapped Whales* & Survivorship Altcoin Siklus:** Mengejar *Wave-1 On-Chain Exchange Outflow* saat volume masih tinggi maupun *Wave-1 Spot Buying* awal gagal secara kausal (**`PF = 0.41, OOS WR 0%`** dan **`PF = 0.23`** — banyak paus pasif ikut nyangkut); akumulasi Wyckoff yang matang wajib ditandai **pengeringan volume `4H` `-70%..-76%`** + serapan Spot konsisten + `Pre-Pump Ignition` (contoh `14–16 Agu 2026`: `17/17` bar Spot hijau & volume `-76.5%`). Untuk alokasi siklus lintas koin (`Bear Bottom 2022 -> Puncak 2025`), hanya **`4 dari 36` (`11.1%`)** altcoin yang mengalahkan kenaikan BTC (`7.58x`), sementara **`88.9%` kalah dari BTC**.
 
 ---
 
@@ -83,6 +86,7 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
     - **Jangan Kejar *Buy/Long* di Tengah Squeeze:** Mengejar *Long* setelah pump Bear `+1.8%..+2.5%` saat funding dingin juga **terbukti gagal di OOS `2024–2026` (`N = 46`, `WR 41.3%`, `PF = 0.58`)** — gunakan radar ini murni sebagai **perisai penahan *short* terlalu dini**, bukan sinyal FOMO *long*.
   - **Momen Valid *Shorters* Resmi Habis Terbilas (`POST_SQUEEZE_SHORTS_FLUSHED_FADE`):**
     - Di rezim Bear (`< 200D EMA`), baru setelah reli `1H` jenuh beli (`max6 RSI14 >= 62`), **`Funding` pulih/lompat panas `>= +0.0085%`** (bukti *shorters* sudah kapitulasi), **`Coinbase Premium <= -3.0 bps`** (institusi AS tetap menolak), dan candle `1H` tutup merah dengan `SpotΔ < 0` -> **`OOS 2024–2026 First-Passage -2.0% = 80.0%, WR 71.4%, PF = 2.61`**.
+    - **Plafon Sisa Napas *Murni Squeeze* Tanpa Spot AS (`N = 131`, saat `4H ST DOWN`, `OI` sudah mulai kempis, `Funding >= +0.005%`, & `CB <= -6.0 bps`):** Sisa ekstensi naik murni dari likuidasi *swing-shorters* tanpa belanja Spot AS memiliki **median `12J = +0.99%` & `24J = +1.28%`** (**batas kuat `p75`: `12J = +2.16%`, `24J = +2.92%`**; `68.7%` kehabisan bensin sebelum `+2.2%`).
 - **2. Jendela `36 Jam` *Gamma-Pin* & *Active-Band Max Pain* Jelang *Monthly / Quarterly / Yearly Expiry* Deribit (`evaluateOptionsExpiryPin`):**
   - **Bukti `95` Expiry Bulanan/Kuartalan/Tahunan vs `94` Jumat Pertengahan Bulan (`2019–2026`, konsisten di IS & OOS):** Dalam `<= 36 jam` sebelum Jumat Terakhir pukul `08:00 UTC` (`15:00 WIB`), rentang harga menyempit **`-11.9%`** (`6.74%` vs `7.65%`) dan tingkat *fakeout breakout* kembali ke dalam *range* sebelum *settlement* naik ke **`67.9%` (atas)** dan **`56.8%` (bawah)**.
   - Selalu gunakan **`Active-Band Max Pain` (`±25%` dari harga spot)** + koridor **`Put Wall` bawah vs `Call Wall` atas**, karena *Full-Chain Max Pain* pada *Quarterly/Yearly Expiry* terdistorsi strike warisan siklus sebelumnya.
