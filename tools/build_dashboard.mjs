@@ -34,6 +34,7 @@ import {
   computeSupportResistance,
   evaluateBearMTopRollover,
   evaluateBearPumpBartWatch,
+  evaluateBearRangeHighPurge,
   evaluateBottomingProcess,
   evaluateHourlyAlerts,
   evaluateIntraRangeW2Sweep,
@@ -41,6 +42,7 @@ import {
   evaluateMultiVenueFundingBreadth,
   evaluateOptionsExpiryPin,
   evaluatePumpSignal,
+  evaluateRetailShortCapitulation,
   evaluateShortReloadGuard,
   evaluateShortWashout,
   evaluateSpotBuyingReturn,
@@ -573,6 +575,8 @@ export function buildLtfRadars({ micro, eng = null, bars4h = null, derivs = null
     trapped_late_longs: evaluateTrappedLateLongs(micro, eng, bars4h),
     funding_breadth_radar: evaluateMultiVenueFundingBreadth(micro, eng, bars4h),
     bear_m_top_rollover: evaluateBearMTopRollover(micro, eng, bars4h),
+    bear_range_high_purge: evaluateBearRangeHighPurge(micro, eng, bars4h),
+    retail_short_capitulation: evaluateRetailShortCapitulation(micro),
   };
 }
 

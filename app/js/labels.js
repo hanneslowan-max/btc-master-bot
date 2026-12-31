@@ -287,6 +287,25 @@ const BART_STAGE = {
 };
 export const bartMeta = stage => BART_STAGE[stage] ?? { label: tidy(stage), tone: 'neutral' };
 
+const RANGE_PURGE_TIER = {
+  CONFIRMED_PURGE_A_PLUS_US_SELL: { label: 'Sapu atap + Spot & AS jualan (A+ · PF 4,03)', tone: 'critical' },
+  CONFIRMED_RANGE_HIGH_PURGE: { label: 'Sapu atap + 4H merah Spot jualan (WR 81,3%)', tone: 'critical' },
+  BLOCKED_BABAK1_RETAIL_SHORTING: { label: 'Tahan dulu: ritel masih serbu Short (Babak 1)', tone: 'warning' },
+  BLOCKED_TRUE_CYCLE_BOTTOM: { label: 'Dilarang Short: tanda dasar siklus asli aktif', tone: 'good' },
+  WATCH_RANGE_HIGH_SWEEP_WAIT_CONFIRM: { label: 'Menyapu atap range (tunggu 4H merah + Spot jual)', tone: 'serious' },
+  APPROACHING_RANGE_HIGH_CEILING: { label: 'Mendekati atap range multi-minggu', tone: 'info' },
+  INACTIVE: { label: 'Belum di atap range pasca-crash', tone: 'neutral' },
+};
+export const rangePurgeMeta = tier => RANGE_PURGE_TIER[tier] ?? { label: tidy(tier), tone: 'neutral' };
+
+const SHORT_CAP_STAGE = {
+  RETAIL_SHORTS_CAPITULATED: { label: 'Ritel SUDAH KAPOK nge-Short (Syarat #4 selesai)', tone: 'critical' },
+  RETAIL_STILL_ADDING_SHORTS: { label: 'Babak 1: ritel masih nambah Short (awas sapuan ke-2!)', tone: 'warning' },
+  NEUTRAL: { label: 'Normal / tidak di pucuk squeeze', tone: 'neutral' },
+  INACTIVE: { label: 'Tidak aktif', tone: 'neutral' },
+};
+export const shortCapMeta = stage => SHORT_CAP_STAGE[stage] ?? { label: tidy(stage), tone: 'neutral' };
+
 const DOMINANT_3WAY = {
   STAY_INSIDE_CHOP: 'Bertahan menyamping di dalam rentang',
   BREAK_UP_FAVORED: 'Condong menembus atap atas',

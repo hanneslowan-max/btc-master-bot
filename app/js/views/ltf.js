@@ -1,4 +1,4 @@
-// Screen 4 — Engine LTF: risk HUD, v1.3 Chop/3-Way Directional Break & Fakeout HUD, v1.25 Tactical Orderflow Radars, and calibrated probabilities.
+// Screen 4 — Engine LTF: risk HUD, v1.3 Chop/3-Way Directional Break & Fakeout HUD, v1.26 Tactical Orderflow Radars, and calibrated probabilities.
 import { h, replace } from '../dom.js';
 import { card, chip, kv, table, meter, check, notice, empty } from '../ui.js';
 import { mountChart, coneChart, legend } from '../charts.js';
@@ -18,7 +18,7 @@ export function viewLtf() {
   const chopCard = chopHudCard(d);
   return [
     pageHead(d, ltf),
-    notice('warning', 'Bukan sinyal entry grafik mandiri.', 'Entry LTF murni dari indikator grafik dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini menampilkan HUD risiko, peluang arah 3-way (v1.3), dan 15 radar jeroan mikrostruktur kausal (v1.25).'),
+    notice('warning', 'Bukan sinyal entry grafik mandiri.', 'Entry LTF murni dari indikator grafik dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini menampilkan HUD risiko, peluang arah 3-way (v1.3), dan 17 radar jeroan mikrostruktur kausal (v1.26).'),
     h('div', { class: 'row' }, mtfCard(d), noiseCard(d)),
     chopCard ? h('div', { class: 'row' }, chopCard) : null,
     ...tacticalRadarsSection(),
@@ -136,7 +136,7 @@ function chopHudCard(d) {
   });
 }
 
-// ---------- Tactical Microstructure & Trap Radars (btc_ltf_alert.mjs v1.25.0) ----------
+// ---------- Tactical Microstructure & Trap Radars (btc_ltf_alert.mjs v1.26.0) ----------
 export function buildTrapMatrixRows(r = {}) {
   const fb = r.funding_breadth_radar || {};
   const srg = r.short_reload_guard || {};
@@ -147,11 +147,15 @@ export function buildTrapMatrixRows(r = {}) {
   const wo = r.weekly_open_fakeout || {};
   const w2 = r.intra_range_w2_sweep || {};
   const ox = r.options_expiry_pin || {};
+  const rp = r.bear_range_high_purge || {};
+  const sc = r.retail_short_capitulation || {};
 
   const fbMeta = L.fundingBreadthMeta(fb.tier);
   const srgMeta = L.shortReloadMeta(srg.stage);
   const mtMeta = L.mTopMeta(mt.tier);
   const bwMeta = L.bartMeta(bw.stage);
+  const rpMeta = L.rangePurgeMeta(rp.tier);
+  const scMeta = L.shortCapMeta(sc.stage);
 
   return [
     {
@@ -257,6 +261,34 @@ export function buildTrapMatrixRows(r = {}) {
       action: ox.pin_window_active ? 'Rentang 36j pra-expiry menyempit −11,9% & rawan fakeout kembali ke koridor (67,9% atas / 56,8% bawah) sebelum 15:00 WIB.'
         : 'Jangan auto-short buta tepat jam 15:00 WIB pasca-expiry (peluang langsung turun hanya 20%).',
     },
+    {
+      name: '10. Sapuan atap range bear & kolam Long 2-Lapis (Hukum #15)',
+      tone: rpMeta.tone,
+      status: rpMeta.label,
+      numbers: rp.active
+        ? `Atap ${num(rp.range_age_days)}h ${usd(rp.range_high_usd)} → sapu ${usd(rp.sweep_high_usd)} · SL ${usd(rp.stop_loss_usd)} · Lapis 1 ${usd(rp.lapis1_fib050_usd)}–${usd(rp.lapis1_fib0618_usd)} · Lapis 2 ${usd(rp.lapis2_crash_low_usd)}`
+        : (rp.range_high_usd ? `Dasar crash ${usd(rp.crash_low_usd)} · atap range ${usd(rp.range_high_usd)}` : '–'),
+      action: rp.triggered ? 'Close 4H merah + paus Spot jualan aktif (WR 81,3%, PF 4,03; OOS PF 7,04): kunci mayoritas untung di Lapis 1 (0,50–0,618 Fib), sisakan sedikit ke Lapis 2 (1,0 Fib) hanya bila lantai 0,618 bocor.'
+        : rp.tier === 'BLOCKED_BABAK1_RETAIL_SHORTING' ? 'Tahan buka Short! Ritel masih serbu Short / funding minus (perisai ini menaikkan OOS PF ke 65,21).'
+        : rp.tier === 'BLOCKED_TRUE_CYCLE_BOTTOM' ? 'Dilarang Short karena 3 syarat dasar siklus asli (Hukum #14) sudah terpenuhi.'
+        : rp.active ? '84,8% kolam Long multi-minggu sudah menumpuk di paruh bawah; dilarang FOMO beli pucuk, tunggu 4H merah + SpotΔ < 0 + ritel kapok Short.'
+        : 'Belum ada sapuan atap range pasca-crash multi-minggu.',
+    },
+    {
+      name: '11. Status 1H shorter kapok & 5-syarat bandar dump (Hukum #16)',
+      tone: scMeta.tone,
+      status: scMeta.label,
+      numbers: sc.active
+        ? `Pucuk 24j ${usd(sc.high_24h_usd)} (+${num(sc.rally_36h_pct, 1)}%) · leher kotak ${usd(sc.top_box_neck_usd)} · SpotΔ 4j ${signed(sc.spot_delta_4h_btc, 0, ' BTC')}${sc.venue_summary ? ` · ${idText(sc.venue_summary)}` : ''}`
+        : '–',
+      action: sc.capitulated
+        ? (sc.syarat5_spot_dump_ready
+            ? 'Shorters sudah kapok + paus Spot aktif mengguyur jebol leher kotak — ke-5 syarat keranjang jual bandar lengkap!'
+            : 'Shorters ritel sudah kapok (Syarat #4 selesai) — tinggal pantau pelatuk Syarat #5: paus Spot jualan (4H SpotΔ < 0) & jebol leher ' + usd(sc.top_box_neck_usd) + '.')
+        : sc.stage === 'RETAIL_STILL_ADDING_SHORTS'
+          ? '74,4% ritel belum kapok di jarum pertama (masih nambah Short median +4,5–5j); tahan Short dini karena 61%–65% disapu jarum ke-2 dulu (~' + usd(sc.upside_lapis1_usd) + ').'
+          : 'Tidak ada serbuan Short ritel di pucuk pantulan.',
+    },
   ];
 }
 
@@ -264,7 +296,7 @@ function tacticalRadarsSection() {
   const rad = radarsModel(), mic = microModel();
   if (!rad) {
     return [h('div', { class: 'row' }, card({
-      title: 'Radar taktis jeroan & mikrostruktur (v1.25)',
+      title: 'Radar taktis jeroan & mikrostruktur (v1.26)',
       sub: 'Keluaran btc_ltf_alert.mjs pada snapshot server',
       body: [empty('Menunggu data radar taktis dari snapshot server…')],
     }))];
@@ -449,8 +481,8 @@ function trapMatrixCard(r, atUtc) {
     row.action,
   ]);
   return card({
-    title: '9 radar jebakan likuidasi, pola pucuk/dasar & sebaran funding (v1.25)',
-    sub: atUtc ? `Dihitung kausal tanpa intip masa depan pada snapshot ${wibDateTime(atUtc)} (${ago(atUtc)})` : '9 radar orderflow tervalidasi IS & OOS (bersih fee 0,12%)',
+    title: '11 radar jebakan likuidasi, pola pucuk/dasar & sebaran funding (v1.26)',
+    sub: atUtc ? `Dihitung kausal tanpa intip masa depan pada snapshot ${wibDateTime(atUtc)} (${ago(atUtc)})` : '11 radar orderflow tervalidasi IS & OOS (bersih fee 0,12%)',
     cls: 'wide',
     body: [
       table(

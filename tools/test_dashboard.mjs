@@ -38,6 +38,7 @@ import {
   summarizeMultiVenueFunding,
   evaluateMultiVenueFundingBreadth,
   evaluateBearMTopRollover,
+  evaluateBearRangeHighPurge,
   evaluateRetailShortCapitulation,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
@@ -2457,12 +2458,12 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
   assert.ok(flowWalls.orderbook_walls.upside_air_pocket?.gap_usd >= 1000, 'celah ruang kosong atas terdeteksi');
 
   const radarsObj = buildLtfRadars({ micro: sampleMicro, eng: ltfOut, bars4h: feeds.bars4h, nowMs: nowDec30 });
-  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar);
+  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar && radarsObj.bear_range_high_purge && radarsObj.retail_short_capitulation);
   const serialized = JSON.stringify(radarsObj);
   assert.ok(!/undefined|NaN/.test(serialized));
 
   const matrixRows = buildTrapMatrixRows(radarsObj);
-  assert.equal(matrixRows.length, 9);
+  assert.equal(matrixRows.length, 11);
   for (const row of matrixRows) {
     assert.ok(row.name && row.status && row.action, row.name);
     assert.ok(!/undefined|NaN/.test(`${row.name} ${row.status} ${row.numbers} ${row.action}`), JSON.stringify(row));
@@ -2566,9 +2567,9 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     for (const [name, txt] of [['Ringkasan', ringkasTxt], ['HTF', htfTxt], ['LTF', ltfTxt], ['Derivatif', derivTxt], ['Scalp', scalpTxt]]) {
       assert.ok(!/\bundefined\b|\bNaN\b/.test(txt), `${name} mengandung undefined/NaN`);
     }
-    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.25)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
+    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.26)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
     assert.ok(htfTxt.includes('Anatomi dasar siklus bear sejati vs palsu (Hukum #14') && htfTxt.includes('29JAN27'));
-    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('9 radar jebakan likuidasi'));
+    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('11 radar jebakan likuidasi'));
     assert.ok(derivTxt.includes('Diagnosa kontrak jangka pendek (Jam berjalan · 1 jam · 4 jam · 6 jam)') && derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
     assert.ok(scalpTxt.includes('7/7'));
 
@@ -2732,5 +2733,133 @@ test('Pelajaran #16 Syarat #4: evaluateRetailShortCapitulation — Babak 1 masih
   assert.equal(kapok.capitulated_venue_count, 2);
   assert.equal(kapok.syarat5_spot_dump_ready, false, 'neck $50,672 not yet broken');
   assert.ok(kapok.venue_summary.includes('OKX') && kapok.venue_summary.includes('Gate'));
+});
+
+test('LTF Alert v1.26.0 (Trigger #27): evaluateBearRangeHighPurge — Pelajaran #15 Range-High Purge + Pelajaran #16 SpotΔ < 0, Babak-1 Shorter Shield, & Pelajaran #14 True Bottom Shield', () => {
+  // Build 260 x 4H bars (~43 days):
+  // - Bars 0..80: pre-crash $58,000 -> crash floor $40,860 at bar 120 (~23 days ago, -29.5% crash >= 15%)
+  // - Bars 126..253: unbroken post-crash range inside $42,500 .. $51,100 (`rangeHi = 51100`, width +25.06%)
+  // - Bars 257..259: sweep to $51,692 (+1.16% above rangeHi), bar 259 closes 4H RED ($51,580 -> $51,020) on a 4H boundary!
+  const end4hOpen = Date.UTC(2026, 11, 31, 4, 0, 0); // closes at 08:00Z (4H boundary)
+  const bars4h = [];
+  for (let i = 0; i < 260; i++) {
+    const t = end4hOpen - (259 - i) * H4;
+    let o = 47500, h = 48200, l = 46800, c = 47400, delta = -40;
+    if (i < 80) {
+      o = 57500; h = 58200; l = 56800; c = 57400;
+    } else if (i >= 80 && i < 120) {
+      const p = 57400 - ((57400 - 41500) * (i - 80)) / 40;
+      o = p + 300; h = p + 500; l = p - 400; c = p;
+    } else if (i === 120) {
+      o = 41600; h = 42100; l = 40860; c = 41400;
+    } else if (i === 144) {
+      // Dec 9 relief ceiling $51,100
+      o = 49600; h = 51100; l = 49200; c = 50400;
+    } else if (i > 120 && i < 258) {
+      o = 47200; h = 48900; l = 44200; c = 47300;
+    } else if (i === 258) {
+      o = 50600; h = 51692; l = 50500; c = 51520; delta = 180;
+    } else if (i === 259) {
+      o = 51520; h = 51640; l = 50940; c = 51020; delta = -640;
+    }
+    bars4h.push({ t, o, h, l, c, v: 2400, delta });
+  }
+
+  const base1hClose = end4hOpen + 3 * 3600000; // last closed 1H bar open=07:00Z -> closes at 08:00Z (4H boundary!)
+  const bars1h = Array.from({ length: 40 }, (_, k) => {
+    const px = k < 30 ? 48400 : 51100;
+    return { t: base1hClose - (39 - k) * 3600000, o: px + 60, h: k === 36 ? 51692 : px + 140, l: px - 120, c: px, delta: k === 39 ? -220 : 40 };
+  });
+  const mkLsSeries = (pre, bottom, tail3) => Array.from({ length: 40 }, (_, k) => {
+    let ls = pre;
+    if (k >= 29 && k <= 36) ls = pre - ((pre - bottom) * (k - 28)) / 8;
+    else if (k === 37) ls = tail3[0];
+    else if (k === 38) ls = tail3[1];
+    else if (k === 39) ls = tail3[2];
+    return { t: bars1h[k].t, ls: +ls.toFixed(3) };
+  });
+
+  // 1) A+ Confirmed Range-High Purge: 4H Red Close + 4H SpotΔ = -640 BTC + CB = -9.6 bps + Babak-2 Shorter Kapok
+  const confirmed = evaluateBearRangeHighPurge({
+    is_bear_regime: true,
+    live_spot_usd: 51020,
+    cb_prem_bps: -9.6,
+    cb_prem_closed_1h_bps: -9.6,
+    okx_ls_1h: 1.62,
+    okx_funding_8h_pct: 0.0085,
+    hl_funding_8h_pct: 0.01,
+    bitget_funding_8h_pct: 0.009,
+    bin_4h_bars: bars4h,
+    bin_1h_bars: bars1h,
+    bin_closed_1h_bar: bars1h[39],
+    retail_ls_1h_histories: {
+      okx: mkLsSeries(1.92, 1.47, [1.51, 1.56, 1.62]),
+      gate: mkLsSeries(1.32, 1.00, [1.03, 1.06, 1.10]),
+    },
+  });
+  assert.equal(confirmed.active, true);
+  assert.equal(confirmed.triggered, true);
+  assert.equal(confirmed.tier, 'CONFIRMED_PURGE_A_PLUS_US_SELL');
+  assert.equal(confirmed.crash_low_usd, 40860);
+  assert.equal(confirmed.range_high_usd, 51100);
+  assert.equal(confirmed.sweep_high_usd, 51692);
+  assert.equal(confirmed.stop_loss_usd, Math.round(51692 * 1.032));
+  assert.equal(confirmed.lapis1_fib050_usd, Math.round(51692 - 0.50 * (51692 - 40860)));
+  assert.equal(confirmed.lapis1_fib0618_usd, Math.round(51692 - 0.618 * (51692 - 40860)));
+  assert.equal(confirmed.lapis2_crash_low_usd, 40860);
+
+  const tgLines = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, null, null, confirmed, null).join('\n');
+  assert.ok(tgLines.includes('Lapis 1') && tgLines.includes('Lapis 2 Domino') && tgLines.includes('PF 4,03'), 'Telegram Peta Target 2-Lapis ikut tercetak');
+
+  // 2) Falsification Guard (Pelajaran #16 Syarat #5): SpotΔ >= 0 (historical PF 0.85 loser subset) MUST NOT trigger!
+  const bars4hSpotPositive = bars4h.map((b, idx) => (idx === 259 ? { ...b, delta: 310 } : b));
+  const blockedSpotPos = evaluateBearRangeHighPurge({
+    is_bear_regime: true,
+    live_spot_usd: 51020,
+    cb_prem_bps: -9.6,
+    okx_ls_1h: 1.62,
+    okx_funding_8h_pct: 0.0085,
+    hl_funding_8h_pct: 0.01,
+    bin_4h_bars: bars4hSpotPositive,
+    bin_1h_bars: bars1h,
+    bin_closed_1h_bar: bars1h[39],
+  });
+  assert.equal(blockedSpotPos.triggered, false, '4H SpotΔ >= 0 wajib diblokir');
+
+  // 3) Babak-1 Shorter Shield (Pelajaran #16 Syarat #4): Retail still adding shorts MUST hold fire!
+  const blockedBabak1 = evaluateBearRangeHighPurge({
+    is_bear_regime: true,
+    live_spot_usd: 51020,
+    cb_prem_bps: -9.6,
+    okx_ls_1h: 1.46,
+    okx_funding_8h_pct: 0.004,
+    hl_funding_8h_pct: 0.01,
+    bin_4h_bars: bars4h,
+    bin_1h_bars: bars1h,
+    bin_closed_1h_bar: bars1h[39],
+    retail_ls_1h_histories: {
+      okx: mkLsSeries(1.92, 1.48, [1.48, 1.47, 1.46]),
+      gate: mkLsSeries(1.32, 1.01, [1.01, 1.005, 1.00]),
+    },
+  });
+  assert.equal(blockedBabak1.triggered, false);
+  assert.equal(blockedBabak1.tier, 'BLOCKED_BABAK1_RETAIL_SHORTING');
+
+  // 4) True Cycle Bottom Shield (Pelajaran #14): Retail capitulated <= 1.18 + US Coinbase sustaining green MUST block short!
+  const blockedTrueBottom = evaluateBearRangeHighPurge({
+    is_bear_regime: true,
+    live_spot_usd: 51020,
+    cb_prem_bps: 2.5,
+    cb_prem_closed_1h_bps: 2.5,
+    cb_prem_min72h_bps: -0.8,
+    okx_ls_1h: 1.08,
+    okx_funding_8h_pct: 0.005,
+    hl_funding_8h_pct: 0.008,
+    bin_4h_bars: bars4h,
+    bin_1h_bars: bars1h,
+    bin_closed_1h_bar: bars1h[39],
+  });
+  assert.equal(blockedTrueBottom.triggered, false);
+  assert.equal(blockedTrueBottom.tier, 'BLOCKED_TRUE_CYCLE_BOTTOM');
 });
 

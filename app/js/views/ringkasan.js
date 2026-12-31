@@ -10,7 +10,7 @@ export function viewRingkasan() {
   const htf = htfModel(), ltf = ltfModel(), scalp = scalpModel(), radars = radarsModel(), micro = microModel();
   return [
     h('div', { class: 'page-head' }, h('h1', null, 'Ringkasan pasar BTC'),
-      h('p', { class: 'sub' }, 'Harga bergerak langsung. Jeroan (Coinbase, SpotΔ vs PerpΔ, ΔOI & tembok orderbook) diperbarui otomatis tiap 2 menit, Scalp tiap 15m, LTF tiap 30m, & snapshot 15 radar penuh tiap jam.')),
+      h('p', { class: 'sub' }, 'Harga bergerak langsung. Jeroan (Coinbase, SpotΔ vs PerpΔ, ΔOI & tembok orderbook) diperbarui otomatis tiap 2 menit, Scalp tiap 15m, LTF tiap 30m, & snapshot 17 radar penuh tiap jam.')),
     h('div', { class: 'row' }, heroCard(ltf)),
     h('div', { class: 'row' }, htfVerdict(htf), ltfVerdict(ltf), scalpVerdict(scalp)),
     h('div', { class: 'row' }, jeroanRadarCard(radars, micro), cycleBottomSummaryCard(htf, micro)),
@@ -133,11 +133,11 @@ function scalpVerdict(scalp) {
   });
 }
 
-// High-signal summary of the 15 microstructure & trap radars from btc_ltf_alert.mjs (v1.25).
+// High-signal summary of the 17 microstructure & trap radars from btc_ltf_alert.mjs (v1.26).
 function jeroanRadarCard(radars, micro) {
   if (!radars && !micro) {
     return card({
-      title: 'Radar jeroan & jebakan pasar (v1.25)',
+      title: 'Radar jeroan & jebakan pasar (v1.26)',
       sub: 'Arus investor AS, sebaran funding 9 bursa, trader nyangkut, & pola pucuk/dasar',
       cls: 'wide',
       body: [empty('Data radar jeroan mikrostruktur sedang dimuat dari snapshot server…')],
@@ -147,6 +147,7 @@ function jeroanRadarCard(radars, micro) {
   const fb = r.funding_breadth_radar || m.funding_breadth || {};
   const srg = r.short_reload_guard || {}, ts = r.trapped_late_shorts || {}, tl = r.trapped_late_longs || {};
   const mt = r.bear_m_top_rollover || {}, bw = r.bear_pump_bart_watch || {}, wo = r.weekly_open_fakeout || {};
+  const rp = r.bear_range_high_purge || {}, sc = r.retail_short_capitulation || {};
   const w2 = r.intra_range_w2_sweep || {}, sbr = r.spot_buying_return || {};
   const lw = r.long_washout || {}, sw = r.short_washout || {}, sr = r.support_resistance || {};
   const bt = r.bottoming_process || {};
@@ -156,6 +157,9 @@ function jeroanRadarCard(radars, micro) {
   if (fb.triggered) {
     badge = ['good', 'Squeeze penularan aktif'];
     headline = `Mayoritas bursa (${num(fb.neg_count)}/${num(fb.venue_count)}) kompak taruhan turun & investor AS mulai beli — segera tutup posisi Short!`;
+  } else if (rp.triggered) {
+    badge = ['critical', 'Sapu atap range bear!'];
+    headline = `Atap ${num(rp.range_age_days)} hari (${usd(rp.range_high_usd)}) sudah disapu ke ${usd(rp.sweep_high_usd)} & tutup 4H merah disertai jualan Spot — target Lapis 1 di ${usd(rp.lapis1_fib050_usd)}–${usd(rp.lapis1_fib0618_usd)} (SL ${usd(rp.stop_loss_usd)}).`;
   } else if (ts.triggered) {
     badge = ['warning', 'Late shorts terjebak'];
     headline = `Banyak shorters telat terjebak di bawah ${usd(ts.trapped_short_vwap_usd)} — dalam sejarah 90,9% disapu naik ke ${usd(ts.immediate_liq_pocket_usd)} dulu.`;
@@ -171,9 +175,17 @@ function jeroanRadarCard(radars, micro) {
   } else if (mt.active && mt.tier !== 'BLOCKED_US_COINBASE_BUYING') {
     badge = ['serious', 'Pola M-Top 4H aktif'];
     headline = `Pola pucuk huruf M (${usd(mt.peak1_usd)} → ${usd(mt.peak2_lower_high_usd)}) jebol leher ${usd(mt.neckline_usd)}; pantau garis 4H ST ${usd(mt.st4_bifurcation_line_usd)}.`;
-  } else if (srg.stage === 'SHORT_RELOAD_SQUEEZE_ACTIVE') {
+  } else if (sc.capitulated) {
+    badge = ['critical', 'Shorter ritel kapok!'];
+    headline = `Ritel shorter sudah resmi kapok di pucuk (${idText(sc.venue_summary)}) — Syarat #4 selesai, tinggal pantau paus Spot jualan & jebol leher ${usd(sc.top_box_neck_usd)}!`;
+  } else if (rp.active && rp.tier === 'WATCH_RANGE_HIGH_SWEEP_WAIT_CONFIRM') {
+    badge = ['serious', 'Menyapu atap range bear'];
+    headline = `Harga sedang menyapu atap ${num(rp.range_age_days)} hari (${usd(rp.range_high_usd)} → ${usd(rp.sweep_high_usd)}) — jangan FOMO beli pucuk, tunggu 4H merah + Spot jualan + ritel kapok Short!`;
+  } else if (srg.stage === 'SHORT_RELOAD_SQUEEZE_ACTIVE' || sc.stage === 'RETAIL_STILL_ADDING_SHORTS') {
     badge = ['warning', 'Perisai squeeze aktif'];
-    headline = `Shorters baru terus menumpuk saat harga naik — tahan Short terlalu dini, rawan sapuan tambahan ke sekitar ${usd(srg.median_squeeze_target_usd)}.`;
+    headline = sc.stage === 'RETAIL_STILL_ADDING_SHORTS'
+      ? `Ritel masih terus menambah Short di pucuk (${idText(sc.venue_summary)}) — tahan Short dini karena 74,4% mengocok/menyapu tipis sekali lagi (~${usd(sc.upside_lapis1_usd)}) sebelum turun.`
+      : `Shorters baru terus menumpuk saat harga naik — tahan Short terlalu dini, rawan sapuan tambahan ke sekitar ${usd(srg.median_squeeze_target_usd)}.`;
   } else if (srg.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE') {
     badge = ['critical', 'Bensin squeeze habis'];
     headline = `Shorters sudah habis tersapu & investor AS tetap menolak — tenaga naik habis, rawan berbalik turun ke ${usd(srg.target_reversion_usd)}.`;
@@ -196,18 +208,20 @@ function jeroanRadarCard(radars, micro) {
   const fbMeta = L.fundingBreadthMeta(fbTier);
 
   const trapParts = [];
+  if (sc.active) trapParts.push(`${L.shortCapMeta(sc.stage).label}${sc.venue_summary ? ` (${idText(sc.venue_summary)})` : ''}`);
   if (srg.active) trapParts.push(L.shortReloadMeta(srg.stage).label);
   if (ts.active) trapParts.push(`Shorts nyangkut (VWAP ${usd(ts.trapped_short_vwap_usd)} → sapu ${usd(ts.immediate_liq_pocket_usd)})`);
   if (tl.active) trapParts.push(`Longs nyangkut (VWAP ${usd(tl.trapped_long_vwap_usd)} → bilas ${usd(tl.immediate_liq_pocket_usd)})`);
-  const trapTone = (tl.triggered || srg.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE') ? 'critical'
-    : (ts.triggered || srg.active || ts.active || tl.active) ? 'warning' : 'good';
+  const trapTone = (tl.triggered || sc.capitulated || srg.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE') ? 'critical'
+    : (ts.triggered || sc.active || srg.active || ts.active || tl.active) ? 'warning' : 'good';
 
   const structParts = [];
+  if (rp.active) structParts.push(`${L.rangePurgeMeta(rp.tier).label} (atap ${usd(rp.range_high_usd)} → Lapis 1 ${usd(rp.lapis1_fib050_usd)}–${usd(rp.lapis1_fib0618_usd)})`);
   if (mt.active) structParts.push(`${L.mTopMeta(mt.tier).label} (4H ST ${usd(mt.st4_bifurcation_line_usd)}, SL Pucuk 1 ${usd(mt.stop_loss_peak1_usd)})`);
   if (bw.active) structParts.push(`${L.bartMeta(bw.stage).label} (pangkal ${usd(bw.origin_low_usd)})`);
   if (wo.active) structParts.push(`Weekly Open ${usd(wo.weekly_open_usd)} (${wo.triggered ? 'sinyal balik ke WO aktif' : L.tidy(wo.tier)})`);
   if (w2.triggered) structParts.push(`Wave-2 Sweep aktif (TP ${usd(w2.take_profit_usd)}, SL ${usd(w2.stop_loss_usd)})`);
-  const structTone = mt.active ? L.mTopMeta(mt.tier).tone : bw.active ? L.bartMeta(bw.stage).tone : w2.triggered ? 'good' : 'neutral';
+  const structTone = rp.triggered ? 'critical' : mt.active ? L.mTopMeta(mt.tier).tone : rp.active ? L.rangePurgeMeta(rp.tier).tone : bw.active ? L.bartMeta(bw.stage).tone : w2.triggered ? 'good' : 'neutral';
 
   const fl = r.intraday_flow || {}, ow = r.orderbook_walls || null;
   const oi1Meta = L.oiRegimeMeta(fl.oi_regime_1h);
@@ -231,8 +245,8 @@ function jeroanRadarCard(radars, micro) {
   const liveMs = radars?.live_at_ms || micro?.live_at_ms || null;
   const microBusy = state.microLiveStatus === 'loading';
   const subTxt = liveMs
-    ? `Jeroan langsung tiap 2 mnt (${wibTime(liveMs)})${atStamp ? ` · snapshot 15 radar ${wibDateTime(atStamp)}` : ''}`
-    : (atStamp ? `Snapshot mikrostruktur ${wibDateTime(atStamp)} (${ago(atStamp)})` : '15 radar orderflow kausal 1H / 4H / 8H / 12H');
+    ? `Jeroan langsung tiap 2 mnt (${wibTime(liveMs)})${atStamp ? ` · snapshot 17 radar ${wibDateTime(atStamp)}` : ''}`
+    : (atStamp ? `Snapshot mikrostruktur ${wibDateTime(atStamp)} (${ago(atStamp)})` : '17 radar orderflow kausal 1H / 4H / 8H / 12H');
 
   const spotLiveVal = fl.spot_delta_live_1h_btc ?? m.binance_spot_delta_live_1h_btc;
   const oiParts = [];
@@ -250,7 +264,7 @@ function jeroanRadarCard(radars, micro) {
   }
 
   return card({
-    title: 'Radar jeroan & jebakan pasar (v1.25)',
+    title: 'Radar jeroan & jebakan pasar (v1.26)',
     sub: subTxt,
     aside: chip(badge[0], badge[1]),
     cls: 'wide',
@@ -274,11 +288,11 @@ function jeroanRadarCard(radars, micro) {
               ? `Negatif di ${num(fb.neg_count)} dari ${num(fb.venue_count)} bursa · median ${signed(fb.median_funding_8h_pct ?? fb.median_pct, 4, '%')} / 8j${fb.negative_venues?.length ? ` (bursa minus: ${fb.negative_venues.join(', ')})` : ''}. Ingat: baru 1–2 bursa minus bukanlah sinyal squeeze.`
               : 'Menunggu pembacaan sebaran funding multi-bursa.')),
         h('li', null,
-          h('div', { class: 'pillar-head' }, h('span', null, '4. Perisai squeeze & posisi trader yang nyangkut'), chip(trapTone, trapParts.length ? `${num(trapParts.length)} radar menyala` : 'Bersih / aman', { strong: false })),
+          h('div', { class: 'pillar-head' }, h('span', null, '4. Perisai squeeze, shorter kapok 1H, & posisi trader yang nyangkut'), chip(trapTone, trapParts.length ? `${num(trapParts.length)} radar menyala` : 'Bersih / aman', { strong: false })),
           h('p', { class: 'pillar-detail' }, trapParts.length ? trapParts.join(' · ') : 'Tidak ada penumpukan shorters baru maupun posisi Long/Short pucuk-lantai yang terjebak saat ini.')),
         h('li', null,
-          h('div', { class: 'pillar-head' }, h('span', null, '5. Pola pucuk/dasar musim turun (M-Top 4H, Bart 17/17, Weekly Open)'), chip(structTone, structParts.length ? 'Aktif dipantau' : 'Tidak aktif', { strong: false })),
-          h('p', { class: 'pillar-detail' }, structParts.length ? structParts.join(' · ') : 'Tidak ada pola pucuk huruf M 4H, pola Bart, atau pantulan Weekly Open yang sedang menyala.')),
+          h('div', { class: 'pillar-head' }, h('span', null, '5. Pola pucuk/dasar musim turun (Sapu Atap Range, M-Top 4H, Bart 17/17)'), chip(structTone, structParts.length ? 'Aktif dipantau' : 'Tidak aktif', { strong: false })),
+          h('p', { class: 'pillar-detail' }, structParts.length ? structParts.join(' · ') : 'Tidak ada sapuan atap range, pola pucuk huruf M 4H, pola Bart, atau pantulan Weekly Open yang sedang menyala.')),
         h('li', null,
           h('div', { class: 'pillar-head' },
             h('span', null, '6. Cuci utang, tembok antrean orderbook (BTC) & ruang kosong'),
@@ -304,7 +318,7 @@ function jeroanRadarCard(radars, micro) {
           onClick: () => document.dispatchEvent(new CustomEvent('app:refresh-micro')),
         }, microBusy ? 'Memperbarui jeroan…' : 'Perbarui jeroan sekarang'),
         h('a', { class: 'more', href: '#/derivatif' }, 'Tabel L/S Ritel vs Paus 6 bursa'),
-        h('a', { class: 'more', href: '#/ltf' }, 'Tabel tembok BTC & 15 radar di Engine LTF')),
+        h('a', { class: 'more', href: '#/ltf' }, 'Tabel tembok BTC & 17 radar di Engine LTF')),
     ],
   });
 }
@@ -423,6 +437,15 @@ export function collectLevels(htf, ltf, radars = null) {
     if (r.bear_m_top_rollover?.active) {
       add('Pucuk 1 M-Top 4H (batas SL Short)', r.bear_m_top_rollover.stop_loss_peak1_usd, 'RADAR');
       add('Garis leher (Neckline) M-Top 4H', r.bear_m_top_rollover.neckline_usd, 'RADAR');
+    }
+    if (r.bear_range_high_purge?.active) {
+      add('SL struktur sapuan atap range (Hukum #15)', r.bear_range_high_purge.stop_loss_usd, 'RADAR');
+      add('Atap range bear multi-minggu (Hukum #15)', r.bear_range_high_purge.range_high_usd, 'RADAR');
+      add('Target Lapis 1 (0,50 Fib · kolam Long bawah)', r.bear_range_high_purge.lapis1_fib050_usd, 'RADAR');
+      add('Target Lapis 1 (0,618 Fib · kolam Long bawah)', r.bear_range_high_purge.lapis1_fib0618_usd, 'RADAR');
+    }
+    if (r.retail_short_capitulation?.active) {
+      add('Leher kotak distribusi pucuk 1H (Hukum #16)', r.retail_short_capitulation.top_box_neck_usd, 'RADAR');
     }
     if (r.bear_pump_bart_watch?.active) {
       add('Pangkal pra-pump pola Bart', r.bear_pump_bart_watch.origin_low_usd, 'RADAR');

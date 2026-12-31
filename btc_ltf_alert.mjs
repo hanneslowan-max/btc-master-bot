@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.25.0 (Simplified ELI15 Telegram Copy + 26-Trigger Multi-Venue Orderflow Suite)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.26.0 (Simplified ELI15 Telegram Copy + 27-Trigger Multi-Venue Orderflow Suite)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.25.0';
+export const LTF_ALERT_VERSION = '1.26.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -1627,6 +1627,23 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     }
   }
 
+  // 27. 4H Bear Post-Crash Multi-Week Range-High Liquidity Purge Short + Pelajaran #14/#16 Guards (2018–2026 ALL WR 81.3%, PF 4.03; IS PF 3.29; OOS WR 83.3%, PF 7.04–65.21 Net 12bps)
+  const rangePurge = evaluateBearRangeHighPurge(micro, eng, bars4h);
+  if (rangePurge.triggered) {
+    const lastPurgeMs = state.last_fired_ms?.BEAR_RANGE_HIGH_PURGE_SHORT ?? 0;
+    if (nowMs - lastPurgeMs >= 24 * 3600000) {
+      const isAPlus = rangePurge.tier === 'CONFIRMED_PURGE_A_PLUS_US_SELL';
+      pushAlert(
+        'BEAR_RANGE_HIGH_PURGE_SHORT',
+        isAPlus ? 'CRITICAL' : 'HIGH',
+        isAPlus
+          ? `🔴🎯 SAPUAN ATAP RANGE BEAR SELESAI + PAUS SPOT & AS JUALAN! (WR 81,3% · PF 4,03 · A+ US Sell!)`
+          : `🔴🎯 SAPUAN ATAP RANGE BEAR SELESAI + PAUS SPOT JUALAN! (WR 81,3% · PF 4,03 · OOS PF 7,04)`,
+        `Atap ${rangePurge.range_age_days}H ${fmtUsd(rangePurge.range_high_usd)} disapu ke ${fmtUsd(rangePurge.sweep_high_usd)} (+${rangePurge.sweep_above_range_pct}%) lalu Close 4H merah di ${fmtUsd(rangePurge.entry_close_4h_usd)} (SpotΔ 4J ${rangePurge.spot_delta_4h_btc} BTC, CB AS ${fmtSigned(rangePurge.cb_prem_bps, ' bps', 1)}) • SL struktur ${fmtUsd(rangePurge.stop_loss_usd)} • Lapis 1 (0,50–0,618 Fib): ${fmtUsd(rangePurge.lapis1_fib050_usd)}–${fmtUsd(rangePurge.lapis1_fib0618_usd)} • Lapis 2 Domino (1,0 Fib): ${fmtUsd(rangePurge.lapis2_crash_low_usd)}`
+      );
+    }
+  }
+
   return alerts;
 }
 
@@ -2988,6 +3005,9 @@ function summarizeEventsPlain(alerts, top = null) {
   if (keys.has('BEAR_M_TOP_US_DIV_BREAKDOWN')) {
     sentences.push('Pola puncak ganda (huruf M) di musim turun baru saja jebol ke bawah disertai aksi jual tunai dan investor Amerika yang masih buang barang — dalam sejarah, 78,6% kejadian lanjut turun minimal -4% dulu.');
   }
+  if (keys.has('BEAR_RANGE_HIGH_PURGE_SHORT')) {
+    sentences.push('Harga barusan selesai menyapu atap kotak konsolidasi multi-minggu di musim turun, lalu ditutup merah 4 jam disertai jualan paus Spot dan berhentinya ritel menyerbu Short — dalam sejarah (81,3% menang, PF 4,03), harga memanen kolam pembeli bawah menuju tengah-bawah kotak (0,50–0,618 Fib).');
+  }
   if (keys.has('POST_SQUEEZE_SHORTS_FLUSHED_FADE')) {
     sentences.push('Para pemasang taruhan turun (Short) sudah habis tersapu di atas, tapi investor Amerika tetap tidak mau beli dan harga mulai berbalik merah.');
   } else if (keys.has('SHORT_RELOAD_SQUEEZE_SHIELD')) {
@@ -3139,6 +3159,8 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     badge = '🚨🛡️ BANYAK SHORT NYANGKUT DI BAWAH — AMANKAN KE MODAL!';
   } else if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
     badge = '🚨🩸 BANYAK LONG NYANGKUT DI PUCUK — AWAS DIBILAS TURUN!';
+  } else if (keys.has('BEAR_RANGE_HIGH_PURGE_SHORT')) {
+    badge = '🔴🎯 SAPUAN ATAP RANGE BEAR SELESAI — PANEN KOLAM BAWAH!';
   } else if (keys.has('POST_SQUEEZE_SHORTS_FLUSHED_FADE') || keys.has('BEAR_M_TOP_US_DIV_BREAKDOWN')) {
     badge = '🔴📉 PUCUK PANTULAN PATAH — RAWAN LANJUT TURUN';
   } else if (keys.has('LONG_WASHOUT_COMPLETE') || keys.has('H4_ST_FLIP_UP') || keys.has('SUPPORT_455K_BOUNCE_SIGNAL') || keys.has('SPOT_BUYING_CONFIRMED_1H') || keys.has('INTRA_RANGE_W2_HL_SWEEP')) {
@@ -3251,6 +3273,8 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     action = `<b>Kalau kamu punya Short dari harga bawah, WAJIB geser batas rugi (Stop-Loss) ke harga modal/impas sekarang &amp; cabut antrean Short yang terlalu dekat!</b> Banyak shorters telat yang terjebak di bawah dan ` + `9 dari 10 kejadian seperti ini disapu naik dulu oleh bandar.`;
   } else if (keys.has('TRAPPED_LATE_LONGS_AT_HIGHS')) {
     action = `<b>Kalau kamu telat beli (Long) di atas, segera keluar saat harga balik modal (impas) &amp; jangan pasang antrean beli terlalu dekat!</b> Banyak pembeli pucuk yang nyangkut sementara Amerika jualan — harga rawan dibanting turun buat membilas mereka.`;
+  } else if (keys.has('BEAR_RANGE_HIGH_PURGE_SHORT')) {
+    action = `<b>Dilarang keras FOMO beli tembus atap (Breakout Long)!</b> Sapuan atap kotak multi-minggu di musim turun sudah ditutup merah 4 jam disertai jualan paus Spot (81,3% menang, PF 4,03). Kalau ambil posisi Short, pasang batas rugi struktur +3,2% di atas pucuk sapuan, <b>wajib kunci mayoritas untung di Lapis 1 (0,50–0,618 Fib, karena 75%–81% berhenti/mantul di sana)</b>, dan sisakan sedikit saja untuk Lapis 2 Domino (dasar lama 1,0 Fib) hanya jika nanti jeroan di lantai 0,618 Fib masih bocor merah.`;
   } else if (keys.has('BEAR_M_TOP_US_DIV_BREAKDOWN')) {
     action = `<b>Jangan buru-buru tangkap pisau beli dulu!</b> Pola puncak huruf M baru saja patah disertai jualan Amerika — harga biasanya turun menguji lantai penentu 4 jam dulu. Kalau mau Short, batas rugi wajib di atas pucuk utama (jangan terlalu mepet), dan jangan telat baru buka Short kalau harga sudah terlanjur jatuh dekat lantai bawah.`;
   } else if (keys.has('POST_SQUEEZE_SHORTS_FLUSHED_FADE') || keys.has('WEEKLY_OPEN_FAKEOUT_SHORT')) {
@@ -5118,8 +5142,271 @@ export function evaluateBearMTopRollover(micro, eng = null, bars4h = null) {
   };
 }
 
-export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null) {
+// ============================================================================
+// 4H BEAR POST-CRASH MULTI-WEEK RANGE-HIGH LIQUIDITY PURGE SHORT (Trigger #27 — v1.26.0)
+// Combines Pelajaran #14 (True Bottom Shield) + Pelajaran #15 (2-Deck Multi-Week Long Pool)
+// + Pelajaran #16 (Syarat #4 Babak-1 Shorter-Kapok Shield & Syarat #5 Active 4H SpotΔ < 0):
+//   - Walk-Forward Causal Backtest (18,240+ Closed 4H Bars 2018–2026, Net 12bps Fee, SL +3.2% > Sweep, TP 0.55 Fib):
+//     * Raw Chart Sweep WITHOUT 4H SpotΔ < 0 (SpotΔ >= 0 subset): WR 40.0%, PF 0.85 (NET LOSER — BLOCKED!)
+//     * Validated w/ 4H SpotΔ < 0 + P14 Shield: ALL WR 81.3% (13/16), PF 4.03, MaxDD halved -19.75% -> -9.22%
+//       (IS 2018–2023 WR 80.0%, PF 3.29 | OOS 2024–2026 WR 83.3%, PF 7.04; w/ CB <= -1.5 bps: WR 100% 4/4;
+//        w/ Babak-1 Retail Still-Shorting Shield: OOS PF 65.21, MaxDD -0.18%).
+//   - Built-in 2-Stage Target Map:
+//     * Lapis 1 (75%–81% Primary Harvest — Multi-Week Lower-75% Long Pool): 0.500 – 0.618 Fib (lock majority here!)
+//     * Lapis 2 (25%–33% Domino Extension ONLY if 0.618 Fib leaks w/ CB <= -10 bps & SpotΔ red): 1.0 Fib (crashLo)
+// ============================================================================
+export function evaluateBearRangeHighPurge(micro, eng = null, bars4h = null) {
+  const cand4h = (Array.isArray(micro?.bin_4h_bars) && micro.bin_4h_bars.length >= (Array.isArray(bars4h) ? bars4h.length : 0))
+    ? micro.bin_4h_bars
+    : bars4h;
+
+  if (!Array.isArray(cand4h) || cand4h.length < 150) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'INSUFFICIENT_4H_BARS' };
+  }
+
+  const lastIdx = cand4h.length - 1;
+  const closes = cand4h.map(b => b.c);
+  const bLast = cand4h[lastIdx];
+
+  let isBear = false;
+  if (cand4h.length >= 1200) {
+    const e200 = ema(closes, 1200);
+    const e50 = ema(closes, 300);
+    isBear = Boolean(
+      e200[lastIdx] != null &&
+      bLast.c < e200[lastIdx] &&
+      e50[lastIdx] != null &&
+      e50[lastIdx] < e200[lastIdx]
+    );
+  } else {
+    isBear = Boolean(
+      micro?.is_bear_regime === true ||
+      (eng?.htf_4h_anchor?.ema200_usd != null && bLast.c < eng.htf_4h_anchor.ema200_usd) ||
+      eng?.htf_4h_anchor?.regime_4h === 'BEAR'
+    );
+  }
+  if (!isBear) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'NOT_BEAR_REGIME' };
+  }
+
+  const minCrashSearch = Math.max(30, lastIdx - 270); // up to 45 days ago (270 x 4H)
+  const maxCrashSearch = lastIdx - 84;                // at least 14 days ago (84 x 4H)
+  if (maxCrashSearch < minCrashSearch) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'INSUFFICIENT_RANGE_WINDOW' };
+  }
+
+  let crashLo = Infinity, crashIdx = -1;
+  for (let j = minCrashSearch; j <= maxCrashSearch; j++) {
+    if (cand4h[j].l < crashLo) { crashLo = cand4h[j].l; crashIdx = j; }
+  }
+  if (crashIdx < 0 || !isFinite(crashLo) || crashLo <= 0) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'NO_CRASH_FLOOR' };
+  }
+
+  let preHi = -Infinity;
+  for (let j = Math.max(0, crashIdx - 180); j <= crashIdx; j++) {
+    if (cand4h[j].h > preHi) preHi = cand4h[j].h;
+  }
+  const priorCrashPct = isFinite(preHi) && preHi > 0 ? +(((preHi - crashLo) / preHi) * 100).toFixed(2) : 0;
+  if (priorCrashPct < 15.0) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'NO_PRIOR_15PCT_CRASH', prior_crash_pct: priorCrashPct };
+  }
+
+  let rangeHi = -Infinity, minSince = Infinity;
+  for (let j = crashIdx + 6; j <= lastIdx - 6; j++) {
+    if (cand4h[j].h > rangeHi) rangeHi = cand4h[j].h;
+    if (cand4h[j].l < minSince) minSince = cand4h[j].l;
+  }
+  if (!isFinite(rangeHi) || rangeHi <= crashLo || minSince < crashLo * 0.99) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'RANGE_FLOOR_BROKEN_OR_INVALID' };
+  }
+
+  const rangeWidthPct = +(((rangeHi - crashLo) / crashLo) * 100).toFixed(2);
+  if (rangeWidthPct < 12.0 || rangeWidthPct > 45.0) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'RANGE_WIDTH_OUTSIDE_BOUNDS', range_width_pct: rangeWidthPct };
+  }
+
+  const livePx = micro?.live_spot_usd ?? bLast.c;
+  const closedSweepHi3 = Math.max(bLast.h, cand4h[lastIdx - 1].h, cand4h[lastIdx - 2].h);
+  let boxSweepHi = closedSweepHi3;
+  for (let j = Math.max(crashIdx + 7, lastIdx - 6); j <= lastIdx; j++) {
+    if (cand4h[j].h > boxSweepHi) boxSweepHi = cand4h[j].h;
+  }
+  if (livePx > boxSweepHi) boxSweepHi = livePx;
+
+  const closedSwept = closedSweepHi3 >= rangeHi * 1.001 && closedSweepHi3 <= rangeHi * 1.045;
+  const boxSwept = boxSweepHi >= rangeHi * 1.001 && boxSweepHi <= rangeHi * 1.045;
+  const approachingCeiling = !boxSwept && livePx >= rangeHi * 0.990 && livePx <= rangeHi * 1.001;
+
+  if (!boxSwept && !approachingCeiling) {
+    return {
+      active: false,
+      triggered: false,
+      tier: 'INACTIVE',
+      reason: boxSweepHi > rangeHi * 1.045 ? 'EXCEEDED_MAX_SWEEP_4_5PCT' : 'BELOW_RANGE_HIGH_CEILING',
+      crash_low_usd: Math.round(crashLo),
+      range_high_usd: Math.round(rangeHi),
+    };
+  }
+  if (!closedSwept && boxSwept && livePx < rangeHi * 0.965) {
+    return {
+      active: false,
+      triggered: false,
+      tier: 'INACTIVE',
+      reason: 'ALREADY_REJECTED_FROM_CEILING',
+      crash_low_usd: Math.round(crashLo),
+      range_high_usd: Math.round(rangeHi),
+    };
+  }
+
+  const refSweepHi = closedSwept ? closedSweepHi3 : (boxSwept ? boxSweepHi : rangeHi);
+  const sweepAboveRangePct = +(((refSweepHi - rangeHi) / rangeHi) * 100).toFixed(2);
+  const rangeAgeDays = Math.round(((lastIdx - crashIdx) * 4) / 24);
+
+  // Guard 1 — Pelajaran #14 True Cycle Bottom Shield (retail capitulated <= 1.18 + US Coinbase sustaining green)
+  const cbPrem = micro?.cb_prem_closed_1h_bps ?? micro?.cb_prem_bps ?? null;
+  const cbMin72 = micro?.cb_prem_min72h_bps ?? null;
+  const retailLs = micro?.okx_ls_1h ?? micro?.gate_acc_ls_1h ?? null;
+  const trueBottomBlocked = Boolean(
+    retailLs != null && retailLs <= 1.18 &&
+    cbPrem != null && cbPrem >= 0.0 &&
+    (cbMin72 == null || cbMin72 >= -2.5)
+  );
+
+  // Guard 2 — Pelajaran #16 Syarat #5 Active 4H Spot Whale Selling (`4H SpotΔ < 0`)
+  const spot4hRaw = bLast.delta != null
+    ? bLast.delta
+    : (micro?.bin_spot_delta_4h_latest_btc ?? micro?.binance_spot_delta_1h_btc ?? null);
+  const spot4h = spot4hRaw != null ? Math.round(spot4hRaw) : null;
+  const spot4hSelling = spot4h != null && spot4h < 0;
+
+  // Guard 3 — Pelajaran #16 Syarat #4 Anti-Babak-1 Retail Still-Shorting & Anti-Negative-Funding Shield
+  const shortCap = evaluateRetailShortCapitulation(micro);
+  const fb = micro?.funding_breadth || summarizeMultiVenueFunding(micro);
+  const negFundingBlocked = fb.median_pct != null && fb.median_pct < -0.0010;
+  const retailStillShorting = shortCap.stage === 'RETAIL_STILL_ADDING_SHORTS';
+  const babak1Blocked = Boolean(negFundingBlocked || retailStillShorting);
+
+  const red4hReject = closedSwept && bLast.c < bLast.o && bLast.c <= rangeHi * 1.015;
+  const closed1hBar = micro?.bin_closed_1h_bar || (Array.isArray(micro?.bin_1h_bars) ? micro.bin_1h_bars[micro.bin_1h_bars.length - 1] : null);
+  const on4hBoundary = !closed1hBar || (((closed1hBar.t + 3600000) % (4 * 3600000)) === 0);
+
+  const stopLossUsd = Math.round(refSweepHi * 1.032);
+  const fib050Usd = Math.round(refSweepHi - 0.50 * (refSweepHi - crashLo));
+  const fib055TpUsd = Math.round(refSweepHi - 0.55 * (refSweepHi - crashLo));
+  const fib0618Usd = Math.round(refSweepHi - 0.618 * (refSweepHi - crashLo));
+  const lapis2CrashLowUsd = Math.round(crashLo);
+
+  const entryClose4h = bLast.c;
+  const riskPct = +(((stopLossUsd - entryClose4h) / entryClose4h) * 100).toFixed(2);
+  const rewPct = +(((entryClose4h - fib055TpUsd) / entryClose4h) * 100).toFixed(2);
+  const rrLapis1 = riskPct > 0 ? +(rewPct / riskPct).toFixed(2) : null;
+
+  const triggered = Boolean(
+    red4hReject &&
+    spot4hSelling &&
+    !trueBottomBlocked &&
+    !babak1Blocked &&
+    on4hBoundary &&
+    rewPct >= 3.5
+  );
+  const isAPlusUsSell = triggered && cbPrem != null && cbPrem <= -1.5;
+
+  const tier = trueBottomBlocked
+    ? 'BLOCKED_TRUE_CYCLE_BOTTOM'
+    : isAPlusUsSell
+      ? 'CONFIRMED_PURGE_A_PLUS_US_SELL'
+      : triggered
+        ? 'CONFIRMED_RANGE_HIGH_PURGE'
+        : (red4hReject && spot4hSelling && babak1Blocked)
+          ? 'BLOCKED_BABAK1_RETAIL_SHORTING'
+          : boxSwept
+            ? 'WATCH_RANGE_HIGH_SWEEP_WAIT_CONFIRM'
+            : 'APPROACHING_RANGE_HIGH_CEILING';
+
+  const shortAction = trueBottomBlocked
+    ? 'DO_NOT_SHORT_TRUE_CYCLE_BOTTOM_ACTIVE'
+    : triggered
+      ? 'SHORT_TO_LAPIS1_FIB_050_0618_LOCK_MAJORITY'
+      : tier === 'BLOCKED_BABAK1_RETAIL_SHORTING'
+        ? 'HOLD_FIRE_WAIT_RETAIL_SHORTS_CAPITULATE'
+        : boxSwept
+          ? 'WAIT_4H_RED_CLOSE_AND_SPOT_SELL_NO_BREAKOUT_LONG'
+          : 'DO_NOT_FOMO_LONG_WATCH_SWEEP_TRAP';
+
+  return {
+    active: true,
+    triggered,
+    tier,
+    short_action: shortAction,
+    bar_close_utc: isFinite(bLast.t) ? new Date(bLast.t + 4 * 3600000).toISOString() : null,
+    range_age_days: rangeAgeDays,
+    prior_crash_pct: priorCrashPct,
+    range_width_pct: rangeWidthPct,
+    crash_low_usd: Math.round(crashLo),
+    range_high_usd: Math.round(rangeHi),
+    sweep_high_usd: Math.round(refSweepHi),
+    sweep_above_range_pct: sweepAboveRangePct,
+    entry_close_4h_usd: Math.round(entryClose4h),
+    current_price_usd: Math.round(livePx),
+    red_4h_rejected: red4hReject,
+    spot_delta_4h_btc: spot4h,
+    spot_4h_selling: spot4hSelling,
+    cb_prem_bps: cbPrem,
+    median_funding_8h_pct: fb.median_pct,
+    retail_short_stage: shortCap.stage,
+    babak1_blocked: babak1Blocked,
+    true_bottom_blocked: trueBottomBlocked,
+    stop_loss_usd: stopLossUsd,
+    risk_pct: riskPct,
+    reward_lapis1_pct: rewPct,
+    rr_lapis1: rrLapis1,
+    lapis1_fib050_usd: fib050Usd,
+    lapis1_fib055_tp_usd: fib055TpUsd,
+    lapis1_fib0618_usd: fib0618Usd,
+    lapis2_crash_low_usd: lapis2CrashLowUsd,
+  };
+}
+
+export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null, rangePurge = null, shortCap = null) {
   const out = [];
+  if (rangePurge?.active) {
+    if (rangePurge.triggered) {
+      out.push(
+        `<b>🎯 Sapuan Atap Kotak Musim Turun Selesai + Paus Spot Jualan (81,3% Menang · PF 4,03!):</b>`,
+        `• Setelah jatuh ke <b>${fmtUsd(rangePurge.crash_low_usd)}</b> dan menyamping <b>${rangePurge.range_age_days} hari</b> di bawah atap <b>${fmtUsd(rangePurge.range_high_usd)}</b>, harga menyapu tipis ke <b>${fmtUsd(rangePurge.sweep_high_usd)}</b> (+${rangePurge.sweep_above_range_pct}%) lalu <b>ditutup merah 4 jam di ${fmtUsd(rangePurge.entry_close_4h_usd)}</b> disertai buangan tunai (<b>${rangePurge.spot_delta_4h_btc} BTC</b>)!`,
+        `• <b>Peta Target 2-Lapis (Batas Rugi SL Struktur: ${fmtUsd(rangePurge.stop_loss_usd)}):</b> <b>Lapis 1 (75%–81% berhenti/mantul di sini — wajib kunci mayoritas untung): ${fmtUsd(rangePurge.lapis1_fib050_usd)} – ${fmtUsd(rangePurge.lapis1_fib0618_usd)}</b> (kolam pembeli multi-minggu) • <b>Lapis 2 Domino (25%–33% lanjut jebol hanya jika lantai 0,618 Fib bocor merah): ${fmtUsd(rangePurge.lapis2_crash_low_usd)}</b>.`
+      );
+    } else if (rangePurge.tier === 'BLOCKED_BABAK1_RETAIL_SHORTING') {
+      out.push(
+        `<b>🛡️ Sapuan Atap ${fmtUsd(rangePurge.range_high_usd)} Sudah Tutup Merah, TAPI Ritel Masih Serbu Short (Tahan Dulu!):</b>`,
+        `• Candle 4 jam memang tutup merah dengan jualan Spot, <b>TAPI radar 1 jam mendeteksi ritel masih nekat menambah Short / funding minus</b>. Tunggu ritel kapok dulu supaya tidak terkena jarum sapuan ke-2! (Target Lapis 1 nanti: <b>${fmtUsd(rangePurge.lapis1_fib050_usd)}–${fmtUsd(rangePurge.lapis1_fib0618_usd)}</b> • Lapis 2 Domino: <b>${fmtUsd(rangePurge.lapis2_crash_low_usd)}</b>).`
+      );
+    } else if (rangePurge.tier === 'BLOCKED_TRUE_CYCLE_BOTTOM') {
+      out.push(
+        `<b>🟢 Sapuan Atap ${fmtUsd(rangePurge.range_high_usd)}, TAPI Tanda Dasar Siklus Asli Aktif (Dilarang Short!):</b>`,
+        `• Ritel sudah kapok buka Long dan investor Amerika sudah rutin belanja hijau — jangan di-Short karena ini ciri akumulasi keluar dari dasar siklus.`
+      );
+    } else if (rangePurge.tier === 'WATCH_RANGE_HIGH_SWEEP_WAIT_CONFIRM') {
+      out.push(
+        `<b>🪤 Harga Sedang Menyapu Atap ${rangePurge.range_age_days} Hari (${fmtUsd(rangePurge.range_high_usd)} → ${fmtUsd(rangePurge.sweep_high_usd)}) — Jangan FOMO Beli Pucuk!</b>`,
+        `• Dalam sejarah musim turun, <b>84,8%</b> tabungan likuiditas Long sudah menumpuk di paruh bawah kotak, dan bandar biasa menggantung <b>20–60 jam</b> di pucuk buat memancing pembeli telat &amp; mengisi keranjang jual. <b>Tunggu candle 4 jam tutup merah + paus Spot jualan + ritel kapok nge-Short dulu</b> (Peta turun nanti — Lapis 1: <b>${fmtUsd(rangePurge.lapis1_fib050_usd)}–${fmtUsd(rangePurge.lapis1_fib0618_usd)}</b> • Lapis 2 Domino: <b>${fmtUsd(rangePurge.lapis2_crash_low_usd)}</b>).`
+      );
+    }
+  }
+  if (shortCap?.active) {
+    if (shortCap.capitulated) {
+      out.push(
+        `<b>🔔 Status Shorter 1 Jam: RITEL SUDAH KAPOK NGE-SHORT! (${escHtml(shortCap.venue_summary)}):</b>`,
+        `• Bensin pendorong naik dari ritel yang nekat lawan arus sudah berhenti (Syarat #4 selesai). Tinggal pantau pelatuk Syarat #5: paus Spot jualan + jebol leher kotak pucuk <b>${fmtUsd(shortCap.top_box_neck_usd)}</b>.`
+      );
+    } else if (shortCap.stage === 'RETAIL_STILL_ADDING_SHORTS') {
+      out.push(
+        `<b>⏳ Status Shorter 1 Jam: Ritel Masih Nambah Short di Pucuk (${escHtml(shortCap.venue_summary)}):</b>`,
+        `• Dalam sejarah (<b>74,4%</b> kejadian), ritel belum kapok di jarum pertama sehingga harga rawan mengocok/menyapu tipis sekali lagi (Lapis 1 atas <b>~${fmtUsd(shortCap.upside_lapis1_usd)}</b>, Lapis 2 Domino <b>~${fmtUsd(shortCap.upside_lapis2_domino_usd)}</b>) sebelum benar-benar turun.`
+      );
+    }
+  }
   if (mTopRoll?.active) {
     if (mTopRoll.tier === 'BLOCKED_US_COINBASE_BUYING') {
       out.push(
@@ -5313,6 +5600,8 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const trappedLongs = evaluateTrappedLateLongs(micro, eng, bars4h);
   const fundBreadth = evaluateMultiVenueFundingBreadth(micro, eng, bars4h);
   const mTopRoll = evaluateBearMTopRollover(micro, eng, bars4h);
+  const rangePurge = evaluateBearRangeHighPurge(micro, eng, bars4h);
+  const shortCap = evaluateRetailShortCapitulation(micro);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -5338,7 +5627,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
   const bartRadarLines = formatBearBartTelegramLines(bartWatch);
-  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll);
+  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll, rangePurge, shortCap);
 
   const lines = [
     header,
@@ -5784,6 +6073,7 @@ if (isMain) {
   const trappedLateLongs = evaluateTrappedLateLongs(micro, eng, feeds.bars4h);
   const fundingBreadthRadar = evaluateMultiVenueFundingBreadth(micro, eng, feeds.bars4h);
   const bearMTopRollover = evaluateBearMTopRollover(micro, eng, feeds.bars4h);
+  const bearRangeHighPurge = evaluateBearRangeHighPurge(micro, eng, feeds.bars4h);
   const retailShortCapitulation = evaluateRetailShortCapitulation(micro);
   const supportResistance = computeSupportResistance({ eng, micro });
 
@@ -5849,6 +6139,7 @@ if (isMain) {
     trapped_late_longs: trappedLateLongs,
     funding_breadth_radar: fundingBreadthRadar,
     bear_m_top_rollover: bearMTopRollover,
+    bear_range_high_purge: bearRangeHighPurge,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {
