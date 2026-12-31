@@ -38,6 +38,7 @@ import {
   summarizeMultiVenueFunding,
   evaluateMultiVenueFundingBreadth,
   evaluateBearMTopRollover,
+  evaluateRetailShortCapitulation,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -2666,3 +2667,70 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     state.engine = prevEngine;
   }
 });
+
+test('Pelajaran #16 Syarat #4: evaluateRetailShortCapitulation — Babak 1 masih nambah short vs Babak 2 short kapok multi-bursa', () => {
+  const baseTs = Date.parse('2026-12-30T00:00:00Z');
+  const bars = [];
+  for (let k = 0; k < 40; k++) {
+    const px = k < 28 ? 48250 : k < 34 ? 48250 + (k - 27) * 560 : 51300;
+    const hi = k === 33 ? 51692 : px + 80;
+    const lo = k === 35 ? 50672 : px - 80;
+    bars.push({ t: baseTs + k * 3600000, o: px, h: hi, l: lo, c: px, delta: k >= 36 ? -120 : 60 });
+  }
+  const mkSeries = (pre, bottom, tail3) => {
+    const arr = [];
+    for (let k = 0; k < 40; k++) {
+      let ls = pre;
+      if (k >= 29 && k <= 36) ls = pre - ((pre - bottom) * (k - 28)) / 8;
+      else if (k === 37) ls = tail3[0];
+      else if (k === 38) ls = tail3[1];
+      else if (k === 39) ls = tail3[2];
+      arr.push({ t: baseTs + k * 3600000, ls: +ls.toFixed(3) });
+    }
+    return arr;
+  };
+
+  // Case 1: Babak 1 (Dec 31 12:00 WIB live clone — retail still adding shorts across OKX & Gate)
+  const stillShort = evaluateRetailShortCapitulation({
+    live_spot_usd: 51285,
+    cb_prem_bps: -11.4,
+    bin_1h_bars: bars,
+    retail_ls_1h_histories: {
+      okx: mkSeries(1.92, 1.50, [1.50, 1.48, 1.47]),
+      gate: mkSeries(1.32, 1.02, [1.02, 1.01, 1.003]),
+    },
+  });
+  assert.equal(stillShort.stage, 'RETAIL_STILL_ADDING_SHORTS');
+  assert.equal(stillShort.capitulated, false);
+  assert.equal(stillShort.shorted_venue_count, 2);
+
+  // Case 2: 1-hour tiny wiggle (+2.4%) must NOT false-fire capitulation
+  const tinyWiggle = evaluateRetailShortCapitulation({
+    live_spot_usd: 51310,
+    cb_prem_bps: -10.8,
+    bin_1h_bars: bars,
+    retail_ls_1h_histories: {
+      okx: mkSeries(1.92, 1.47, [1.47, 1.48, 1.50]),
+      gate: mkSeries(1.32, 1.003, [1.003, 1.01, 1.025]),
+    },
+  });
+  assert.equal(tinyWiggle.stage, 'RETAIL_STILL_ADDING_SHORTS');
+  assert.equal(tinyWiggle.capitulated, false);
+
+  // Case 3: Babak 2 Confirmed — both OKX & Gate rebounded >= +6.5% over >= 2 consecutive rising hours
+  const kapok = evaluateRetailShortCapitulation({
+    live_spot_usd: 51420,
+    cb_prem_bps: -10.5,
+    bin_1h_bars: bars,
+    retail_ls_1h_histories: {
+      okx: mkSeries(1.92, 1.47, [1.51, 1.55, 1.60]),
+      gate: mkSeries(1.32, 1.003, [1.03, 1.06, 1.09]),
+    },
+  });
+  assert.equal(kapok.stage, 'RETAIL_SHORTS_CAPITULATED');
+  assert.equal(kapok.capitulated, true);
+  assert.equal(kapok.capitulated_venue_count, 2);
+  assert.equal(kapok.syarat5_spot_dump_ready, false, 'neck $50,672 not yet broken');
+  assert.ok(kapok.venue_summary.includes('OKX') && kapok.venue_summary.includes('Gate'));
+});
+

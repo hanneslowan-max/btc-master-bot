@@ -93,6 +93,7 @@ jobs:
             echo '{"live_spot_last_ts":0,"bart_abs_last_origin":"","hit_levels":{}}' > watch_daemon_state.json
           fi
           LIVE_LAST=$(jq -r '.live_spot_last_ts // 0' watch_daemon_state.json 2>/dev/null || echo "0")
+          KAPOK_LAST=$(jq -r '.short_kapok_last_ts // 0' watch_daemon_state.json 2>/dev/null || echo "0")
           BART_ORIGIN_SENT=$(jq -r '.bart_abs_last_origin // ""' watch_daemon_state.json 2>/dev/null || true)
 
           FORCE_FLAG=""
@@ -100,7 +101,7 @@ jobs:
             FORCE_FLAG="--force"
           fi
 
-          # 1) Full 24-Trigger 1H/8H/12H LTF Alert Engine (v1.22.0)
+          # 1) Full 24-Trigger 1H/8H/12H LTF Alert Engine (v1.25.0)
           OUT=$(timeout 180 node btc_ltf_alert.mjs ${FORCE_FLAG} --json --state-file=ltf_alert_state.json 2>/dev/null || echo "{}")
           # 2) Full 15m 7/7 Two-Way Scalp Engine (v1.1.0)
           SC_OUT=$(timeout 100 node btc_scalp_engine.mjs --json --state-file=scalp_alert_state.json 2>/dev/null || echo "{}")
@@ -121,15 +122,25 @@ jobs:
           BART_SCORE=$(jq -r '.bear_pump_bart_watch.absorption_score // 0' <<< "$OUT" 2>/dev/null || echo "0")
           BART_ORIG=$(jq -r '.bear_pump_bart_watch.origin_low_usd // ""' <<< "$OUT" 2>/dev/null || true)
           SRG_STAGE=$(jq -r '.short_reload_guard.stage // "NEUTRAL"' <<< "$OUT" 2>/dev/null || echo "NEUTRAL")
+          RSC_STAGE=$(jq -r '.retail_short_capitulation.stage // "NEUTRAL"' <<< "$OUT" 2>/dev/null || echo "NEUTRAL")
+          RSC_SUM=$(jq -r '.retail_short_capitulation.venue_summary // ""' <<< "$OUT" 2>/dev/null || true)
+          RSC_NECK=$(jq -r '.retail_short_capitulation.top_box_neck_usd // ""' <<< "$OUT" 2>/dev/null || true)
+          RSC_SD4=$(jq -r '.retail_short_capitulation.spot_delta_4h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          RSC_S5=$(jq -r '.retail_short_capitulation.syarat5_spot_dump_ready // false' <<< "$OUT" 2>/dev/null || echo "false")
+          RSC_UP1=$(jq -r '.retail_short_capitulation.upside_lapis1_usd // ""' <<< "$OUT" 2>/dev/null || true)
+          RSC_UP2=$(jq -r '.retail_short_capitulation.upside_lapis2_domino_usd // ""' <<< "$OUT" 2>/dev/null || true)
+          RSC_DN1A=$(jq -r '.retail_short_capitulation.downside_lapis1_fib050_usd // ""' <<< "$OUT" 2>/dev/null || true)
+          RSC_DN1B=$(jq -r '.retail_short_capitulation.downside_lapis1_fib0618_usd // ""' <<< "$OUT" 2>/dev/null || true)
+          RSC_DN2=$(jq -r '.retail_short_capitulation.downside_lapis2_crash_low_usd // ""' <<< "$OUT" 2>/dev/null || true)
           TLS_TRIG=$(jq -r '.trapped_late_shorts.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
           TLL_TRIG=$(jq -r '.trapped_late_longs.triggered // false' <<< "$OUT" 2>/dev/null || echo "false")
 
           SC_SHOULD=$(jq -r '.should_alert // false' <<< "$SC_OUT" 2>/dev/null || echo "false")
           SC_SIG=$(jq -r '.signal // ""' <<< "$SC_OUT" 2>/dev/null || true)
 
-          echo "$(date -u +%FT%TZ) [1-SHOT PULSE] px=${PX:-?} ltf=${LTF_SHOULD}(${LTF_CNT}) scalp=${SC_SHOULD}(${SC_SIG}) sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} tls=${TLS_TRIG} tll=${TLL_TRIG} sb_live=${SB_LIVE} bart=${BART_STAGE}(${BART_SCORE}/4)"
+          echo "$(date -u +%FT%TZ) [1-SHOT PULSE] px=${PX:-?} ltf=${LTF_SHOULD}(${LTF_CNT}) scalp=${SC_SHOULD}(${SC_SIG}) sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} rsc=${RSC_STAGE} tls=${TLS_TRIG} tll=${TLL_TRIG} sb_live=${SB_LIVE} bart=${BART_STAGE}(${BART_SCORE}/4)"
 
-          # A) Closed-1H LTF Alert Push (All 24 Triggers or Manual force_notify)
+          # A) Closed-1H LTF Alert Push (All 26 Triggers or Manual force_notify)
           if [ "$LTF_SHOULD" = "true" ]; then
             LTF_HTML=$(jq -r '.telegram_html // empty' <<< "$OUT" 2>/dev/null || true)
             [ -n "$LTF_HTML" ] && send "$LTF_HTML"
@@ -160,7 +171,24 @@ jobs:
           👉 <i>Artinya: Peluang bagus buat pantulan naik gelombang kedua dari lantai ini!</i>"
           fi
 
-          # E) Optional custom watch_levels checkpoints (24h cooldown per level)
+          # E) 1H Retail Short Capitulation at Rally Top ("Short Udah Kapok" — Pelajaran #16 Syarat #4, 6h cooldown)
+          if [ "$RSC_STAGE" = "RETAIL_SHORTS_CAPITULATED" ] && [ $((NOW - KAPOK_LAST)) -ge 21600 ]; then
+            jq --argjson ts "$NOW" '.short_kapok_last_ts = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
+            S5_TXT="⏳ <b>Syarat #5 (Guyuran Paus Spot &amp; Jebol Leher): BELUM</b> — Aliran Spot 4J masih <b>${RSC_SD4} BTC</b> &amp; lantai leher kotak pucuk <b>\$${RSC_NECK}</b> belum patah. <i>Jangan hajar Market-Short buta dulu di tengah konsolidasi (awas masih bisa ada 1 jarum uji atas Lapis 1 ~\$${RSC_UP1} / Lapis 2 Domino ~\$${RSC_UP2}); tunggu leher &lt; \$${RSC_NECK} jebol disertai guyuran Spot!</i>"
+            if [ "$RSC_S5" = "true" ]; then
+              S5_TXT="✅ <b>Syarat #5 (Guyuran Paus Spot &amp; Jebol Leher): SUDAH AKTIF!</b> — Paus Spot 4J sudah guyur <b>${RSC_SD4} BTC</b>, Coinbase diskon <b>${CB_LIVE} bps</b>, &amp; leher <b>\$${RSC_NECK}</b> jebol!"
+            fi
+            send "🔔🚨 <b>KABAR PENTING: RITEL SHORTER SUDAH MULAI KAPOK DI PUCUK!</b>
+          Harga sekarang: <b>\$${PX:-?}</b> ($(wib "$NOW") WIB)
+          • <b>Bukti 1H Retail L/S Berbalik Naik:</b> ${RSC_SUM}
+          • Artinya: Ritel yang tadinya ngotot nambah Short sekarang mulai menyerah (tutup Short / balik Long = <b>Syarat #4 Pelajaran #16 terpenuhi</b>).
+          • ${S5_TXT}
+          🎯 <b>Peta Target Turun 2-Lapis (Saat Leher Patah):</b>
+          1️⃣ <b>Lapis 1 (Kolam Long Utama 75%–86%):</b> <b>\$${RSC_DN1A} – \$${RSC_DN1B}</b> <i>(wajib kunci mayoritas profit di sini)</i>
+          2️⃣ <b>Lapis 2 (Efek Domino Jebol Dasar Lama 25%–44%):</b> <b>~ \$${RSC_DN2}</b> <i>(jika sampai Lapis 1 nanti Coinbase masih &lt;= -10 bps &amp; Spot terus mengguyur)</i>"
+          fi
+
+          # F) Optional custom watch_levels checkpoints (24h cooldown per level)
           IFS=',' read -r -a LV <<< "${WATCH_LEVELS:-}"
           if [ -n "$PX" ] && [ "${#LV[@]}" -gt 0 ]; then
             for raw_l in "${LV[@]}"; do
@@ -185,10 +213,10 @@ jobs:
 
           # Step summary for easy inspection in GitHub Actions UI
           {
-            echo "## BTC Unified 1-Shot Pulse (LTF v$(jq -r '.version // "1.22.0"' <<< "$OUT"))"
+            echo "## BTC Unified 1-Shot Pulse (LTF v$(jq -r '.version // "1.25.0"' <<< "$OUT"))"
             echo "- **Live / Closed 1H:** \$$PX / \$$(jq -r '.closed_1h_usd // "?"' <<< "$OUT")"
             echo "- **1H Alerts:** ${LTF_CNT} (\`should_alert=${LTF_SHOULD}\`) | **15m Scalp:** \`${SC_SIG}\` (\`should_alert=${SC_SHOULD}\`)"
-            echo "- **Micro:** SpotΔ Live \`${SD_LIVE} BTC\` (1H \`${SD_CLOSE} BTC\`) | CB Prem \`${CB_LIVE} bps\` | Short-Reload \`${SRG_STAGE}\`"
+            echo "- **Micro:** SpotΔ Live \`${SD_LIVE} BTC\` (1H \`${SD_CLOSE} BTC\`) | CB Prem \`${CB_LIVE} bps\` | Short-Reload \`${SRG_STAGE}\` | Short-Kapok \`${RSC_STAGE}\` (${RSC_SUM})"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save unified anti-duplicate state

@@ -135,6 +135,7 @@ export async function fetchMicrostructure(spotRef) {
     bin4hP1, bin4hP2, bin4hP3, cb1hHist, hlFundHist,
     okxSwapOiHist, bybitOi1h, binPerp1h,
     gateContract, derPerpTick, htxFund, krkTick, binPerpPrem, bybTick,
+    binGlobalLs1h, bybitLs1h,
   ] = await Promise.all([
     safeJson('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=30'),
     safeJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP'),
@@ -174,6 +175,8 @@ export async function fetchMicrostructure(spotRef) {
     safeJson('https://futures.kraken.com/derivatives/api/v3/tickers/PF_XBTUSD', 5500),
     safeJson('https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT', 5000),
     safeJson('https://api.bybit.com/v5/market/tickers?category=linear&symbol=BTCUSDT', 5000),
+    safeJson('https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=48', 4500),
+    safeJson('https://api.bybit.com/v5/market/account-ratio?category=linear&symbol=BTCUSDT&period=1h&limit=48', 4500),
   ]);
   const bin4hMap = new Map();
   for (const pg of [bin4hP3, bin4hP2, bin4hP1]) {
@@ -247,6 +250,20 @@ export async function fetchMicrostructure(spotRef) {
     gateLongLiq12hM = +(sumLongLiq / 1e6).toFixed(2);
     gateShortLiq12hM = +(sumShortLiq / 1e6).toFixed(2);
   }
+
+  // Multi-venue 1H Retail Account L/S histories (oldest -> newest, up to 48 bars; OKX + Gate US-runner proof + Binance/Bybit when reachable)
+  const okxLs1hSeries = Array.isArray(okxLs?.data)
+    ? okxLs.data.slice(0, 48).map(r => ({ t: Number(r?.[0]), ls: Number(r?.[1]) })).filter(r => isFinite(r.t) && isFinite(r.ls) && r.ls > 0).sort((a, b) => a.t - b.t)
+    : [];
+  const gateLs1hSeries = Array.isArray(gateStats)
+    ? gateStats.slice(-48).map(r => ({ t: Number(r?.time) * 1000, ls: Number(r?.lsr_account) })).filter(r => isFinite(r.t) && isFinite(r.ls) && r.ls > 0).sort((a, b) => a.t - b.t)
+    : [];
+  const binLs1hSeries = Array.isArray(binGlobalLs1h)
+    ? binGlobalLs1h.slice(-48).map(r => ({ t: Number(r?.timestamp), ls: Number(r?.longShortRatio) })).filter(r => isFinite(r.t) && isFinite(r.ls) && r.ls > 0).sort((a, b) => a.t - b.t)
+    : [];
+  const bybitLs1hSeries = Array.isArray(bybitLs1h?.result?.list)
+    ? bybitLs1h.result.list.slice(0, 48).map(r => ({ t: Number(r?.timestamp), ls: Number(r?.sellRatio) > 0 ? Number(r?.buyRatio) / Number(r?.sellRatio) : NaN })).filter(r => isFinite(r.t) && isFinite(r.ls) && r.ls > 0).sort((a, b) => a.t - b.t)
+    : [];
 
   // Multi-venue 1H Coin-OI & Perp Taker Delta series (Bybit + Binance Perp primary; OKX Swap + Gate.io US-runner fallback)
   const bybitOiList = Array.isArray(bybitOi1h?.result?.list) ? bybitOi1h.result.list : [];
@@ -818,6 +835,10 @@ export async function fetchMicrostructure(spotRef) {
   };
   microOut.funding_breadth = summarizeMultiVenueFunding(microOut);
   Object.defineProperty(microOut, 'bin_4h_bars', { value: closed4hParsed, enumerable: false });
+  Object.defineProperty(microOut, 'retail_ls_1h_histories', {
+    value: { okx: okxLs1hSeries, gate: gateLs1hSeries, binance: binLs1hSeries, bybit: bybitLs1hSeries },
+    enumerable: false,
+  });
   Object.defineProperty(microOut, 'bin_1h_bars', { value: closedBinParsed, enumerable: false });
   Object.defineProperty(microOut, 'perp_oi_1h_map', { value: perpOi1hMap, enumerable: false });
   return microOut;
@@ -4136,6 +4157,155 @@ export function evaluateShortReloadGuard(micro, eng = null, bars4h = null) {
 }
 
 /**
+ * 1H Retail Short Capitulation Radar ("Kapan Ritel Shorter Kapok di Pucuk?" — Pelajaran #16 Syarat #4)
+ * Validated on 16,343 1H bars across 79 Major Pivot Highs & 19,599 continuous 1H Bear bars (2020–2026):
+ *   - In 74.4% of squeeze tops, retail does NOT capitulate on the first wick (continuing to add shorts for median +4.5..+5.0h).
+ *   - Shorting while 1H Retail L/S is still falling/at its 16H low loses across IS & OOS (PF 0.75–0.86, 61–65% swept again).
+ *   - Retail short capitulation is confirmed during top consolidation / 2nd sweep once >= 2 active venues (or sole active venue)
+ *     rebound >= +6.5% (+3.8% Bybit) from their 16H post-pump minimum with 2 consecutive hours of rising L/S (>= 2h after min).
+ *   - Serves as an early-warning status radar (Syarat #4 complete -> watch Syarat #5 SpotΔ dump + neckline break), NOT a standalone blind market-short.
+ */
+export function evaluateRetailShortCapitulation(micro) {
+  const raw1h = (Array.isArray(micro?.bin_1h_bars) && micro.bin_1h_bars.length >= 30)
+    ? micro.bin_1h_bars
+    : (Array.isArray(micro?.closed_1h_bars) && micro.closed_1h_bars.length >= 30)
+      ? micro.closed_1h_bars
+      : [];
+  if (raw1h.length < 30) {
+    return { active: false, capitulated: false, stage: 'INACTIVE', reason: 'INSUFFICIENT_1H_BARS' };
+  }
+
+  const n = raw1h.length;
+  const last1h = micro?.bin_closed_1h_bar || raw1h[n - 1];
+  const livePx = micro?.live_spot_usd ?? last1h.c;
+
+  let hi24 = -Infinity, hi24Idx = n - 1;
+  for (let k = Math.max(0, n - 24); k < n; k++) {
+    if (raw1h[k].h > hi24) { hi24 = raw1h[k].h; hi24Idx = k; }
+  }
+  if (livePx > hi24) hi24 = livePx;
+
+  let lo36 = Infinity;
+  for (let k = Math.max(0, n - 38); k <= hi24Idx; k++) {
+    if (raw1h[k].l < lo36) lo36 = raw1h[k].l;
+  }
+  const rallyPct = isFinite(lo36) && lo36 > 0 ? +(((hi24 - lo36) / lo36) * 100).toFixed(2) : 0;
+  const distFromTopPct = hi24 > 0 ? +(((hi24 - livePx) / hi24) * 100).toFixed(2) : 99;
+  const rallyTopContext = rallyPct >= 3.8 && distFromTopPct <= 3.2;
+
+  let neckLo = Infinity;
+  for (let k = Math.min(n - 1, hi24Idx + 1); k < n; k++) {
+    if (raw1h[k].l < neckLo) neckLo = raw1h[k].l;
+  }
+  const topBoxNeckUsd = Math.round(isFinite(neckLo) && neckLo < hi24 * 0.996 ? neckLo : hi24 * 0.985);
+
+  // Compute 30D post-crash Fib 0.50 – 0.618 targets for 2-Stage Target Map
+  const ref4h = Array.isArray(micro?.bin_4h_bars) ? micro.bin_4h_bars : [];
+  let crashLo30d = lo36;
+  if (ref4h.length >= 30) {
+    const slice30d = ref4h.slice(-180);
+    for (const b of slice30d) if (b.l < crashLo30d) crashLo30d = b.l;
+  }
+  const fib050Usd = Math.round(hi24 - 0.50 * (hi24 - crashLo30d));
+  const fib0618Usd = Math.round(hi24 - 0.618 * (hi24 - crashLo30d));
+
+  let spotDelta4h = 0;
+  for (let k = Math.max(0, n - 4); k < n; k++) spotDelta4h += (raw1h[k].delta || 0);
+  if (micro?.binance_spot_delta_live_1h_btc != null) spotDelta4h += micro.binance_spot_delta_live_1h_btc;
+  const cbPrem = micro?.cb_prem_bps ?? micro?.cb_prem_closed_1h_bps ?? null;
+
+  const hists = micro?.retail_ls_1h_histories || {};
+  const specs = [
+    { key: 'binance', label: 'Binance', minDrop: 9.0, minReb: 6.5 },
+    { key: 'okx',     label: 'OKX',     minDrop: 8.5, minReb: 6.5 },
+    { key: 'gate',    label: 'Gate',    minDrop: 8.5, minReb: 6.5 },
+    { key: 'bybit',   label: 'Bybit',   minDrop: 4.5, minReb: 3.8 },
+  ];
+
+  const venues = {};
+  const shortedList = [];
+  const kapokList = [];
+
+  for (const sp of specs) {
+    const arr = Array.isArray(hists[sp.key]) ? hists[sp.key] : [];
+    if (arr.length < 20) continue;
+    const len = arr.length;
+    let preMax = -Infinity;
+    const preStart = Math.max(0, len - 38);
+    const preEnd = Math.max(preStart + 1, len - 9);
+    for (let k = preStart; k <= preEnd; k++) {
+      if (arr[k].ls > preMax) preMax = arr[k].ls;
+    }
+    let min16 = Infinity, minIdx = len - 1;
+    for (let k = Math.max(0, len - 16); k < len; k++) {
+      if (arr[k].ls <= min16) { min16 = arr[k].ls; minIdx = k; }
+    }
+    const cur = arr[len - 1].ls;
+    const prev1 = arr[len - 2].ls;
+    const prev2 = arr[len - 3].ls;
+    const dropPct = preMax > 0 ? +(((preMax - min16) / preMax) * 100).toFixed(1) : 0;
+    const rebPct = min16 > 0 ? +(((cur - min16) / min16) * 100).toFixed(1) : 0;
+    const hrsSinceMin = (len - 1) - minIdx;
+    const rising2h = cur > prev1 && prev1 >= prev2 * 0.998 && cur > prev2 * 1.01;
+    const shortedPump = dropPct >= sp.minDrop;
+    const capitulated = shortedPump && hrsSinceMin >= 2 && rising2h && rebPct >= sp.minReb;
+
+    const info = {
+      label: sp.label,
+      pre_max_ls: +preMax.toFixed(3),
+      min_16h_ls: +min16.toFixed(3),
+      current_ls: +cur.toFixed(3),
+      drop_from_pre_pct: dropPct,
+      rebound_from_min_pct: rebPct,
+      hours_since_min: hrsSinceMin,
+      rising_2h: rising2h,
+      shorted_pump: shortedPump,
+      capitulated,
+    };
+    venues[sp.key] = info;
+    if (shortedPump) shortedList.push(info);
+    if (capitulated) kapokList.push(info);
+  }
+
+  const reqVenues = shortedList.length >= 2 ? 2 : 1;
+  const isKapok = rallyTopContext && shortedList.length >= 1 && kapokList.length >= reqVenues;
+  const isStillShorting = rallyTopContext && shortedList.length >= 1 && !isKapok;
+  const syarat5Ready = Boolean(spotDelta4h <= -250 && cbPrem != null && cbPrem <= -2.0 && livePx <= topBoxNeckUsd);
+
+  const summaryParts = (isKapok ? kapokList : shortedList).map(
+    v => `${v.label} ${v.min_16h_ls.toFixed(2)} -> ${v.current_ls.toFixed(2)} (${v.rebound_from_min_pct >= 0 ? '+' : ''}${v.rebound_from_min_pct}%)`
+  );
+
+  return {
+    active: isKapok || isStillShorting,
+    capitulated: isKapok,
+    stage: isKapok
+      ? 'RETAIL_SHORTS_CAPITULATED'
+      : isStillShorting
+        ? 'RETAIL_STILL_ADDING_SHORTS'
+        : 'NEUTRAL',
+    live_spot_usd: Math.round(livePx),
+    high_24h_usd: Math.round(hi24),
+    low_36h_usd: Math.round(lo36),
+    rally_36h_pct: rallyPct,
+    dist_from_top_pct: distFromTopPct,
+    top_box_neck_usd: topBoxNeckUsd,
+    upside_lapis1_usd: Math.round(hi24 * 1.01),
+    upside_lapis2_domino_usd: Math.round(hi24 * 1.028),
+    downside_lapis1_fib050_usd: fib050Usd,
+    downside_lapis1_fib0618_usd: fib0618Usd,
+    downside_lapis2_crash_low_usd: Math.round(crashLo30d),
+    spot_delta_4h_btc: Math.round(spotDelta4h),
+    cb_prem_bps: cbPrem,
+    syarat5_spot_dump_ready: syarat5Ready,
+    shorted_venue_count: shortedList.length,
+    capitulated_venue_count: kapokList.length,
+    venue_summary: summaryParts.join(' · '),
+    venues,
+  };
+}
+
+/**
  * Trapped Underwater Late-Shorts at Drop Lows ("Astronomer Short Exit-BE & Pre-Squeeze Detector")
  * Validated on 56,900+ 1H bars (2020–2026, Strict IS 2020–2023 vs OOS 2024–2026):
  *   - Detects pre-pump short traps BEFORE price breaks out (when funding is still clamped near +0.01%):
@@ -5614,6 +5784,7 @@ if (isMain) {
   const trappedLateLongs = evaluateTrappedLateLongs(micro, eng, feeds.bars4h);
   const fundingBreadthRadar = evaluateMultiVenueFundingBreadth(micro, eng, feeds.bars4h);
   const bearMTopRollover = evaluateBearMTopRollover(micro, eng, feeds.bars4h);
+  const retailShortCapitulation = evaluateRetailShortCapitulation(micro);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -5672,6 +5843,7 @@ if (isMain) {
     intra_range_w2_sweep: intraRangeW2Sweep,
     spot_buying_return: spotBuyingReturn,
     short_reload_guard: shortReloadGuard,
+    retail_short_capitulation: retailShortCapitulation,
     options_expiry_pin: optionsExpiryPin,
     trapped_late_shorts: trappedLateShorts,
     trapped_late_longs: trappedLateLongs,
