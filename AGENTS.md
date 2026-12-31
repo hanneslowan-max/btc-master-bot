@@ -16,8 +16,11 @@ Aturan di bawah ini bersifat **mutlak dan selalu aktif** di setiap sesi percakap
   5. **Wajib Uji Filter Mikrostruktur/Orderflow (`Coinbase Premium` & `Spot Taker Delta`):** Jangan pernah menyetujui pola grafik murni tanpa menguji perbedaan hasil saat institusi AS beli vs jual.
 - Jika suatu ide/aturan luar (termasuk klaim analis X/CT) **belum di-backtest kausal** atau **gagal lolos ke-5 syarat di atas**, **jangan pernah direkomendasikan** sebagai aturan pakai kepada user — langsung laporkan angka kegagalannya secara jujur.
 
-## 2. Gaya Komunikasi & Notifikasi: Bahasa Simpel Bebas Jargon (ELI15)
+## 2. Gaya Komunikasi & Notifikasi: Bahasa Simpel Bebas Jargon (ELI15) & Peta Target 2-Lapis
 - Gunakan Bahasa Indonesia sehari-hari yang langsung mudah dipahami remaja 15 tahun (tanpa istilah teknis rumit yang tidak dijelaskan), namun **wajib mempertahankan 100% angka presisi** (`$` harga, `%` peluang, *Stop-Loss*, *Take-Profit*, dan jam `WIB`).
+- **Wajib Peta Target 2-Lapis (*Bensin Saat Ini* vs *Efek Domino Reloading*):** Setiap kali menjawab potensi batas kenaikan (*squeeze/pantulan*) atau penurunan (*flush*), dilarang hanya menyebut 1 angka atap/lantai utama; **wajib selalu menyajikan 2 Lapis Target sekaligus sejak awal** beserta `%` peluang historis & syarat pemicunya:
+  1. **Lapis 1 — Batas Bensin Saat Ini (`~70%–75%` kasus berhenti di sini):** Sejauh mana harga sanggup bergerak berdasarkan `OI`/likuidasi yang sudah ada saat itu (misal tertahan di garis `4H Supertrend`).
+  2. **Lapis 2 — Batas Efek Domino / *Reloading* (`~20%–25%` skenario ekor):** Angka pasti di lapis berikutnya (misal sapuan `Peak 1` / atap `15–21 hari` + *overshoot* `~1,0%` ke tembok jual Spot berikutnya) **ANDAI** di tengah jalan ritel terpancing menambah *Short*/*Long* baru (`Retail L/S` bergeser melawan arah + `OI` bengkak di buku tipis).
 
 ## 3. Paritas `100%` SHA-256 & Verifikasi Unit Test Lintas Kedua Repo
 - File bersama (`btc_master_engine.mjs`, `btc_ltf_alert.mjs`, `btc_ltf_engine.mjs`, `btc_scalp_engine.mjs`, `lib/quant_core.mjs`, `docs/ENGINE_LESSONS_PLAYBOOK.md`, `AGENTS.md`, dan `CLAUDE.md`) wajib identik *byte-for-byte* (`sha256sum`) di `hanneslowan-max/btc-master-bot` dan `hanneslowan-max/btc-analysis`.
