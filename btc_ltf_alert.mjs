@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.26.0 (Simplified ELI15 Telegram Copy + 27-Trigger Multi-Venue Orderflow Suite)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.27.0 (Simplified ELI15 Telegram Copy + 28-Trigger Multi-Venue Orderflow Suite)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.26.0';
+export const LTF_ALERT_VERSION = '1.27.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -1644,6 +1644,22 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
     }
   }
 
+  // 28. 4H Failed Support / 4H-ST Breakdown Reclaim Bear-Trap Squeeze (Pelajaran #17: Sub-200D ALL WR 77.8%, PF 4.45; IS WR 88.9%, PF 9.95; OOS WR 66.7%, PF 2.60; Stay-Short PF 0.15 / Bear 0.00)
+  const failedBrk = evaluateFailedBreakdownSqueeze(micro, eng, bars4h);
+  if (failedBrk.triggered) {
+    const lastFbMs = state.last_fired_ms?.BEAR_TRAP_FAILED_BREAKDOWN_SQUEEZE ?? 0;
+    if (nowMs - lastFbMs >= 24 * 3600000) {
+      pushAlert(
+        'BEAR_TRAP_FAILED_BREAKDOWN_SQUEEZE',
+        'CRITICAL',
+        failedBrk.chain_sweep_high_prob
+          ? `🚨🪤 JEBAKAN BREAKDOWN 4H GAGAL (BEAR-TRAP) + SERAPAN SPOT! (WR 77,8% · PF 4,45 · 87,5% Lanjut Sapu Atap ${fmtUsd(failedBrk.lapis2_range_high_25d_usd)}!)`
+          : `🚨🪤 JEBAKAN BREAKDOWN 4H GAGAL (BEAR-TRAP) + SERAPAN SPOT! (WR 77,8% · PF 4,45 · Tutup Semua Short!)`,
+        `Lantai ${fmtUsd(failedBrk.broken_support_usd)} sempat dijebol tipis ke ${fmtUsd(failedBrk.trap_low_usd)} tapi GAGAL jatuh & direbut naik 4H di ${fmtUsd(failedBrk.entry_close_4h_usd)} (SpotΔ 4J +${failedBrk.spot_delta_4h_btc} BTC, walau CB AS ${fmtSigned(failedBrk.cb_prem_bps, ' bps', 1)}) • Stay-Short hancur (PF 0,15 / Bear WR 0%)! • SL ${fmtUsd(failedBrk.stop_loss_usd)} • Lapis 1 (Pucuk 7H): ${fmtUsd(failedBrk.lapis1_peak1_usd)} • Lapis 2 Domino (Atap 25H${failedBrk.chain_sweep_high_prob ? ' · 87,5% Chain-Sweep' : ''}): ${fmtUsd(failedBrk.lapis2_range_high_25d_usd)}–${fmtUsd(failedBrk.lapis2_overshoot_usd)}`
+      );
+    }
+  }
+
   return alerts;
 }
 
@@ -3002,6 +3018,9 @@ function summarizeEventsPlain(alerts, top = null) {
   if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
     sentences.push('Mayoritas bursa sekarang terlalu ramai taruhan turun (Short), tapi investor besar Amerika justru berbalik belanja tunai — siap-siap pantulan kejutan ke atas!');
   }
+  if (keys.has('BEAR_TRAP_FAILED_BREAKDOWN_SQUEEZE')) {
+    sentences.push('Jebakan jebol lantai 4 jam baru saja GAGAL (Bear-Trap) karena langsung ditadah pembeli Spot dan direbut naik lagi — dalam sejarah (77,8% menang, PF 4,45; menahan Short hancur PF 0,15), harga berbalik menyapu pucuk 7 hari hingga atap range multi-minggu meskipun Coinbase AS masih diskon.');
+  }
   if (keys.has('BEAR_M_TOP_US_DIV_BREAKDOWN')) {
     sentences.push('Pola puncak ganda (huruf M) di musim turun baru saja jebol ke bawah disertai aksi jual tunai dan investor Amerika yang masih buang barang — dalam sejarah, 78,6% kejadian lanjut turun minimal -4% dulu.');
   }
@@ -3153,6 +3172,8 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     badge = isHtfTop ? '🟡 AWAS HARGA MULAI DI PUCUK TINGGI' : '⚠️ AWAS MENTOK ATAP PANTULAN';
   } else if (keys.has('PUMP_SIGNAL_CONFIRMED')) {
     badge = '🚀 DORONGAN NAIK KUAT BTC';
+  } else if (keys.has('BEAR_TRAP_FAILED_BREAKDOWN_SQUEEZE')) {
+    badge = '🚨🪤 BREAKDOWN 4H GAGAL (BEAR-TRAP) — TUTUP SHORT, SAPU ATAS!';
   } else if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
     badge = '🚨🔥 SHORT KEPENUHAN + AMERIKA BELI — TUTUP SHORT!';
   } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
@@ -3267,7 +3288,9 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
 
   // 4. Kesimpulan Harus Ngapain Sekarang (jelas, tegas, ramah anak 15 tahun)
   let action = '';
-  if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
+  if (keys.has('BEAR_TRAP_FAILED_BREAKDOWN_SQUEEZE')) {
+    action = `<b>WAJIB TUTUP SEMUA POSISI SHORT BAWAH SEKARANG!</b> Penembusan lantai 4 jam terbukti gagal (Bear-Trap) dan sudah direbut naik oleh pembeli Spot (menahan Short di kondisi ini hancur: PF 0,15 / Bear WR 0%). Jangan tertipu diskon Coinbase AS — shorters yang terjebak di lantai bakal memicu roket sapu naik ke <b>Lapis 1 (pucuk 7 hari, WR 77,8% · PF 4,45)</b> hingga <b>Lapis 2 Domino (atap range 25 hari, 87,5% lanjut tersapu bila jaraknya rapat ≤ +2,5%)</b>!`;
+  } else if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
     action = `<b>Kalau pegang posisi turun (Short), segera tutup/amankan untung sekarang!</b> Mayoritas bursa sudah kepenuhan orang pasang Short dan Amerika barusan masuk beli — peluang harga memantul naik sangat kuat.`;
   } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
     action = `<b>Kalau kamu punya Short dari harga bawah, WAJIB geser batas rugi (Stop-Loss) ke harga modal/impas sekarang &amp; cabut antrean Short yang terlalu dekat!</b> Banyak shorters telat yang terjebak di bawah dan ` + `9 dari 10 kejadian seperti ini disapu naik dulu oleh bandar.`;
@@ -3720,24 +3743,71 @@ export function evaluateIntraRangeW2Sweep(micro, _eng = null, _bars4h = null) {
   if (!isFinite(lSub) || lSub <= lMajor * 1.015) {
     return { active: false, triggered: false, reason: 'SUB_LOW_NOT_HIGHER_LOW' };
   }
+
+  const spotDelta1h = b.delta ?? micro?.binance_spot_delta_1h_btc ?? null;
+  const perpEntry = micro?.perp_oi_1h_map instanceof Map ? micro.perp_oi_1h_map.get(b.t) : null;
+  const perpDelta1h = perpEntry?.perp_delta_btc ?? b.perpDelta ?? micro?.bin_perp_delta_1h_btc ?? null;
+
+  let priorBroken12 = false;
   for (let k = i - 11; k < i; k++) {
-    if (bars1h[k].c < lSub) {
-      return { active: false, triggered: false, reason: 'SUB_LOW_ALREADY_BROKEN_CLOSE' };
+    if (bars1h[k].c < lSub) { priorBroken12 = true; break; }
+  }
+
+  // 3A) Classic Stop-Hunt Sweep below L_sub (0.10%..1.80%) & 1H Close Reclaim above L_sub
+  let matchedPath = null;
+  let refSubLow = lSub;
+  let sweepLow = b.l;
+  let sweepPct = +(((lSub - b.l) / lSub) * 100).toFixed(2);
+  if (!priorBroken12 && sweepPct >= 0.10 && sweepPct <= 1.80 && b.c > lSub) {
+    matchedPath = 'CLASSIC_SUB_LOW_SWEEP';
+  }
+
+  // 3B) Protected Double-Bottom / Perp-Sell Spot-Absorbed Spring (2019–2026 IS PF 2.05 / OOS PF 1.90, CB<=-2bps PF 3.83):
+  //     Price sweeps a 6–24h recent sub-low sitting 0%..+0.60% above the 4-day sub-low (`lSub`) while defending >= 0.996x `lSub`
+  //     (stopping $15–$50 shy of the prior wick, e.g. Dec 30 04:00 $47,703 above Dec 28 $47,676), closes back > recentSub,
+  //     AND active 1H Spot buying (>= +50 BTC) absorbs heavy aggressive Perp market-selling (<= -400 BTC)!
+  if (!matchedPath && i >= 25 && perpDelta1h != null && spotDelta1h != null) {
+    let recentSub = Infinity;
+    for (let k = i - 24; k <= i - 6; k++) {
+      if (bars1h[k].l < recentSub) recentSub = bars1h[k].l;
+    }
+    let brokenRecent = false;
+    for (let k = i - 5; k < i; k++) {
+      if (bars1h[k].c < recentSub) { brokenRecent = true; break; }
+    }
+    const recSwPct = +(((recentSub - b.l) / recentSub) * 100).toFixed(2);
+    if (
+      !brokenRecent &&
+      isFinite(recentSub) &&
+      recentSub >= lSub &&
+      recentSub <= lSub * 1.006 &&
+      recSwPct >= 0.04 &&
+      recSwPct <= 1.20 &&
+      b.l >= lSub * 0.996 &&
+      b.c > recentSub &&
+      spotDelta1h >= 50 &&
+      perpDelta1h <= -400
+    ) {
+      matchedPath = 'DOUBLE_BOTTOM_PERP_SPOT_SPRING';
+      refSubLow = recentSub;
+      sweepLow = Math.min(b.l, lSub);
+      sweepPct = recSwPct;
     }
   }
 
-  // 3) Stop-Hunt Sweep below L_sub (0.10%..1.80%) & 1H Close Reclaim above L_sub
-  const sweepPct = +(((lSub - b.l) / lSub) * 100).toFixed(2);
-  if (sweepPct < 0.10 || sweepPct > 1.80 || b.c <= lSub) {
-    return { active: false, triggered: false, reason: 'NO_SUB_LOW_SWEEP_RECLAIM' };
+  if (!matchedPath) {
+    return {
+      active: false,
+      triggered: false,
+      reason: priorBroken12 ? 'SUB_LOW_ALREADY_BROKEN_CLOSE' : 'NO_SUB_LOW_SWEEP_RECLAIM',
+    };
   }
 
   // 4) Orderflow Gates: Cool/Negative Funding (<= +0.005%) + Positive 1H Spot Buyer Absorption (Delta > 0)
   const fundVals = [micro?.okx_funding_8h_pct, micro?.hl_funding_8h_pct, micro?.bitget_funding_8h_pct]
     .filter(v => v != null && isFinite(v));
   const fund8h = fundVals.length ? +(fundVals.reduce((s, v) => s + v, 0) / fundVals.length).toFixed(5) : null;
-  const spotDelta1h = b.delta ?? micro?.binance_spot_delta_1h_btc ?? null;
-  const riskPct = +Math.max(0.90, ((b.c - b.l * 0.998) / b.c) * 100).toFixed(2);
+  const riskPct = +Math.max(0.90, ((b.c - sweepLow * 0.998) / b.c) * 100).toFixed(2);
 
   const fundOk = fund8h != null && fund8h <= 0.005;
   const deltaOk = spotDelta1h != null && spotDelta1h > 0;
@@ -3749,7 +3819,7 @@ export function evaluateIntraRangeW2Sweep(micro, _eng = null, _bars4h = null) {
       triggered: false,
       reason: !deltaOk ? 'NO_SPOT_BUYER_ABSORPTION' : !fundOk ? 'FUNDING_TOO_HOT' : 'RISK_TOO_WIDE',
       major_floor_usd: Math.round(lMajor),
-      sub_low_usd: Math.round(lSub),
+      sub_low_usd: Math.round(refSubLow),
       sweep_depth_pct: sweepPct,
       spot_delta_1h_btc: spotDelta1h,
       funding_8h_pct: fund8h,
@@ -3762,10 +3832,11 @@ export function evaluateIntraRangeW2Sweep(micro, _eng = null, _bars4h = null) {
   return {
     active: true,
     triggered: true,
+    path: matchedPath,
     bar_close_utc: new Date(b.t + 3600000).toISOString(),
     major_floor_usd: Math.round(lMajor),
     bounce_from_major_pct: bounceFromMajorPct,
-    sub_low_usd: Math.round(lSub),
+    sub_low_usd: Math.round(refSubLow),
     sweep_low_usd: Math.round(b.l),
     sweep_depth_pct: sweepPct,
     entry_usd: Math.round(b.c),
@@ -3775,6 +3846,7 @@ export function evaluateIntraRangeW2Sweep(micro, _eng = null, _bars4h = null) {
     target_rr: 2.0,
     max_hold_hours: 48,
     spot_delta_1h_btc: spotDelta1h,
+    perp_delta_1h_btc: perpDelta1h != null ? Math.round(perpDelta1h) : null,
     funding_8h_pct: fund8h,
   };
 }
@@ -5095,27 +5167,37 @@ export function evaluateBearMTopRollover(micro, eng = null, bars4h = null) {
     : null;
   const nearSt4Shelf = st4DirNow === 'UP' && distToSt4Pct != null && distToSt4Pct <= 1.8;
 
-  const tier = usCoinbaseBuyingBlocked
-    ? 'BLOCKED_US_COINBASE_BUYING'
-    : st4DirNow === 'DOWN'
-      ? 'CONFIRMED_CASCADE_4H_ST_BROKEN'
-      : nearSt4Shelf
-        ? 'AT_4H_ST_BIFURCATION_NO_LATE_SHORT'
-        : triggered
-          ? 'CONFIRMED_M_TOP_BREAKDOWN'
-          : 'ACTIVE_M_TOP_TESTING_4H_ST';
+  const fbSq = evaluateFailedBreakdownSqueeze(micro, eng, cand4h);
+  const bearTrapInvalidated = Boolean(
+    fbSq?.active &&
+    (fbSq.triggered || fbSq.tier === 'CONFIRMED_BEAR_TRAP_SQUEEZE' || fbSq.tier === 'CONFIRMED_BEAR_TRAP_CHAIN_SWEEP' || fbSq.tier === 'ACTIVE_BEAR_TRAP_SQUEEZE_IN_PLAY')
+  );
 
-  const shortAction = usCoinbaseBuyingBlocked
-    ? 'DO_NOT_SHORT_US_SPOT_BUYING'
-    : nearSt4Shelf
-      ? 'TAKE_PARTIAL_PROFIT_NO_NEW_LATE_SHORT_AT_4H_ST'
+  const tier = bearTrapInvalidated
+    ? 'INVALIDATED_BY_BEAR_TRAP_RECLAIM'
+    : usCoinbaseBuyingBlocked
+      ? 'BLOCKED_US_COINBASE_BUYING'
       : st4DirNow === 'DOWN'
-        ? 'HOLD_SHORT_WITH_SL_ABOVE_PEAK1_CASCADE_ACTIVE'
-        : 'SHORT_VALID_ONLY_WITH_SL_ABOVE_PEAK1_NO_BOTTOM_FOMO';
+        ? 'CONFIRMED_CASCADE_4H_ST_BROKEN'
+        : nearSt4Shelf
+          ? 'AT_4H_ST_BIFURCATION_NO_LATE_SHORT'
+          : triggered
+            ? 'CONFIRMED_M_TOP_BREAKDOWN'
+            : 'ACTIVE_M_TOP_TESTING_4H_ST';
+
+  const shortAction = bearTrapInvalidated
+    ? 'EXIT_SHORT_FAILED_BREAKDOWN_BEAR_TRAP'
+    : usCoinbaseBuyingBlocked
+      ? 'DO_NOT_SHORT_US_SPOT_BUYING'
+      : nearSt4Shelf
+        ? 'TAKE_PARTIAL_PROFIT_NO_NEW_LATE_SHORT_AT_4H_ST'
+        : st4DirNow === 'DOWN'
+          ? 'HOLD_SHORT_WITH_SL_ABOVE_PEAK1_CASCADE_ACTIVE'
+          : 'SHORT_VALID_ONLY_WITH_SL_ABOVE_PEAK1_NO_BOTTOM_FOMO';
 
   return {
     active,
-    triggered,
+    triggered: bearTrapInvalidated ? false : triggered,
     is_fresh_4h_break: isFresh4hBreak,
     tier,
     short_action: shortAction,
@@ -5368,8 +5450,268 @@ export function evaluateBearRangeHighPurge(micro, eng = null, bars4h = null) {
   };
 }
 
-export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null, rangePurge = null, shortCap = null) {
+// ============================================================================
+// 4H FAILED SUPPORT / 4H-ST BREAKDOWN RECLAIM BEAR-TRAP SQUEEZE (Trigger #28 — v1.27.0)
+// Implements Pelajaran #17 (Forensic Fix for Dec 29–31, 2026 $47.9k -> $47.7k -> $48.6k -> $51.69k):
+//   - Walk-Forward Causal Backtest (18,254 Closed 4H Bars 2018–2026, f >= recIdx + 1, Net 12bps Fee):
+//     * Falsification Control (4H Reclaim WITHOUT Spot Buying, 4H SpotΔ <= 0):
+//       SUB-200D N=13 PF=0.91 (IS PF=0.60, Sum=-1.63%); ALL N=21 PF=0.92 -> NET LOSER (BLOCKED!)
+//     * Validated (Sub-200D 4H Support Shelf / 4H-ST Break <= 2.0% + Reclaim > Broken*1.002 & > 4H EMA20
+//       within <= 24h [<= 6 bars] before -2.6% cascade, w/ Active 4H SpotΔ > 0 & Cool Funding <= +0.008%):
+//       - STAY-SHORT Expectancy: SUB-200D N=18 WR=16.7%, PF=0.15, Sum=-49.25% (IS PF=0.12 | OOS PF=0.18);
+//         Strict Bear N=8 WR=0.0% (0/8!), PF=0.00 -> Mandatory EXIT_ALL_BREAKDOWN_SHORTS!
+//       - CAUSAL LONG / SQUEEZE TO PEAK 1 (Lapis 1): SUB-200D WR=77.8% (14/18), PF=4.45, MaxDD=-4.35%
+//         (IS 2019–2023 WR=88.9% 8/9, PF=9.95 | OOS 2024–2026 WR=66.7% 6/9, PF=2.60; Strict Bear WR=100% 8/8);
+//         Even when US Coinbase is negative (CB <= -2.0 bps, e.g. Dec 30 -11.4 bps): WR=85.7% (6/7), PF=3.83!
+//       - Multi-Week Range-High Chain-Sweep (Lapis 2): When 25–30D Range High sits <= +2.5% above 7D Peak 1,
+//         87.5% (7/8) chain-sweep the 25–30D Range High + ~1.0% liquidity overshoot within 48h!
+// ============================================================================
+export function evaluateFailedBreakdownSqueeze(micro, eng = null, bars4h = null) {
+  const cand4h = (Array.isArray(micro?.bin_4h_bars) && micro.bin_4h_bars.length >= (Array.isArray(bars4h) ? bars4h.length : 0))
+    ? micro.bin_4h_bars
+    : bars4h;
+
+  if (!Array.isArray(cand4h) || cand4h.length < 60) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'INSUFFICIENT_4H_BARS' };
+  }
+
+  const lastIdx = cand4h.length - 1;
+  const closes = cand4h.map(b => b.c);
+  const e20 = ema(closes, 20);
+  const st4 = supertrend(cand4h, 10, 3);
+
+  let isSub200d = false;
+  let isStrictBear = false;
+  if (cand4h.length >= 1200) {
+    const e200 = ema(closes, 1200);
+    const e50 = ema(closes, 300);
+    const curC = closes[lastIdx];
+    isSub200d = Boolean(e200[lastIdx] != null && curC < e200[lastIdx]);
+    isStrictBear = Boolean(
+      e200[lastIdx] != null &&
+      curC < e200[lastIdx] * 0.95 &&
+      ((e50[lastIdx] != null && e50[lastIdx] < e200[lastIdx]) || curC < e200[lastIdx] * 0.85)
+    );
+  } else {
+    isStrictBear = Boolean(
+      micro?.is_bear_regime === true ||
+      eng?.htf_4h_anchor?.regime_4h === 'BEAR' ||
+      (eng?.htf_4h_anchor?.ema200_usd != null && closes[lastIdx] < eng.htf_4h_anchor.ema200_usd * 0.95)
+    );
+    isSub200d = Boolean(
+      isStrictBear ||
+      (eng?.htf_4h_anchor?.ema200_usd != null && closes[lastIdx] < eng.htf_4h_anchor.ema200_usd * 1.02)
+    );
+  }
+
+  if (!isSub200d) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'NOT_SUB_200D_REGIME' };
+  }
+
+  const detectReclaimAt = recIdx => {
+    if (recIdx < 46) return null;
+    const recBar = cand4h[recIdx];
+    const recE20 = e20[recIdx];
+    if (recE20 != null && recBar.c <= recE20) return null;
+
+    for (let k = 1; k <= 6; k++) {
+      const bIdx = recIdx - k;
+      if (bIdx < 42) break;
+
+      const lb25 = Math.min(150, bIdx);
+      let maj25 = Infinity, hi25d = -Infinity, pk7d = -Infinity, shelfClose = Infinity;
+      for (let j = bIdx - lb25; j <= bIdx - 18; j++) {
+        if (cand4h[j].l < maj25) maj25 = cand4h[j].l;
+      }
+      for (let j = bIdx - lb25; j < bIdx; j++) {
+        if (cand4h[j].h > hi25d) hi25d = cand4h[j].h;
+      }
+      for (let j = Math.max(0, bIdx - 36); j <= bIdx - 3; j++) {
+        if (cand4h[j].c < shelfClose) shelfClose = cand4h[j].c;
+      }
+      for (let j = Math.max(0, bIdx - 42); j < bIdx; j++) {
+        if (cand4h[j].h > pk7d) pk7d = cand4h[j].h;
+      }
+
+      let brokenLevel = null;
+      let brokenType = null;
+      if (st4.dir[bIdx - 1] === 1 && st4.dir[bIdx] === -1 && st4.line[bIdx - 1] != null) {
+        brokenLevel = st4.line[bIdx - 1];
+        brokenType = '4H_SUPERTREND';
+      } else if (isFinite(shelfClose) && isFinite(maj25) && shelfClose > maj25 * 1.015) {
+        let priorBrk = false;
+        for (let j = Math.max(0, bIdx - 2); j < bIdx; j++) {
+          if (cand4h[j].c < shelfClose) { priorBrk = true; break; }
+        }
+        if (!priorBrk && cand4h[bIdx].c < shelfClose) {
+          brokenLevel = shelfClose;
+          brokenType = '4H_SUPPORT_SHELF';
+        }
+      }
+      if (brokenLevel == null) continue;
+
+      const brkDepth = +(((brokenLevel - cand4h[bIdx].c) / brokenLevel) * 100).toFixed(2);
+      if (brkDepth < 0.03 || brkDepth > 2.00) continue;
+
+      let trapLo = cand4h[bIdx].l;
+      let cascaded = false;
+      let earlierReclaimed = false;
+      for (let u = bIdx; u <= recIdx; u++) {
+        if (cand4h[u].l < trapLo) trapLo = cand4h[u].l;
+        if (((brokenLevel - trapLo) / brokenLevel) * 100 > 2.60) { cascaded = true; break; }
+        if (u > bIdx && u < recIdx && cand4h[u].c > brokenLevel * 1.002 && (e20[u] == null || cand4h[u].c > e20[u])) {
+          earlierReclaimed = true;
+          break;
+        }
+      }
+      if (cascaded || earlierReclaimed) continue;
+      if (recBar.c <= brokenLevel * 1.002) continue;
+
+      const riskPct = +(((recBar.c - trapLo * 0.997) / recBar.c) * 100).toFixed(2);
+      const rewardPct = +(((pk7d * 0.998 - recBar.c) / recBar.c) * 100).toFixed(2);
+      if (riskPct < 0.60 || riskPct > 4.50 || rewardPct < 1.50) continue;
+
+      const spotRaw = recBar.delta != null
+        ? recBar.delta
+        : (recIdx === lastIdx ? (micro?.bin_spot_delta_4h_latest_btc ?? micro?.binance_spot_delta_1h_btc ?? null) : null);
+      const spot4h = spotRaw != null && isFinite(spotRaw) ? Math.round(spotRaw) : null;
+
+      return {
+        bIdx,
+        recIdx,
+        barsToReclaim: k,
+        brokenType,
+        brokenLevel,
+        brkClose: cand4h[bIdx].c,
+        brkDepth,
+        trapLo,
+        recClose: recBar.c,
+        recE20: recE20 ?? recBar.c,
+        spot4h,
+        pk7d,
+        hi25d: Math.max(hi25d, pk7d),
+        maj25: isFinite(maj25) ? maj25 : trapLo,
+        riskPct,
+        rewardPct,
+      };
+    }
+    return null;
+  };
+
+  const cbPrem = micro?.cb_prem_closed_1h_bps ?? micro?.cb_prem_bps ?? null;
+  const fb = micro?.funding_breadth || summarizeMultiVenueFunding(micro);
+  const fundVals = [micro?.okx_funding_8h_pct, micro?.hl_funding_8h_pct, micro?.bitget_funding_8h_pct]
+    .filter(v => v != null && isFinite(v));
+  const fund8h = fb.median_pct ?? (fundVals.length ? +(fundVals.reduce((s, v) => s + v, 0) / fundVals.length).toFixed(5) : null);
+  const fundTooHot = fund8h != null && fund8h > 0.008;
+  const livePx = micro?.live_spot_usd ?? cand4h[lastIdx].c;
+
+  let found = detectReclaimAt(lastIdx);
+  let isFreshReclaim = Boolean(found);
+
+  if (!found) {
+    for (let back = 1; back <= 8; back++) {
+      const cand = detectReclaimAt(lastIdx - back);
+      if (!cand) continue;
+      if (cand.spot4h == null || cand.spot4h <= 0) continue;
+      const stopUsd = cand.trapLo * 0.997;
+      const lapis2Cap = cand.hi25d * 1.008;
+      let stoppedOrDone = false;
+      for (let u = cand.recIdx + 1; u <= lastIdx; u++) {
+        if (cand4h[u].l <= stopUsd || cand4h[u].c < cand.brokenLevel) { stoppedOrDone = true; break; }
+        if (cand4h[u].h >= lapis2Cap) { stoppedOrDone = true; break; }
+      }
+      if (!stoppedOrDone && livePx > cand.brokenLevel) {
+        found = cand;
+        isFreshReclaim = false;
+        break;
+      }
+    }
+  }
+
+  if (!found) {
+    return { active: false, triggered: false, tier: 'INACTIVE', reason: 'NO_FAILED_BREAKDOWN_RECLAIM' };
+  }
+
+  const spotPositive = found.spot4h != null && found.spot4h > 0;
+  const closed1hBar = micro?.bin_closed_1h_bar || (Array.isArray(micro?.bin_1h_bars) ? micro.bin_1h_bars[micro.bin_1h_bars.length - 1] : null);
+  const on4hBoundary = !closed1hBar || (((closed1hBar.t + 3600000) % (4 * 3600000)) === 0);
+
+  const rangeGapAbovePk1Pct = +(((found.hi25d - found.pk7d) / found.pk7d) * 100).toFixed(2);
+  const chainSweepHighProb = rangeGapAbovePk1Pct >= 0.15 && rangeGapAbovePk1Pct <= 2.50;
+  const lapis1Peak1Usd = Math.round(found.pk7d);
+  const lapis1TpUsd = Math.round(found.pk7d * 0.998);
+  const lapis2RangeHigh25dUsd = Math.round(found.hi25d);
+  const lapis2OvershootUsd = Math.round(found.hi25d * 1.010);
+  const stopLossUsd = Math.round(found.trapLo * 0.997);
+
+  const validConfirm = Boolean(spotPositive && !fundTooHot);
+  const triggered = Boolean(isFreshReclaim && validConfirm && on4hBoundary);
+
+  const tier = !spotPositive
+    ? 'BLOCKED_HOLLOW_RECLAIM_NO_SPOT'
+    : fundTooHot
+      ? 'BLOCKED_FUNDING_TOO_HOT'
+      : isFreshReclaim
+        ? (chainSweepHighProb ? 'CONFIRMED_BEAR_TRAP_CHAIN_SWEEP' : 'CONFIRMED_BEAR_TRAP_SQUEEZE')
+        : 'ACTIVE_BEAR_TRAP_SQUEEZE_IN_PLAY';
+
+  const actionGuide = !spotPositive
+    ? 'DO_NOT_CHASE_HOLLOW_PERP_RECLAIM_WAIT_SPOT'
+    : fundTooHot
+      ? 'EXIT_SHORT_ONLY_DO_NOT_LONG_HOT_FUNDING'
+      : 'EXIT_ALL_BREAKDOWN_SHORTS_SQUEEZE_TO_PEAK1_AND_25D_HIGH';
+
+  return {
+    active: true,
+    triggered,
+    is_fresh_4h_reclaim: isFreshReclaim,
+    is_strict_bear: isStrictBear,
+    tier,
+    action_guide: actionGuide,
+    bar_close_utc: isFinite(cand4h[found.recIdx].t) ? new Date(cand4h[found.recIdx].t + 4 * 3600000).toISOString() : null,
+    broken_type: found.brokenType,
+    broken_support_usd: Math.round(found.brokenLevel),
+    break_close_4h_usd: Math.round(found.brkClose),
+    break_depth_pct: found.brkDepth,
+    trap_low_usd: Math.round(found.trapLo),
+    bars_to_reclaim_4h: found.barsToReclaim,
+    entry_close_4h_usd: Math.round(found.recClose),
+    ema20_4h_usd: Math.round(found.recE20),
+    current_price_usd: Math.round(livePx),
+    spot_delta_4h_btc: found.spot4h,
+    spot_4h_buying: spotPositive,
+    cb_prem_bps: cbPrem,
+    offshore_led_despite_us_discount: Boolean(spotPositive && cbPrem != null && cbPrem <= -2.0),
+    funding_8h_pct: fund8h,
+    stop_loss_usd: stopLossUsd,
+    risk_pct: found.riskPct,
+    reward_lapis1_pct: found.rewardPct,
+    lapis1_peak1_usd: lapis1Peak1Usd,
+    lapis1_tp_usd: lapis1TpUsd,
+    lapis2_range_high_25d_usd: lapis2RangeHigh25dUsd,
+    lapis2_overshoot_usd: lapis2OvershootUsd,
+    range_gap_above_peak1_pct: rangeGapAbovePk1Pct,
+    chain_sweep_high_prob: chainSweepHighProb,
+  };
+}
+
+export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null, rangePurge = null, shortCap = null, failedBrk = null) {
   const out = [];
+  if (failedBrk?.active) {
+    if (failedBrk.tier === 'BLOCKED_HOLLOW_RECLAIM_NO_SPOT') {
+      out.push(
+        `<b>⚠️ Harga Naik Kembali ke Atas Lantai ${fmtUsd(failedBrk.broken_support_usd)}, TAPI Tanpa Beli Spot (Hati-Hati Pantulan Kosong!):</b>`,
+        `• Candle 4 jam memang naik ke atas bekas lantai <b>${fmtUsd(failedBrk.broken_support_usd)}</b>, tapi <b>Spot masih jualan (${failedBrk.spot_delta_4h_btc} BTC)</b> — dalam sejarah pantulan kosong tanpa Spot gagal (PF 0,91).`
+      );
+    } else if (failedBrk.spot_4h_buying) {
+      out.push(
+        `<b>🚨🪤 Jebakan Breakdown 4 Jam GAGAL (Bear-Trap) + Diserap Pembeli Spot! (WR 77,8% · PF 4,45 · Tutup Semua Short!):</b>`,
+        `• Lantai <b>${fmtUsd(failedBrk.broken_support_usd)}</b> sempat dijebol tipis ke <b>${fmtUsd(failedBrk.trap_low_usd)}</b>, tapi <b>GAGAL lanjut turun dan langsung direbut naik ke ${fmtUsd(failedBrk.entry_close_4h_usd)}</b> dengan belanja Spot bersih (<b>+${failedBrk.spot_delta_4h_btc} BTC</b>)${failedBrk.offshore_led_despite_us_discount ? ` meskipun Coinbase AS masih diskon (<b>${fmtSigned(failedBrk.cb_prem_bps, ' bps', 1)}</b> — justru menjebak breakdown shorters!)` : ''}!`,
+        `• <b>Peta Target Naik 2-Lapis (SL: ${fmtUsd(failedBrk.stop_loss_usd)} · Menahan Short Hancur PF 0,15 / Bear WR 0%!):</b> <b>Lapis 1 (Magnet Utama ~78%): ${fmtUsd(failedBrk.lapis1_peak1_usd)}</b> (pucuk 7 hari) • <b>Lapis 2 Domino (${failedBrk.chain_sweep_high_prob ? '87,5% Lanjut Chain-Sweep karena atap 25H rapat ≤ +2,5%!' : '~45%–62% Sapu Atap Multi-Minggu'}): ${fmtUsd(failedBrk.lapis2_range_high_25d_usd)} – ${fmtUsd(failedBrk.lapis2_overshoot_usd)}</b>.`
+      );
+    }
+  }
   if (rangePurge?.active) {
     if (rangePurge.triggered) {
       out.push(
@@ -5408,7 +5750,12 @@ export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, 
     }
   }
   if (mTopRoll?.active) {
-    if (mTopRoll.tier === 'BLOCKED_US_COINBASE_BUYING') {
+    if (mTopRoll.tier === 'INVALIDATED_BY_BEAR_TRAP_RECLAIM') {
+      out.push(
+        `<b>🪤 Pola M-Top 4 Jam BATAL (Bear-Trap Reclaim!):</b>`,
+        `• Lantai yang sempat jebol sudah direbut naik kembali oleh pembeli Spot — jangan tahan posisi Short karena rawan disapu balik ke atas pucuk <b>${fmtUsd(mTopRoll.peak1_usd)}</b>!`
+      );
+    } else if (mTopRoll.tier === 'BLOCKED_US_COINBASE_BUYING') {
       out.push(
         `<b>📐 Grafik Pucuk Huruf "M" Muncul, TAPI Amerika Masih Beli (Jangan Di-Short!):</b>`,
         `• Grafik memang bikin pucuk melemah (<b>${fmtUsd(mTopRoll.peak1_usd)}</b> → <b>${fmtUsd(mTopRoll.peak2_lower_high_usd)}</b>) dan turun di bawah <b>${fmtUsd(mTopRoll.neckline_usd)}</b>, <b>TAPI investor Amerika justru aktif beli</b>. Dalam sejarah, <b>57%</b> kasus seperti ini malah naik lagi menyapu pucuk <b>${fmtUsd(mTopRoll.peak1_usd)}</b>!`
@@ -5602,6 +5949,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const mTopRoll = evaluateBearMTopRollover(micro, eng, bars4h);
   const rangePurge = evaluateBearRangeHighPurge(micro, eng, bars4h);
   const shortCap = evaluateRetailShortCapitulation(micro);
+  const failedBrk = evaluateFailedBreakdownSqueeze(micro, eng, bars4h);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -5627,7 +5975,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
   const bartRadarLines = formatBearBartTelegramLines(bartWatch);
-  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll, rangePurge, shortCap);
+  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll, rangePurge, shortCap, failedBrk);
 
   const lines = [
     header,
@@ -6075,6 +6423,7 @@ if (isMain) {
   const bearMTopRollover = evaluateBearMTopRollover(micro, eng, feeds.bars4h);
   const bearRangeHighPurge = evaluateBearRangeHighPurge(micro, eng, feeds.bars4h);
   const retailShortCapitulation = evaluateRetailShortCapitulation(micro);
+  const failedBreakdownSqueeze = evaluateFailedBreakdownSqueeze(micro, eng, feeds.bars4h);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -6140,6 +6489,7 @@ if (isMain) {
     funding_breadth_radar: fundingBreadthRadar,
     bear_m_top_rollover: bearMTopRollover,
     bear_range_high_purge: bearRangeHighPurge,
+    failed_breakdown_squeeze: failedBreakdownSqueeze,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {

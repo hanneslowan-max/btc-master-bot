@@ -36,6 +36,7 @@ import {
   evaluateBearPumpBartWatch,
   evaluateBearRangeHighPurge,
   evaluateBottomingProcess,
+  evaluateFailedBreakdownSqueeze,
   evaluateHourlyAlerts,
   evaluateIntraRangeW2Sweep,
   evaluateLongWashout,
@@ -577,6 +578,7 @@ export function buildLtfRadars({ micro, eng = null, bars4h = null, derivs = null
     bear_m_top_rollover: evaluateBearMTopRollover(micro, eng, bars4h),
     bear_range_high_purge: evaluateBearRangeHighPurge(micro, eng, bars4h),
     retail_short_capitulation: evaluateRetailShortCapitulation(micro),
+    failed_breakdown_squeeze: evaluateFailedBreakdownSqueeze(micro, eng, bars4h),
   };
 }
 

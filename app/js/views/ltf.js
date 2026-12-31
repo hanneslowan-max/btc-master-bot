@@ -1,4 +1,4 @@
-// Screen 4 — Engine LTF: risk HUD, v1.3 Chop/3-Way Directional Break & Fakeout HUD, v1.26 Tactical Orderflow Radars, and calibrated probabilities.
+// Screen 4 — Engine LTF: risk HUD, v1.3 Chop/3-Way Directional Break & Fakeout HUD, v1.27 Tactical Orderflow Radars, and calibrated probabilities.
 import { h, replace } from '../dom.js';
 import { card, chip, kv, table, meter, check, notice, empty } from '../ui.js';
 import { mountChart, coneChart, legend } from '../charts.js';
@@ -18,7 +18,7 @@ export function viewLtf() {
   const chopCard = chopHudCard(d);
   return [
     pageHead(d, ltf),
-    notice('warning', 'Bukan sinyal entry grafik mandiri.', 'Entry LTF murni dari indikator grafik dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini menampilkan HUD risiko, peluang arah 3-way (v1.3), dan 17 radar jeroan mikrostruktur kausal (v1.26).'),
+    notice('warning', 'Bukan sinyal entry grafik mandiri.', 'Entry LTF murni dari indikator grafik dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini menampilkan HUD risiko, peluang arah 3-way (v1.3), dan 18 radar jeroan mikrostruktur kausal (v1.27).'),
     h('div', { class: 'row' }, mtfCard(d), noiseCard(d)),
     chopCard ? h('div', { class: 'row' }, chopCard) : null,
     ...tacticalRadarsSection(),
@@ -136,7 +136,7 @@ function chopHudCard(d) {
   });
 }
 
-// ---------- Tactical Microstructure & Trap Radars (btc_ltf_alert.mjs v1.26.0) ----------
+// ---------- Tactical Microstructure & Trap Radars (btc_ltf_alert.mjs v1.27.0) ----------
 export function buildTrapMatrixRows(r = {}) {
   const fb = r.funding_breadth_radar || {};
   const srg = r.short_reload_guard || {};
@@ -149,6 +149,7 @@ export function buildTrapMatrixRows(r = {}) {
   const ox = r.options_expiry_pin || {};
   const rp = r.bear_range_high_purge || {};
   const sc = r.retail_short_capitulation || {};
+  const fbs = r.failed_breakdown_squeeze || {};
 
   const fbMeta = L.fundingBreadthMeta(fb.tier);
   const srgMeta = L.shortReloadMeta(srg.stage);
@@ -156,6 +157,7 @@ export function buildTrapMatrixRows(r = {}) {
   const bwMeta = L.bartMeta(bw.stage);
   const rpMeta = L.rangePurgeMeta(rp.tier);
   const scMeta = L.shortCapMeta(sc.stage);
+  const fbsMeta = L.failedBreakMeta(fbs.tier);
 
   return [
     {
@@ -289,6 +291,19 @@ export function buildTrapMatrixRows(r = {}) {
           ? '74,4% ritel belum kapok di jarum pertama (masih nambah Short median +4,5–5j); tahan Short dini karena 61%–65% disapu jarum ke-2 dulu (~' + usd(sc.upside_lapis1_usd) + ').'
           : 'Tidak ada serbuan Short ritel di pucuk pantulan.',
     },
+    {
+      name: '12. Perisai Bear-Trap 4H (Failed Breakdown Reclaim · Hukum #17)',
+      tone: fbsMeta.tone,
+      status: fbsMeta.label,
+      numbers: fbs.active
+        ? `Lantai ${usd(fbs.broken_support_usd)} → jebakan ${usd(fbs.trap_low_usd)} → reclaim ${usd(fbs.entry_close_4h_usd)} (SpotΔ +${num(fbs.spot_delta_4h_btc)} BTC) · SL ${usd(fbs.stop_loss_usd)} · Lapis 1 ${usd(fbs.lapis1_peak1_usd)} · Lapis 2 ${usd(fbs.lapis2_range_high_25d_usd)}–${usd(fbs.lapis2_overshoot_usd)}`
+        : '–',
+      action: fbs.spot_4h_buying
+        ? `WAJIB tutup semua Short bawah (Stay-Short PF 0,15 / Bear WR 0%)! Walau Coinbase AS minus, serapan Spot offshore memicu squeeze ke Lapis 1 pucuk 7h (${usd(fbs.lapis1_peak1_usd)}, WR 77,8% · PF 4,45)${fbs.chain_sweep_high_prob ? ` & 87,5% lanjut Chain-Sweep Lapis 2 atap 25h (${usd(fbs.lapis2_range_high_25d_usd)})!` : ` dan Lapis 2 atap 25h (${usd(fbs.lapis2_range_high_25d_usd)}).`}`
+        : fbs.tier === 'BLOCKED_HOLLOW_RECLAIM_NO_SPOT'
+          ? 'Jangan kejar beli! Reclaim tanpa beli Spot (SpotΔ ≤ 0) gagal secara kausal (PF 0,91).'
+          : 'Belum ada jebakan gagal jebol lantai 4H (Bear-Trap) yang aktif.',
+    },
   ];
 }
 
@@ -296,7 +311,7 @@ function tacticalRadarsSection() {
   const rad = radarsModel(), mic = microModel();
   if (!rad) {
     return [h('div', { class: 'row' }, card({
-      title: 'Radar taktis jeroan & mikrostruktur (v1.26)',
+      title: 'Radar taktis jeroan & mikrostruktur (v1.27)',
       sub: 'Keluaran btc_ltf_alert.mjs pada snapshot server',
       body: [empty('Menunggu data radar taktis dari snapshot server…')],
     }))];
@@ -481,8 +496,8 @@ function trapMatrixCard(r, atUtc) {
     row.action,
   ]);
   return card({
-    title: '11 radar jebakan likuidasi, pola pucuk/dasar & sebaran funding (v1.26)',
-    sub: atUtc ? `Dihitung kausal tanpa intip masa depan pada snapshot ${wibDateTime(atUtc)} (${ago(atUtc)})` : '11 radar orderflow tervalidasi IS & OOS (bersih fee 0,12%)',
+    title: '12 radar jebakan likuidasi, pola pucuk/dasar & sebaran funding (v1.27)',
+    sub: atUtc ? `Dihitung kausal tanpa intip masa depan pada snapshot ${wibDateTime(atUtc)} (${ago(atUtc)})` : '12 radar orderflow tervalidasi IS & OOS (bersih fee 0,12%)',
     cls: 'wide',
     body: [
       table(

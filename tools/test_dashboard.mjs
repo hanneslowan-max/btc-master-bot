@@ -40,6 +40,7 @@ import {
   evaluateBearMTopRollover,
   evaluateBearRangeHighPurge,
   evaluateRetailShortCapitulation,
+  evaluateFailedBreakdownSqueeze,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -2458,12 +2459,12 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
   assert.ok(flowWalls.orderbook_walls.upside_air_pocket?.gap_usd >= 1000, 'celah ruang kosong atas terdeteksi');
 
   const radarsObj = buildLtfRadars({ micro: sampleMicro, eng: ltfOut, bars4h: feeds.bars4h, nowMs: nowDec30 });
-  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar && radarsObj.bear_range_high_purge && radarsObj.retail_short_capitulation);
+  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar && radarsObj.bear_range_high_purge && radarsObj.retail_short_capitulation && radarsObj.failed_breakdown_squeeze);
   const serialized = JSON.stringify(radarsObj);
   assert.ok(!/undefined|NaN/.test(serialized));
 
   const matrixRows = buildTrapMatrixRows(radarsObj);
-  assert.equal(matrixRows.length, 11);
+  assert.equal(matrixRows.length, 12);
   for (const row of matrixRows) {
     assert.ok(row.name && row.status && row.action, row.name);
     assert.ok(!/undefined|NaN/.test(`${row.name} ${row.status} ${row.numbers} ${row.action}`), JSON.stringify(row));
@@ -2564,12 +2565,12 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     const derivTxt = flattenText(viewDerivatif(() => {}));
     const scalpTxt = flattenText(viewScalp());
 
-    for (const [name, txt] of [['Ringkasan', ringkasTxt], ['HTF', htfTxt], ['LTF', ltfTxt], ['Derivatif', derivTxt], ['Scalp', scalpTxt]]) {
+    for (const [name, txt] of [['Ringkasan', ringkasTxt], ['HTF', htfTxt], ['LTF', htfTxt && ltfTxt], ['Derivatif', derivTxt], ['Scalp', scalpTxt]]) {
       assert.ok(!/\bundefined\b|\bNaN\b/.test(txt), `${name} mengandung undefined/NaN`);
     }
-    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.26)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
+    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.27)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
     assert.ok(htfTxt.includes('Anatomi dasar siklus bear sejati vs palsu (Hukum #14') && htfTxt.includes('29JAN27'));
-    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('11 radar jebakan likuidasi'));
+    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('12 radar jebakan likuidasi'));
     assert.ok(derivTxt.includes('Diagnosa kontrak jangka pendek (Jam berjalan · 1 jam · 4 jam · 6 jam)') && derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
     assert.ok(scalpTxt.includes('7/7'));
 
@@ -2862,4 +2863,101 @@ test('LTF Alert v1.26.0 (Trigger #27): evaluateBearRangeHighPurge — Pelajaran 
   assert.equal(blockedTrueBottom.triggered, false);
   assert.equal(blockedTrueBottom.tier, 'BLOCKED_TRUE_CYCLE_BOTTOM');
 });
+
+test('LTF Alert v1.27.0 (Trigger #28): evaluateFailedBreakdownSqueeze (Hukum #17 Bear-Trap + 87.5% Chain-Sweep) & W2 Double-Bottom Perp/Spot Spring', () => {
+  const t0 = Date.parse('2026-12-01T00:00:00Z');
+  const bars4h = [];
+  // Build Dec 2026 post-crash Bear range: crash floor $40,833 -> 25D Range High $51,100 -> 7D Peak 1 $50,705 (+0.78% gap!) -> 4H support shelf $48,008 -> shallow break $47,849 -> trapLow $47,703 -> Spot-absorbed reclaim $48,623!
+  for (let i = 0; i < 160; i++) {
+    let o = 48600, h = 49100, l = 48200, c = 48500, delta = 40;
+    if (i === 20) { o = 44000; h = 44500; l = 40833; c = 42000; delta = -800; } // 25D crash floor
+    else if (i === 44) { o = 49800; h = 51100; l = 49200; c = 50400; delta = 350; } // 25D Range High ($51,100)
+    else if (i >= 45 && i < 116) { o = 46800; h = 47500; l = 46200; c = 47000; }
+    else if (i >= 116 && i < 136) { o = 49100; h = 49700; l = 48800; c = 49300; }
+    else if (i === 136) { o = 49800; h = 50705; l = 49500; c = 50340; delta = 290; } // 7D Peak 1 ($50,705 -> 25D High is +0.78% higher!)
+    else if (i >= 137 && i <= 155) { o = 48400; h = 48950; l = 47920; c = 48008 + ((i % 3) * 120); delta = -80; } // multi-day 4H shelf at $48,008
+    else if (i === 156) { o = 48277; h = 48362; l = 47736; c = 47849; delta = -131; } // shallow break below $48,008 / 4H ST
+    else if (i === 157) { o = 47849; h = 48278; l = 47830; c = 48075; delta = -90; }
+    else if (i === 158) { o = 48075; h = 48452; l = 47865; c = 47896; delta = 160; }
+    else if (i === 159) { o = 47896; h = 48880; l = 47703; c = 48623; delta = 168; } // Spot-absorbed 4H reclaim > broken shelf & > 4H EMA20!
+    bars4h.push({ t: t0 + i * 4 * 3600000, o, h, l, c, v: 2500, delta });
+  }
+  const boundary1h = { t: bars4h[159].t + 3 * 3600000, o: 48550, h: 48880, l: 48468, c: 48623, delta: 89 };
+
+  // 1) Confirmed Bear-Trap + High-Probability Chain-Sweep even while US Coinbase is -11.4 bps (Dec 30, 2026 replay!)
+  const confirmed = evaluateFailedBreakdownSqueeze({
+    is_bear_regime: true,
+    live_spot_usd: 48623,
+    cb_prem_bps: -11.4,
+    cb_prem_closed_1h_bps: -11.4,
+    okx_funding_8h_pct: 0.0007,
+    hl_funding_8h_pct: 0.0015,
+    bin_4h_bars: bars4h,
+    bin_closed_1h_bar: boundary1h,
+  });
+  assert.equal(confirmed.active, true);
+  assert.equal(confirmed.triggered, true);
+  assert.equal(confirmed.tier, 'CONFIRMED_BEAR_TRAP_CHAIN_SWEEP');
+  assert.equal(confirmed.offshore_led_despite_us_discount, true);
+  assert.equal(confirmed.chain_sweep_high_prob, true);
+  assert.equal(confirmed.lapis1_peak1_usd, 50705);
+  assert.equal(confirmed.lapis2_range_high_25d_usd, 51100);
+  assert.ok(confirmed.stop_loss_usd < 47703);
+
+  // 2) Falsification Control: Reclaim WITHOUT Spot buying (4H SpotΔ <= 0 -> PF 0.91) MUST be blocked!
+  const hollowBars = bars4h.map((b, idx) => (idx === 159 ? { ...b, delta: -145 } : b));
+  const blockedHollow = evaluateFailedBreakdownSqueeze({
+    is_bear_regime: true,
+    live_spot_usd: 48623,
+    cb_prem_bps: -11.4,
+    okx_funding_8h_pct: 0.0007,
+    bin_4h_bars: hollowBars,
+    bin_closed_1h_bar: boundary1h,
+  });
+  assert.equal(blockedHollow.triggered, false);
+  assert.equal(blockedHollow.tier, 'BLOCKED_HOLLOW_RECLAIM_NO_SPOT');
+
+  // 3) Persistence: 2 bars later (pullback to $48,417 still > broken support & SL, before $51.1k swept) stays ACTIVE_BEAR_TRAP_SQUEEZE_IN_PLAY!
+  const persistedBars = [
+    ...bars4h,
+    { t: bars4h[159].t + 4 * 3600000, o: 48623, h: 49250, l: 48540, c: 48892, v: 2100, delta: 213 },
+    { t: bars4h[159].t + 8 * 3600000, o: 48892, h: 48963, l: 48198, c: 48417, v: 1900, delta: -180 },
+  ];
+  const inPlay = evaluateFailedBreakdownSqueeze({
+    is_bear_regime: true,
+    live_spot_usd: 48417,
+    cb_prem_bps: -13.3,
+    okx_funding_8h_pct: 0.0035,
+    bin_4h_bars: persistedBars,
+  });
+  assert.equal(inPlay.active, true);
+  assert.equal(inPlay.triggered, false);
+  assert.equal(inPlay.tier, 'ACTIVE_BEAR_TRAP_SQUEEZE_IN_PLAY');
+
+  // 4) 1H W2 Sweep Path C: Protected Double-Bottom Perp-Sell Spot-Absorbed Spring (Dec 30 04:00 $47,703 > Dec 28 $47,676, SpotΔ +103 vs PerpΔ -1044)
+  const h0 = Date.parse('2026-12-23T00:00:00Z');
+  const bars1h = [];
+  for (let i = 0; i < 180; i++) {
+    let o = 48600, h = 49000, l = 48300, c = 48500, delta = 15;
+    if (i === 12) { o = 47200; h = 47400; l = 46133; c = 46678; delta = -500; } // Major floor >6% bounce
+    else if (i === 60) { o = 49800; h = 50705; l = 49500; c = 50343; delta = 290; } // +9.9% bounce
+    else if (i === 130) { o = 48345; h = 48500; l = 47676; c = 48008; delta = -313; } // 4-day sub-low ($47,676)
+    else if (i === 166) { o = 47967; h = 47981; l = 47736; c = 47849; delta = 13; } // 13h recent sub-low ($47,736, +0.13% above $47,676)
+    else if (i >= 167 && i <= 178) { o = 48050; h = 48350; l = 47865; c = 48100; delta = 20; }
+    else if (i === 179) { o = 47896; h = 48108; l = 47703; c = 47929; delta = 103; } // Sweeps $47,736 while defending $47,676 w/ SpotΔ +103 vs PerpΔ -1044!
+    bars1h.push({ t: h0 + i * 3600000, o, h, l, c, delta });
+  }
+  const perpMap = new Map([[bars1h[179].t, { oi_btc: 119596, perp_delta_btc: -1044 }]]);
+  const w2Spring = evaluateIntraRangeW2Sweep({
+    bin_1h_bars: bars1h,
+    perp_oi_1h_map: perpMap,
+    okx_funding_8h_pct: 0.0007,
+    hl_funding_8h_pct: 0.001,
+    bitget_funding_8h_pct: 0.0005,
+  });
+  assert.equal(w2Spring.triggered, true);
+  assert.equal(w2Spring.path, 'DOUBLE_BOTTOM_PERP_SPOT_SPRING');
+  assert.equal(w2Spring.entry_usd, 47929);
+});
+
 

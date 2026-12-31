@@ -2,8 +2,8 @@
 
 Aturan di bawah ini bersifat **mutlak dan selalu aktif** di setiap sesi percakapan maupun pengembangan kode (baik di **Antigravity**, **Claude Code**, maupun **OpenAI Codex**):
 
-## 0. Pegangan Wajib Awal Sesi & Cek Catatan Dulu (4 Engine, 16 Hukum Empiris, Nol Riset Ulang)
-- Sebelum menganalisis kondisi market BTC, mengaudit sinyal *top/bottom/pump*, atau mengubah kode engine, **WAJIB membaca `docs/ENGINE_LESSONS_PLAYBOOK.md`** terlebih dahulu agar memahami arsitektur 4-Engine produksi, 16 Hukum Empiris Orderflow (`2010–2026`), dan 17 Mitos CT yang sudah ditolak secara *out-of-sample*.
+## 0. Pegangan Wajib Awal Sesi & Cek Catatan Dulu (4 Engine, 17 Hukum Empiris, Nol Riset Ulang)
+- Sebelum menganalisis kondisi market BTC, mengaudit sinyal *top/bottom/pump*, atau mengubah kode engine, **WAJIB membaca `docs/ENGINE_LESSONS_PLAYBOOK.md`** terlebih dahulu agar memahami arsitektur 4-Engine produksi, 17 Hukum Empiris Orderflow (`2010–2026`), dan 17 Mitos CT yang sudah ditolak secara *out-of-sample*.
 - **Cek Catatan Dulu Sebelum Riset Ulang:** Setiap kali user bertanya tentang pola historis, perilaku *bottom/top/squeeze/funding/session*, atau klaim analis X/CT, periksa dulu apakah jawabannya beserta angka *backtest*-nya **sudah tercatat di `docs/ENGINE_LESSONS_PLAYBOOK.md`**. Jika sudah ada, **langsung jawab cepat dari catatan** (cukup tarik data *live* terbaru bila relevan) tanpa menjalankan riset historis ulang dari nol.
 
 ## 1. WAJIB Backtest Trading Kausal Dulu Sebelum Merekomendasikan Apa Pun di Luar Engine

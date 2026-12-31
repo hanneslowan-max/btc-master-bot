@@ -261,6 +261,7 @@ const FUNDING_BREADTH = {
 export const fundingBreadthMeta = tier => FUNDING_BREADTH[tier] ?? { label: tidy(tier), tone: 'neutral' };
 
 const MTOP_TIER = {
+  INVALIDATED_BY_BEAR_TRAP_RECLAIM: { label: 'Batal (Bear-Trap direbut naik Spot!)', tone: 'good' },
   CONFIRMED_M_TOP_BREAKDOWN: { label: 'Pucuk huruf M patah + AS jualan', tone: 'critical' },
   CONFIRMED_CASCADE_4H_ST_BROKEN: { label: 'Garis 4H ST jebol (rawan longsor lanjutan)', tone: 'critical' },
   AT_4H_ST_BIFURCATION_NO_LATE_SHORT: { label: 'Dekat lantai 4H ST (jangan telat Short!)', tone: 'warning' },
@@ -305,6 +306,16 @@ const SHORT_CAP_STAGE = {
   INACTIVE: { label: 'Tidak aktif', tone: 'neutral' },
 };
 export const shortCapMeta = stage => SHORT_CAP_STAGE[stage] ?? { label: tidy(stage), tone: 'neutral' };
+
+const FAILED_BREAK_TIER = {
+  CONFIRMED_BEAR_TRAP_CHAIN_SWEEP: { label: 'Bear-Trap 4H + 87,5% Chain-Sweep atap 25H!', tone: 'good' },
+  CONFIRMED_BEAR_TRAP_SQUEEZE: { label: 'Bear-Trap 4H direbut Spot (WR 77,8% · PF 4,45)', tone: 'good' },
+  ACTIVE_BEAR_TRAP_SQUEEZE_IN_PLAY: { label: 'Squeeze Bear-Trap aktif menuju pucuk/atap', tone: 'good' },
+  BLOCKED_HOLLOW_RECLAIM_NO_SPOT: { label: 'Pantulan kosong tanpa Spot (PF 0,91 · blokir)', tone: 'warning' },
+  BLOCKED_FUNDING_TOO_HOT: { label: 'Reclaim lantai tapi funding kepanasan', tone: 'warning' },
+  INACTIVE: { label: 'Tidak ada Bear-Trap 4H aktif', tone: 'neutral' },
+};
+export const failedBreakMeta = tier => FAILED_BREAK_TIER[tier] ?? { label: tidy(tier), tone: 'neutral' };
 
 const DOMINANT_3WAY = {
   STAY_INSIDE_CHOP: 'Bertahan menyamping di dalam rentang',
