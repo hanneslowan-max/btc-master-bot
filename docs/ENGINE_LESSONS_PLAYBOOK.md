@@ -187,6 +187,23 @@ Ketika pola Bart (Pelajaran #2) selesai mengembalikan harga ke **Zona Pangkal Pr
 
 ---
 
+## Pelajaran #15 — Hukum *HTF Bear Post-Crash Range-High Liquidity Purge Short* (`0.50–0.618 Fib` `75%–85.7%` vs Jebakan Serakah `1.0 Fib` `25%–43.8%` & Pelindung *True Bottom*, `2018–2026`)
+- **Struktur Kausal (`18,240` Bar `4H` `2018–2026` & `70,040` Bar `1H` `2019–2026`, Bersih Fee `12 bps` + *8H Funding Carry*):**
+  - Di Rezim Bear Market (`Close < 200D EMA` & `50D < 200D`), setelah terjadi kejatuhan tajam `>= -15%` yang membentuk dasar panik `crashLo` (`Fib 1.0`, contoh `5 Des 2026 $40,863`), harga membentuk *range* konsolidasi lebar `12%–40%` selama `>= 2 minggu` di bawah atap pantulan awal `rangeHi` (`Fib 0.0`, contoh `9 Des 2026 $51,100.2`), lalu menyapu naik `0.1%–4.5%` di atas `rangeHi` ke zona pasokan `H12` (`$51,692 / $51,740`) dan menutup candle `1H` / `4H` **MERAH** (`Close < Open` & `<= rangeHi * 1.015`).
+- **Hasil Walk-Forward Peta 2-Lapis (*Lapis 1 `0.50–0.618 Fib` Valid Tajam* vs *Lapis 2 `1.0 Fib` Rawan Memantul Duluan*):**
+  1. **Lapis 1 — Target Paruh Bawah Range `0.500 – 0.618 Fib` (`-10%` s/d `-13%`, misal `$45,980 – $44,720`):**
+     - **Dengan `1x` Wide SL `+10.6%` (`$56,730`, kebal sapuan sekunder):**
+       - **`0.500 Fib`:** `4H (2018–2026, N = 16)` **`Exact-TP 81.3% (13/16), PF = 3.14`** (`IS 2018–2023 WR 70.0%, PF = 1.87` | **`OOS 2024–2026 WR 100.0% (6/6), Avg +6.79%`**; saat `4H SpotΔ < 0`: `WR 83.3%, PF = 3.75`) | `1H (N = 14)` **`Exact-TP 85.7% (12/14), PF = 4.66`** (`IS PF = 3.22` | `OOS 4/4 = 100.0%`).
+       - **`0.618 Fib`:** `4H (N = 16)` **`Exact-TP 75.0% (12/16), PF = 3.14`** (`IS WR 70.0%, PF = 2.32` | **`OOS WR 83.3% (5/6), PF = 9.30, Avg +5.93%`**; saat `4H SpotΔ < 0`: `WR 75.0%, PF = 3.46`) | `1H (N = 14)` **`Exact-TP 78.6% (11/14), PF = 3.65`** (`IS PF = 2.46` | `OOS 4/4 = 100.0%, Avg +9.28%`).
+     - **Dengan SL Struktur Ketat `+3.5%` di Atas Pucuk Sapuan (`~$52,800–$53,000`, R:R `~3.5 : 1` ke `0.618 Fib`):** Tetap positif konsisten di kedua rezim (**`ALL WR 56.3%, PF = 2.17`; `IS WR 60.0%, PF = 2.08`; `OOS WR 50.0%, PF = 2.40`**).
+  2. **Lapis 2 — Target Penuh Sapu Dasar Lama `1.0 Fib` (`crashLo * 0.996`, `-20%+`, misal `$40,665`): Wajib Cicil Mayoritas di Lapis 1 Lebih Dulu!**
+     - Menahan `100%` posisi secara serakah demi `1.0 Fib` tanpa mengunci profit utama di `0.50–0.618 Fib` membuat tingkat pencapaian target **anjlok separuh dari `78.6%–85.7%` menjadi hanya `42.9%–43.8%`** (`4H OOS 2024–2026: 2/6 = 33.3%`; `1H OOS: 1/4 = 25.0%`), dan jika menggunakan SL ketat `+3.5%` justru **berbalik RUGI di `OOS 2024–2026` (`Exact-TP 16.7%, PF = 0.65`)** karena `4 dari 6` kasus modern (`Des 2025 $91.9k -> $84.5k`, `Mar 2026 $73.3k -> $65k`) memantul keras dari area `0.50–0.618 Fib` sebelum menjebol `crashLo`! (`1.0 Fib` hanya tembus langsung bila di lantai `0.618 Fib` nanti `Jeroan BOCOR` sesuai Pelajaran #3: `CB <= -10 bps` + `SpotΔ` merah pekat, seperti `5 Jan 2026 $94.2k -> $83.4k -> $60k` saat `7D CB = -8.9 bps`).
+  3. **Pelindung Wajib Pelajaran #14 & Arah Biaya *Funding*:**
+     - **Dilarang keras** memasang `1x` Wide-SL `+10.6%` apabila `3` syarat *True Cycle Bottom* (Pelajaran #14: `MVRV >= 110+ hari < 1.0`, `Retail L/S <= 1.20`, dan `Coinbase Premium` rutin hijau `>= 45%` jam positif) **sudah terpenuhi** — karena itulah penyebab kekalahan penuh `-10.2%` pada `13 Des 2022` (`$17,392 -> $23,000` pasca-bottom FTX).
+     - **Koreksi Mekanika *Funding*:** Posisi *Short* hanya **menerima** bayaran *funding* saat *funding* **positif (`> 0%`, seperti tepat di pucuk *squeeze* `+0.0100%`)**, dan justru **membayar** biaya ke *Long* saat *funding* berubah **negatif (`< 0%`)** di tengah perjalanan turun.
+
+---
+
 ## Daftar Permanen Konsep Populer CT yang Ditolak (*Falsified Out-of-Sample*)
 1. **CME Weekend Gap Fill (`Friday 21:00 UTC Close`):** *First-passage* tutup gap duluan hanya `48.5%` (saat *weekend pump*, fade `PF 0.58`) dan `40.9%` (saat *weekend dump* — `59.1%` malah lanjut jebol).
 2. **Untapped Equal Highs (`EQH`) Magnet:** Peluang tersentuh 5 hari `61.6%` vs level acak jarak sama `64.5%` (*Lift* `-2.9%` — murni ilusi volatilitas).
