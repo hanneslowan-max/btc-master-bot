@@ -47,6 +47,7 @@ import {
   evaluateShortReloadGuard,
   evaluateShortWashout,
   evaluateSpotBuyingReturn,
+  evaluateSwingMicroscope,
   evaluateToppingProcess,
   evaluateTrappedLateLongs,
   evaluateTrappedLateShorts,
@@ -579,6 +580,7 @@ export function buildLtfRadars({ micro, eng = null, bars4h = null, derivs = null
     bear_range_high_purge: evaluateBearRangeHighPurge(micro, eng, bars4h),
     retail_short_capitulation: evaluateRetailShortCapitulation(micro),
     failed_breakdown_squeeze: evaluateFailedBreakdownSqueeze(micro, eng, bars4h),
+    swing_microscope: evaluateSwingMicroscope(micro, eng, bars4h),
   };
 }
 

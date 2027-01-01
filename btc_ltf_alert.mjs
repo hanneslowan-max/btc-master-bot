@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.27.0 (Simplified ELI15 Telegram Copy + 28-Trigger Multi-Venue Orderflow Suite)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.28.0 (Simplified ELI15 Telegram Copy + 31-Trigger Multi-Venue Orderflow & 30m/1H/2H Swing Microscope Suite)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.27.0';
+export const LTF_ALERT_VERSION = '1.28.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -135,7 +135,7 @@ export async function fetchMicrostructure(spotRef) {
     bin4hP1, bin4hP2, bin4hP3, cb1hHist, hlFundHist,
     okxSwapOiHist, bybitOi1h, binPerp1h,
     gateContract, derPerpTick, htxFund, krkTick, binPerpPrem, bybTick,
-    binGlobalLs1h, bybitLs1h,
+    binGlobalLs1h, bybitLs1h, bin30m,
   ] = await Promise.all([
     safeJson('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=30'),
     safeJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP'),
@@ -177,6 +177,7 @@ export async function fetchMicrostructure(spotRef) {
     safeJson('https://api.bybit.com/v5/market/tickers?category=linear&symbol=BTCUSDT', 5000),
     safeJson('https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=48', 4500),
     safeJson('https://api.bybit.com/v5/market/account-ratio?category=linear&symbol=BTCUSDT&period=1h&limit=48', 4500),
+    safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=30m&limit=200', 5500),
   ]);
   const bin4hMap = new Map();
   for (const pg of [bin4hP3, bin4hP2, bin4hP1]) {
@@ -833,6 +834,14 @@ export async function fetchMicrostructure(spotRef) {
     bid_walls: bidWalls.slice(0, 12),
     ask_walls: askWalls.slice(0, 12),
   };
+  const closed30mParsed = Array.isArray(bin30m)
+    ? bin30m
+        .filter(k => Array.isArray(k) && nowFetchMs > +k[6])
+        .map(k => ({
+          t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5],
+          delta: +(2 * +k[9] - +k[5]).toFixed(0),
+        }))
+    : [];
   microOut.funding_breadth = summarizeMultiVenueFunding(microOut);
   Object.defineProperty(microOut, 'bin_4h_bars', { value: closed4hParsed, enumerable: false });
   Object.defineProperty(microOut, 'retail_ls_1h_histories', {
@@ -840,6 +849,7 @@ export async function fetchMicrostructure(spotRef) {
     enumerable: false,
   });
   Object.defineProperty(microOut, 'bin_1h_bars', { value: closedBinParsed, enumerable: false });
+  Object.defineProperty(microOut, 'bin_30m_bars', { value: closed30mParsed, enumerable: false });
   Object.defineProperty(microOut, 'perp_oi_1h_map', { value: perpOi1hMap, enumerable: false });
   return microOut;
 }
@@ -1656,6 +1666,53 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
           ? `🚨🪤 JEBAKAN BREAKDOWN 4H GAGAL (BEAR-TRAP) + SERAPAN SPOT! (WR 77,8% · PF 4,45 · 87,5% Lanjut Sapu Atap ${fmtUsd(failedBrk.lapis2_range_high_25d_usd)}!)`
           : `🚨🪤 JEBAKAN BREAKDOWN 4H GAGAL (BEAR-TRAP) + SERAPAN SPOT! (WR 77,8% · PF 4,45 · Tutup Semua Short!)`,
         `Lantai ${fmtUsd(failedBrk.broken_support_usd)} sempat dijebol tipis ke ${fmtUsd(failedBrk.trap_low_usd)} tapi GAGAL jatuh & direbut naik 4H di ${fmtUsd(failedBrk.entry_close_4h_usd)} (SpotΔ 4J +${failedBrk.spot_delta_4h_btc} BTC, walau CB AS ${fmtSigned(failedBrk.cb_prem_bps, ' bps', 1)}) • Stay-Short hancur (PF 0,15 / Bear WR 0%)! • SL ${fmtUsd(failedBrk.stop_loss_usd)} • Lapis 1 (Pucuk 7H): ${fmtUsd(failedBrk.lapis1_peak1_usd)} • Lapis 2 Domino (Atap 25H${failedBrk.chain_sweep_high_prob ? ' · 87,5% Chain-Sweep' : ''}): ${fmtUsd(failedBrk.lapis2_range_high_25d_usd)}–${fmtUsd(failedBrk.lapis2_overshoot_usd)}`
+      );
+    }
+  }
+
+  // 29–31. Multi-Timeframe 30m / 1H / 2H Swing Microscope Suite (Pelajaran #18, 181,152 15m Bars 2022–2026 Net 12bps)
+  const microScope = evaluateSwingMicroscope(micro, eng, bars4h);
+  if (microScope.sniper_macro_long?.triggered) {
+    const sm = microScope.sniper_macro_long;
+    const lastSmMs = state.last_fired_ms?.SNIPER_2H_MACRO_SWING_LONG ?? 0;
+    if (nowMs - lastSmMs >= 48 * 3600000) {
+      const is2h = sm.trigger_tf === '2H';
+      pushAlert(
+        'SNIPER_2H_MACRO_SWING_LONG',
+        is2h ? 'CRITICAL' : 'HIGH',
+        is2h
+          ? `🎯🔭 SNIPER ENTRY 2 JAM MACRO SWING LONG AKTIF! (WR 61,3% · PF 3,43 · OOS WR 68,8% PF 3,70!)`
+          : `🎯🔭 SNIPER DINI 1 JAM MACRO SWING LONG AKTIF! (WR 53,8% · PF 2,09 · OOS PF 2,11)`,
+        `Zona diskon 21H (${sm.low_dd_21d_pct}%) & kapitulasi 5H sudah siap + Higher-Low ${sm.trigger_tf} direbut di ${fmtUsd(sm.entry_usd)} (SpotΔ +${sm.spot_delta_btc} BTC, CB AS ${fmtSigned(sm.cb_prem_bps, ' bps', 1)}) — lebih awal dr 8H! • SL ${fmtUsd(sm.stop_loss_usd)} (-${sm.risk_pct}%) • Lapis 1: ${fmtUsd(sm.lapis1_usd)} • Lapis 2 Domino (Atap 21H): ${fmtUsd(sm.lapis2_usd)}`
+      );
+    }
+  }
+  if (microScope.early_1h_bear_trap?.triggered && !failedBrk.triggered) {
+    const eb = microScope.early_1h_bear_trap;
+    const lastEbMs = state.last_fired_ms?.EARLY_1H_BEAR_TRAP_RECLAIM ?? 0;
+    if (nowMs - lastEbMs >= 18 * 3600000) {
+      pushAlert(
+        'EARLY_1H_BEAR_TRAP_RECLAIM',
+        'HIGH',
+        `⚡🪤 DETEKSI DINI 1 JAM BEAR-TRAP RECLAIM (+1–3 Jam Lebih Cepat dr 4H · WR 75,0% · PF 2,62!)`,
+        `Lantai 4H ${fmtUsd(eb.broken_support_usd)} yg sempat patah ke ${fmtUsd(eb.trap_low_usd)} langsung direbut naik oleh Close 1H ${fmtUsd(eb.entry_1h_usd)} > 4H EMA20 (${fmtUsd(eb.ema20_4h_usd)}) dgn belanja Spot (+${eb.spot_delta_1h_btc} BTC / 4J +${eb.spot_delta_4h_btc} BTC) • Tutup Short bawah lebih cepat! • SL ${fmtUsd(eb.stop_loss_usd)} • Lapis 1: ${fmtUsd(eb.lapis1_peak1_usd)} • Lapis 2 Domino: ${fmtUsd(eb.lapis2_range_high_25d_usd)}`
+      );
+    }
+  }
+  if (microScope.bear_early_exit_alarm?.triggered) {
+    const ex = microScope.bear_early_exit_alarm;
+    const lastExMs = state.last_fired_ms?.BEAR_SWING_EARLY_EXIT_DANGER ?? 0;
+    if (nowMs - lastExMs >= 12 * 3600000) {
+      const forLong = ex.protect_side === 'PROTECT_SWING_LONG';
+      pushAlert(
+        'BEAR_SWING_EARLY_EXIT_DANGER',
+        'CRITICAL',
+        forLong
+          ? `🚨🛡️ ALARM BAHAYA DINI ${ex.trigger_tf} — AMANKAN UNTUNG SWING LONG BEAR! (Beat 4H ${ex.historical_beat_4h_pct}% · OOS PF ${ex.oos_pf})`
+          : `🚨🛡️ ALARM BAHAYA DINI ${ex.trigger_tf} — AMANKAN UNTUNG SWING SHORT BEAR! (Beat 4H ${ex.historical_beat_4h_pct}% · OOS PF ${ex.oos_pf})`,
+        forLong
+          ? `Setelah reli Bear +${ex.move_from_extreme_pct}% dari dasar ${fmtUsd(ex.ref_extreme_usd)}, mikroskop ${ex.trigger_tf} mendeteksi ${ex.reason_label} di ${fmtUsd(ex.trigger_close_usd)} (SpotΔ ${ex.spot_delta_btc} BTC [${ex.spot_delta_z}σ], CB AS ${fmtSigned(ex.cb_prem_bps, ' bps', 1)}) — kunci mayoritas profit Long sebelum tergerus balik ke Lapis 1 ${fmtUsd(ex.lapis1_retrace_usd)} / Lapis 2 ${fmtUsd(ex.lapis2_retrace_usd)}!`
+          : `Setelah penurunan Bear -${ex.move_from_extreme_pct}% dari pucuk ${fmtUsd(ex.ref_extreme_usd)}, mikroskop ${ex.trigger_tf} mendeteksi ${ex.reason_label} di ${fmtUsd(ex.trigger_close_usd)} (SpotΔ +${ex.spot_delta_btc} BTC [+${ex.spot_delta_z}σ], CB AS ${fmtSigned(ex.cb_prem_bps, ' bps', 1)}) — amankan profit Short sebelum pantulan ke Lapis 1 ${fmtUsd(ex.lapis1_retrace_usd)} / Lapis 2 ${fmtUsd(ex.lapis2_retrace_usd)}!`
       );
     }
   }
@@ -5696,8 +5753,596 @@ export function evaluateFailedBreakdownSqueeze(micro, eng = null, bars4h = null)
   };
 }
 
-export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null, rangePurge = null, shortCap = null, failedBrk = null) {
+// ============================================================================
+// MULTI-TIMEFRAME 30m / 1H / 2H SWING MICROSCOPE SUITE (Pelajaran #18 — v1.28.0)
+// Validated across 181,152 15m Spot+Perp bars (2022–2026, IS vs OOS, Net 12 bps):
+//   1. Sniper Macro Swing Long (2H Primary: ALL WR 61.3%, PF 3.43, OOS WR 68.8% PF 3.70; 1H Runner-Up: PF 2.09 / OOS PF 2.11)
+//   2. Early 1H Bear-Trap Reclaim (+1–3h ahead of 4H Close: ALL WR 75.0%, PF 2.62, IS PF 6.24, OOS PF 1.74)
+//   3. Intra-4H Supertrend Pierce Anti-Fakeout Shield (36.2% snap back before 4H close, 49.4% bounce +2% first; 15m Short OOS PF 0.79)
+//   4. Bear-Regime 30m/1H Orderflow Climax Shock & 2H Supertrend Early Danger Exit (Beat 4H 76.5%–84.2%, OOS PF 9.20–39.03; OFF in Bull!)
+// ============================================================================
+export function evaluateSwingMicroscope(micro, eng = null, bars4h = null) {
+  const raw4h = (Array.isArray(micro?.bin_4h_bars) && micro.bin_4h_bars.length >= 45)
+    ? micro.bin_4h_bars
+    : (Array.isArray(bars4h) ? bars4h : []);
+  const raw1h = (Array.isArray(micro?.bin_1h_bars) && micro.bin_1h_bars.length >= 6)
+    ? micro.bin_1h_bars
+    : (Array.isArray(micro?.closed_1h_bars) ? micro.closed_1h_bars : []);
+  const raw30m = Array.isArray(micro?.bin_30m_bars) ? micro.bin_30m_bars : [];
+
+  const inactive = {
+    active: false,
+    triggered: false,
+    tier: 'INACTIVE',
+    primary_timeframe: null,
+    regime_mode: 'UNKNOWN',
+    sniper_macro_long: { active: false, triggered: false, tier: 'INACTIVE' },
+    early_1h_bear_trap: { active: false, triggered: false, tier: 'INACTIVE' },
+    intra_4h_st_shield: { active: false, tier: 'INACTIVE' },
+    bear_early_exit_alarm: { active: false, triggered: false, tier: 'INACTIVE' },
+  };
+  if (raw4h.length < 45) return inactive;
+
+  const n4 = raw4h.length;
+  const last4 = raw4h[n4 - 1];
+  const last1 = raw1h.length ? raw1h[raw1h.length - 1] : (micro?.bin_closed_1h_bar || null);
+  const last30 = raw30m.length ? raw30m[raw30m.length - 1] : null;
+  const livePx = Number(micro?.live_spot_usd ?? last1?.c ?? eng?.price_usd ?? last4?.c ?? 0);
+  if (!(livePx > 0)) return inactive;
+
+  const cbPrem = micro?.cb_prem_closed_1h_bps ?? micro?.cb_prem_bps ?? null;
+  const cbImp72 = micro?.cb_prem_improve72h_bps ?? micro?.cb_prem_improve24h_bps ?? 0;
+  const fb = micro?.funding_breadth || summarizeMultiVenueFunding(micro || {});
+  const fund8h = fb.median_pct ?? micro?.okx_funding_8h_pct ?? micro?.hl_funding_8h_pct ?? 0.005;
+  const fundMin = fb.min_pct ?? micro?.tf_bottom_8h?.fund_min32h_8h_pct ?? fund8h;
+
+  // 1. Causal 4H Indicators (EMA20, EMA50D=300, EMA200D=1200, Supertrend(10,3), RSI14, SpotDelta Z)
+  const closes4 = raw4h.map(b => +b.c);
+  const e20_4 = ema(closes4, 20);
+  const e300_4 = n4 >= 310 ? ema(closes4, 300) : null;
+  const e1200_4 = n4 >= 320 ? ema(closes4, Math.min(1200, n4)) : null;
+  const ema200dUsd = Number(micro?.ema200d_usd ?? (e1200_4 ? e1200_4[n4 - 1] : 0));
+  const ema50dUsd = Number(micro?.ema50d_usd ?? (e300_4 ? e300_4[n4 - 1] : 0));
+
+  let isBullMacro = false;
+  if (typeof micro?.is_bull_regime === 'boolean') isBullMacro = micro.is_bull_regime;
+  else if (typeof micro?.is_bear_regime === 'boolean') isBullMacro = !micro.is_bear_regime;
+  else if (ema200dUsd > 0) isBullMacro = (ema50dUsd > ema200dUsd) || (livePx >= ema200dUsd);
+  else isBullMacro = eng?.htf_4h_anchor?.e1b_long_only_status === 'LONG_100';
+
+  const isBearElastic = !isBullMacro && (
+    micro?.is_bear_elastic === true ||
+    (ema200dUsd > 0 && livePx <= ema200dUsd * 0.82)
+  );
+
+  const st4 = supertrend(raw4h, 10, 3.0);
+  const rsi4 = Array(n4).fill(50);
+  {
+    let ag = 0, al = 0;
+    for (let i = 1; i < n4; i++) {
+      const ch = closes4[i] - closes4[i - 1], g = ch > 0 ? ch : 0, l = ch < 0 ? -ch : 0;
+      if (i <= 14) {
+        ag += g / 14; al += l / 14;
+        if (i === 14) rsi4[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+      } else {
+        ag = (ag * 13 + g) / 14; al = (al * 13 + l) / 14;
+        rsi4[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+      }
+    }
+  }
+  const zDelta4 = Array(n4).fill(0);
+  for (let i = 18; i < n4; i++) {
+    const w = Math.min(180, i);
+    let s = 0, q = 0, cnt = 0;
+    for (let j = i - w + 1; j <= i; j++) {
+      const d = Number(raw4h[j].delta ?? 0);
+      s += d; cnt++;
+    }
+    const m = cnt ? s / cnt : 0;
+    for (let j = i - w + 1; j <= i; j++) {
+      const d = Number(raw4h[j].delta ?? 0);
+      q += (d - m) ** 2;
+    }
+    const sd = Math.sqrt(q / Math.max(1, cnt)) || 1;
+    zDelta4[i] = ((Number(raw4h[i].delta ?? 0)) - m) / sd;
+  }
+
+  // Helper: aggregate exact closed 2H bars from closed 1H bars (even UTC 2-hour boundaries)
+  const bars2h = [];
+  if (raw1h.length >= 4) {
+    const bMap = new Map();
+    for (const b of raw1h) {
+      if (!b || !isFinite(+b.t)) continue;
+      const bTs = Math.floor(+b.t / 7200000) * 7200000;
+      let g = bMap.get(bTs);
+      if (!g) {
+        g = { t: bTs, closeTs: bTs + 7200000, o: +b.o, h: +b.h, l: +b.l, c: +b.c, v: +(b.v ?? 0), delta: +(b.delta ?? 0), count: 1 };
+        bMap.set(bTs, g);
+      } else {
+        if (+b.h > g.h) g.h = +b.h;
+        if (+b.l < g.l) g.l = +b.l;
+        g.c = +b.c;
+        g.v += +(b.v ?? 0);
+        g.delta += +(b.delta ?? 0);
+        g.count++;
+      }
+    }
+    for (const g of [...bMap.values()].sort((a, b) => a.t - b.t)) {
+      if (g.count === 2) bars2h.push(g);
+    }
+  }
+
+  const computeFlowStats = (arr, winBase) => {
+    if (!arr.length) return null;
+    const cArr = arr.map(x => +x.c);
+    const e12 = ema(cArr, 12);
+    const e20 = ema(cArr, 20);
+    const st = arr.length >= 12 ? supertrend(arr, 10, 3.0) : null;
+    const idx = arr.length - 1;
+    const cur = arr[idx];
+    const w = Math.min(idx, winBase * 3);
+    let sdZ = 0, volRatio = 1;
+    if (w >= Math.min(8, winBase)) {
+      let sD = 0, sD2 = 0, sV = 0;
+      for (let j = idx - w; j < idx; j++) {
+        const d = +(arr[j].delta ?? 0), v = +(arr[j].v ?? 0);
+        sD += d; sD2 += d * d; sV += v;
+      }
+      const mD = sD / w;
+      const stdD = Math.sqrt(Math.max(1, sD2 / w - mD * mD));
+      sdZ = (+(cur.delta ?? 0) - mD) / stdD;
+      const avgV = sV / w;
+      volRatio = avgV > 0 ? (+(cur.v ?? 0) / avgV) : 1;
+    }
+    return {
+      cur,
+      prev1: idx >= 1 ? arr[idx - 1] : null,
+      prev2: idx >= 2 ? arr[idx - 2] : null,
+      ema12: e12[idx],
+      ema20: e20[idx],
+      stDir: st ? (st.dir[idx] > 0 ? 'UP' : 'DOWN') : null,
+      prevStDir: (st && idx >= 1) ? (st.dir[idx - 1] > 0 ? 'UP' : 'DOWN') : null,
+      stLine: st ? st.line[idx] : null,
+      sdZ: +sdZ.toFixed(2),
+      volRatio: +volRatio.toFixed(2),
+    };
+  };
+
+  const st30m = computeFlowStats(raw30m, 48);
+  const st1h = computeFlowStats(raw1h, 24);
+  const st2h = computeFlowStats(bars2h, 12);
+
+  // --------------------------------------------------------------------------
+  // MODULE 1: 2H / 1H SNIPER MACRO SWING LONG (Trigger #29)
+  // --------------------------------------------------------------------------
+  let sniperMacroLong = { active: false, triggered: false, tier: 'INACTIVE' };
+  if (n4 >= 126 && (st2h || st1h)) {
+    let hi21 = -Infinity, lo21 = Infinity, hi7 = -Infinity, lo7 = Infinity, lo7Idx = n4 - 1;
+    for (let j = n4 - 126; j < n4; j++) {
+      if (+raw4h[j].h > hi21) hi21 = +raw4h[j].h;
+      if (+raw4h[j].l < lo21) lo21 = +raw4h[j].l;
+      if (j >= n4 - 42) {
+        if (+raw4h[j].h > hi7) hi7 = +raw4h[j].h;
+        if (+raw4h[j].l <= lo7) { lo7 = +raw4h[j].l; lo7Idx = j; }
+      }
+    }
+    const refPx = st1h?.cur?.c ?? livePx;
+    const trueLo7 = Math.min(lo7, st1h?.prev1?.l ?? Infinity, st1h?.prev2?.l ?? Infinity);
+    const lowDd21Pct = +(((trueLo7 / hi21) - 1) * 100).toFixed(2);
+    const pos21Pct = hi21 > lo21 ? +(((refPx - lo21) / (hi21 - lo21)) * 100).toFixed(1) : 50;
+    const bounceLo7Pct = +(((refPx / trueLo7) - 1) * 100).toFixed(2);
+    const ageLo7Bars = (n4 - 1) - lo7Idx;
+
+    let minZ4_5d = 10, minRsi4_5d = 100;
+    for (let j = Math.max(0, n4 - 30); j < n4; j++) {
+      if (zDelta4[j] < minZ4_5d) minZ4_5d = zDelta4[j];
+      if (rsi4[j] < minRsi4_5d) minRsi4_5d = rsi4[j];
+    }
+    const hadCap = (minZ4_5d <= -2.0 && minRsi4_5d <= 29.0) || (fundMin != null && fundMin <= -0.0020);
+    const inValue = lowDd21Pct <= -10.5 && pos21Pct <= 35 && ageLo7Bars >= 2 && bounceLo7Pct >= 1.0 && bounceLo7Pct <= 7.5;
+    const regimeAllowed = isBullMacro || isBearElastic;
+
+    if (inValue && hadCap) {
+      if (!regimeAllowed) {
+        sniperMacroLong = {
+          active: true,
+          triggered: false,
+          tier: 'BLOCKED_BEAR_NO_MANS_LAND',
+          low_dd_21d_pct: lowDd21Pct,
+          pos_21d_pct: pos21Pct,
+        };
+      } else {
+        const latest1hCloseMs = last1 ? (+last1.t + 3600000) : null;
+        const is2hAligned = Boolean(st2h && (!latest1hCloseMs || st2h.cur.closeTs === latest1hCloseMs));
+        const checkTfSniper = (tfStat, tfLbl) => {
+          if (!tfStat || !tfStat.prev1 || !tfStat.prev2) return null;
+          const b = tfStat.cur;
+          const hlOk = +b.l > Math.min(+tfStat.prev1.l, +tfStat.prev2.l) && +b.l > trueLo7 * 1.002;
+          const greenEma = +b.c > +b.o && +b.c > tfStat.ema12;
+          const spotOk = +(b.delta ?? 0) > 0 && (+(b.delta ?? 0) + +(tfStat.prev1.delta ?? 0)) > 0;
+          if (!(hlOk && greenEma && spotOk)) return null;
+          return { tfLbl, entry: +b.c, spotBtc: Math.round(+(b.delta ?? 0)) };
+        };
+        const hit2h = is2hAligned ? checkTfSniper(st2h, '2H') : null;
+        const hit1h = !hit2h ? checkTfSniper(st1h, '1H') : null;
+        const hit = hit2h || hit1h;
+        const cbOk = cbPrem == null || cbPrem >= -1.0 || cbImp72 >= 5.0;
+        const fundOk = fund8h == null || fund8h <= 0.0045;
+
+        if (hit && cbOk && fundOk) {
+          const slUsd = Math.round(Math.max(trueLo7 * 0.992, hit.entry * 0.925));
+          const riskPct = +(((hit.entry - slUsd) / hit.entry) * 100).toFixed(2);
+          const lapis1Usd = Math.round(isBullMacro ? Math.max(hit.entry * 1.07, hi7) : hit.entry * 1.085);
+          const lapis2Usd = Math.round(hi21);
+          sniperMacroLong = {
+            active: true,
+            triggered: true,
+            tier: hit.tfLbl === '2H' ? 'CONFIRMED_2H_SNIPER_SWING_LONG' : 'CONFIRMED_1H_EARLY_SWING_LONG',
+            trigger_tf: hit.tfLbl,
+            entry_usd: Math.round(hit.entry),
+            stop_loss_usd: slUsd,
+            risk_pct: riskPct,
+            lapis1_usd: lapis1Usd,
+            lapis2_usd: lapis2Usd,
+            spot_delta_btc: hit.spotBtc,
+            cb_prem_bps: cbPrem,
+            low_dd_21d_pct: lowDd21Pct,
+            pos_21d_pct: pos21Pct,
+            swing_low_7d_usd: Math.round(trueLo7),
+          };
+        } else if (hit && !cbOk) {
+          sniperMacroLong = {
+            active: true,
+            triggered: false,
+            tier: 'BLOCKED_US_COINBASE_DUMPING',
+            trigger_tf: hit.tfLbl,
+            entry_usd: Math.round(hit.entry),
+            cb_prem_bps: cbPrem,
+            low_dd_21d_pct: lowDd21Pct,
+          };
+        } else {
+          sniperMacroLong = {
+            active: true,
+            triggered: false,
+            tier: 'WATCH_VALUE_ZONE_WAIT_2H_RECLAIM',
+            low_dd_21d_pct: lowDd21Pct,
+            pos_21d_pct: pos21Pct,
+            swing_low_7d_usd: Math.round(trueLo7),
+          };
+        }
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // MODULE 2: 1H EARLY BEAR-TRAP RECLAIM (Trigger #30 — +1–3h ahead of 4H Close)
+  // --------------------------------------------------------------------------
+  let early1hBearTrap = { active: false, triggered: false, tier: 'INACTIVE' };
+  if (!isBullMacro && n4 >= 45 && last1) {
+    const close1hMs = +last1.t + 3600000;
+    const isExact4hBoundary = (close1hMs % (4 * 3600000)) === 0;
+    // Scan last 6 closed 4H bars for a shallow (< 2.0%) support/4H-ST breakdown that hasn't already reclaimed on a closed 4H bar
+    for (let bIdx = n4 - 1; bIdx >= Math.max(42, n4 - 6); bIdx--) {
+      const brk4 = raw4h[bIdx], prev4 = raw4h[bIdx - 1];
+      let brokenFloor = null, brokenType = null;
+      if (st4.dir[bIdx - 1] > 0 && st4.dir[bIdx] < 0) {
+        brokenFloor = st4.line[bIdx - 1];
+        brokenType = '4H_SUPERTREND';
+      } else {
+        let minCl = Infinity, minLo25 = Infinity;
+        for (let j = Math.max(0, bIdx - 150); j < bIdx; j++) if (+raw4h[j].l < minLo25) minLo25 = +raw4h[j].l;
+        for (let j = Math.max(0, bIdx - 36); j <= bIdx - 3; j++) if (+raw4h[j].c < minCl) minCl = +raw4h[j].c;
+        if (+prev4.c > minCl * 1.002 && +brk4.c < minCl && minCl > minLo25 * 1.015) {
+          brokenFloor = minCl;
+          brokenType = '4H_SUPPORT_SHELF';
+        }
+      }
+      if (!brokenFloor) continue;
+      const depthPct = ((brokenFloor - (+brk4.c)) / brokenFloor) * 100;
+      if (depthPct < 0.03 || depthPct > 2.00) continue;
+
+      let trapLow = +brk4.l, already4hReclaimed = false;
+      for (let k = bIdx + 1; k < n4; k++) {
+        if (+raw4h[k].l < trapLow) trapLow = +raw4h[k].l;
+        if (+raw4h[k].c > brokenFloor * 1.002 && +raw4h[k].c > e20_4[k]) already4hReclaimed = true;
+      }
+      if (already4hReclaimed) break;
+      // Include recent 1H lows after brk4 close
+      const brkCloseMs = +brk4.t + 14400000;
+      for (const hBar of raw1h.slice(-24)) {
+        if (+hBar.t >= brkCloseMs && +hBar.l < trapLow) trapLow = +hBar.l;
+      }
+      if (((brokenFloor - trapLow) / brokenFloor) * 100 > 2.60) continue;
+
+      const refEma4h = e20_4[n4 - 1];
+      if (!isExact4hBoundary && +last1.t >= brkCloseMs && +last1.c > brokenFloor * 1.002 && +last1.c > refEma4h && +last1.c > +last1.o) {
+        const last4h1Bars = raw1h.slice(-4);
+        const spot4hRoll = last4h1Bars.length >= 2
+          ? Math.round(last4h1Bars.reduce((s, x) => s + (+(x.delta ?? 0)), 0))
+          : Math.round(+(micro?.bin_spot_delta_4h_live_btc ?? last1.delta ?? 0));
+        const spot1hBtc = Math.round(+(last1.delta ?? 0));
+        let peak1 = 0, hi25d = 0;
+        for (let j = Math.max(0, bIdx - 42); j < bIdx; j++) if (+raw4h[j].h > peak1) peak1 = +raw4h[j].h;
+        for (let j = Math.max(0, bIdx - 150); j < bIdx; j++) if (+raw4h[j].h > hi25d) hi25d = +raw4h[j].h;
+        const slUsd = Math.round(trapLow * 0.997);
+        if (spot1hBtc > 0 && spot4hRoll > 0 && (fund8h == null || fund8h <= 0.008)) {
+          early1hBearTrap = {
+            active: true,
+            triggered: true,
+            tier: 'CONFIRMED_EARLY_1H_BEAR_TRAP',
+            broken_type: brokenType,
+            broken_support_usd: Math.round(brokenFloor),
+            trap_low_usd: Math.round(trapLow),
+            entry_1h_usd: Math.round(+last1.c),
+            ema20_4h_usd: Math.round(refEma4h),
+            spot_delta_1h_btc: spot1hBtc,
+            spot_delta_4h_btc: spot4hRoll,
+            stop_loss_usd: slUsd,
+            lapis1_peak1_usd: Math.round(peak1),
+            lapis2_range_high_25d_usd: Math.round(Math.max(peak1, hi25d)),
+          };
+        } else if (spot1hBtc <= 0 || spot4hRoll <= 0) {
+          early1hBearTrap = {
+            active: true,
+            triggered: false,
+            tier: 'BLOCKED_HOLLOW_1H_NO_SPOT',
+            broken_support_usd: Math.round(brokenFloor),
+            entry_1h_usd: Math.round(+last1.c),
+            spot_delta_1h_btc: spot1hBtc,
+          };
+        }
+      }
+      break;
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // MODULE 3: INTRA-4H SUPERTREND PIERCE ANTI-FAKEOUT SHIELD (Mitos #18)
+  // --------------------------------------------------------------------------
+  let intra4hStShield = { active: false, tier: 'INACTIVE' };
+  {
+    const st4Dir = eng?.htf_4h_anchor?.supertrend_dir ?? (st4.dir[n4 - 1] > 0 ? 'UP' : 'DOWN');
+    const st4Line = Number(eng?.htf_4h_anchor?.supertrend_line_usd ?? st4.line[n4 - 1] ?? 0);
+    const close1hMs = last1 ? (+last1.t + 3600000) : null;
+    const isExact4hClose = close1hMs ? ((close1hMs % (4 * 3600000)) === 0) : false;
+    const minProbePx = Math.min(
+      livePx,
+      last1?.c ?? Infinity,
+      last30?.c ?? Infinity
+    );
+    if (st4Dir === 'UP' && st4Line > 0 && minProbePx < st4Line * 0.9995 && !isExact4hClose) {
+      const piercePct = +(((st4Line - minProbePx) / st4Line) * 100).toFixed(2);
+      const minsLeft = close1hMs
+        ? Math.max(0, Math.round(((Math.ceil(close1hMs / (4 * 3600000)) * (4 * 3600000)) - close1hMs) / 60000))
+        : null;
+      intra4hStShield = {
+        active: true,
+        tier: 'INTRA_4H_ST_PIERCE_WAIT_4H_CLOSE',
+        st4_line_usd: Math.round(st4Line),
+        probe_price_usd: Math.round(minProbePx),
+        pierce_pct: piercePct,
+        mins_to_4h_close: minsLeft,
+        historical_snapback_pct: 36.2,
+        historical_bounce_2pct_first_pct: 49.4,
+      };
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // MODULE 4: BEAR-REGIME 30m/1H ORDERFLOW SHOCK & 2H ST EARLY DANGER EXIT (Trigger #31)
+  // --------------------------------------------------------------------------
+  let bearEarlyExit = isBullMacro
+    ? { active: false, triggered: false, tier: 'BULL_REGIME_HOLD_4H_ST' }
+    : { active: false, triggered: false, tier: 'INACTIVE' };
+
+  if (!isBullMacro && n4 >= 84 && (st30m || st1h || st2h)) {
+    let hi7 = -Infinity, lo7 = Infinity, hi14 = -Infinity, lo14 = Infinity;
+    for (let j = n4 - 84; j < n4; j++) {
+      if (+raw4h[j].h > hi14) hi14 = +raw4h[j].h;
+      if (+raw4h[j].l < lo14) lo14 = +raw4h[j].l;
+      if (j >= n4 - 42) {
+        if (+raw4h[j].h > hi7) hi7 = +raw4h[j].h;
+        if (+raw4h[j].l < lo7) lo7 = +raw4h[j].l;
+      }
+    }
+    for (const hb of raw1h.slice(-12)) {
+      if (+hb.h > hi7) hi7 = +hb.h;
+      if (+hb.l < lo7) lo7 = +hb.l;
+      if (+hb.h > hi14) hi14 = +hb.h;
+      if (+hb.l < lo14) lo14 = +hb.l;
+    }
+    const pos14Pct = hi14 > lo14 ? ((livePx - lo14) / (hi14 - lo14)) * 100 : 50;
+    const rallyFromLo7Pct = lo7 > 0 ? +(((hi7 - lo7) / lo7) * 100).toFixed(2) : 0;
+    const curAboveLo7Pct = lo7 > 0 ? +(((livePx - lo7) / lo7) * 100).toFixed(2) : 0;
+    const curBelowHi7Pct = hi7 > 0 ? +(((hi7 - livePx) / hi7) * 100).toFixed(2) : 0;
+    const latest1hCloseMs = last1 ? (+last1.t + 3600000) : null;
+    const is2hAligned = Boolean(st2h && (!latest1hCloseMs || st2h.cur.closeTs === latest1hCloseMs));
+
+    // Path A: Protect Open Bear Swing LONG (after >= +3.5% rally & still holding >= +2.0% above lo7)
+    if (rallyFromLo7Pct >= 3.5 && curAboveLo7Pct >= 2.0 && pos14Pct >= 45) {
+      const checkDumpShock = (sObj, tfLbl, beatPct, oosPf) => {
+        if (!sObj) return null;
+        const b = sObj.cur;
+        if (+b.c < +b.o && +b.c < sObj.ema20 && sObj.sdZ <= -2.0 && sObj.volRatio >= 1.8 && cbPrem != null && cbPrem <= -2.0) {
+          return {
+            tfLbl,
+            beatPct,
+            oosPf,
+            reason: `Ledakan Buangan Paus Spot ${tfLbl} (${sObj.sdZ}σ, Vol ${sObj.volRatio}x) + Patah EMA20`,
+            closeUsd: Math.round(+b.c),
+            spotBtc: Math.round(+(b.delta ?? 0)),
+            sdZ: sObj.sdZ,
+          };
+        }
+        return null;
+      };
+      const shock30 = checkDumpShock(st30m, '30m', 76.5, 9.20);
+      const shock1h = !shock30 ? checkDumpShock(st1h, '1H', 83.3, 9.77) : null;
+      const flip2h = (!shock30 && !shock1h && is2hAligned && curAboveLo7Pct >= 3.5 && st2h.prevStDir === 'UP' && st2h.stDir === 'DOWN' && (cbPrem == null || cbPrem <= -1.5))
+        ? {
+            tfLbl: '2H',
+            beatPct: 84.2,
+            oosPf: 39.03,
+            reason: '2H Supertrend(10,3) Patah TURUN di Pucuk Pantulan Bear',
+            closeUsd: Math.round(+st2h.cur.c),
+            spotBtc: Math.round(+(st2h.cur.delta ?? 0)),
+            sdZ: st2h.sdZ,
+          }
+        : null;
+      const hit = shock1h || shock30 || flip2h;
+      if (hit) {
+        bearEarlyExit = {
+          active: true,
+          triggered: true,
+          tier: 'DANGER_EXIT_BEAR_SWING_LONG',
+          protect_side: 'PROTECT_SWING_LONG',
+          trigger_tf: hit.tfLbl,
+          reason_label: hit.reason,
+          trigger_close_usd: hit.closeUsd,
+          spot_delta_btc: hit.spotBtc,
+          spot_delta_z: hit.sdZ,
+          cb_prem_bps: cbPrem,
+          ref_extreme_usd: Math.round(lo7),
+          peak_extreme_usd: Math.round(hi7),
+          move_from_extreme_pct: rallyFromLo7Pct,
+          historical_beat_4h_pct: hit.beatPct,
+          oos_pf: hit.oosPf,
+          lapis1_retrace_usd: Math.round(hi7 - 0.50 * (hi7 - lo7)),
+          lapis2_retrace_usd: Math.round(lo7),
+        };
+      }
+    }
+
+    // Path B: Protect Open Bear Swing SHORT (after >= -3.5% drop from hi7 & still >= -2.0% below hi7)
+    if (!bearEarlyExit.triggered && curBelowHi7Pct >= 2.0 && ((hi7 - lo7) / hi7) * 100 >= 3.5 && pos14Pct <= 55) {
+      const dropPct = +(((hi7 - lo7) / hi7) * 100).toFixed(2);
+      const checkBuyShock = (sObj, tfLbl, beatPct, oosPf) => {
+        if (!sObj) return null;
+        const b = sObj.cur;
+        if (+b.c > +b.o && +b.c > sObj.ema20 && sObj.sdZ >= 2.0 && sObj.volRatio >= 1.8 && cbPrem != null && cbPrem >= 0.0) {
+          return {
+            tfLbl,
+            beatPct,
+            oosPf,
+            reason: `Ledakan Borongan Paus Spot ${tfLbl} (+${sObj.sdZ}σ, Vol ${sObj.volRatio}x) + Coinbase AS Hijau`,
+            closeUsd: Math.round(+b.c),
+            spotBtc: Math.round(+(b.delta ?? 0)),
+            sdZ: sObj.sdZ,
+          };
+        }
+        return null;
+      };
+      const shock30 = checkBuyShock(st30m, '30m', 76.5, 9.20);
+      const shock1h = !shock30 ? checkBuyShock(st1h, '1H', 83.3, 9.77) : null;
+      const flip2h = (!shock30 && !shock1h && is2hAligned && pos14Pct <= 32 && st2h.prevStDir === 'DOWN' && st2h.stDir === 'UP' && +(st2h.cur.delta ?? 0) > 0 && cbPrem != null && cbPrem >= 0.0)
+        ? {
+            tfLbl: '2H',
+            beatPct: 84.2,
+            oosPf: 39.03,
+            reason: '2H Supertrend(10,3) Berbalik NAIK di Lantai Bawah + Spot & AS Beli',
+            closeUsd: Math.round(+st2h.cur.c),
+            spotBtc: Math.round(+(st2h.cur.delta ?? 0)),
+            sdZ: st2h.sdZ,
+          }
+        : null;
+      const hit = shock1h || shock30 || flip2h;
+      if (hit) {
+        bearEarlyExit = {
+          active: true,
+          triggered: true,
+          tier: 'DANGER_EXIT_BEAR_SWING_SHORT',
+          protect_side: 'PROTECT_SWING_SHORT',
+          trigger_tf: hit.tfLbl,
+          reason_label: hit.reason,
+          trigger_close_usd: hit.closeUsd,
+          spot_delta_btc: hit.spotBtc,
+          spot_delta_z: hit.sdZ,
+          cb_prem_bps: cbPrem,
+          ref_extreme_usd: Math.round(hi7),
+          trough_extreme_usd: Math.round(lo7),
+          move_from_extreme_pct: dropPct,
+          historical_beat_4h_pct: hit.beatPct,
+          oos_pf: hit.oosPf,
+          lapis1_retrace_usd: Math.round(lo7 + 0.50 * (hi7 - lo7)),
+          lapis2_retrace_usd: Math.round(hi7),
+        };
+      }
+    }
+  }
+
+  // Unified summary priority across the 4 Microscope modules
+  let tier = 'INACTIVE';
+  let active = false;
+  let triggered = false;
+  let primaryTf = null;
+
+  if (bearEarlyExit.triggered) {
+    active = true; triggered = true; tier = bearEarlyExit.tier; primaryTf = bearEarlyExit.trigger_tf;
+  } else if (sniperMacroLong.triggered) {
+    active = true; triggered = true; tier = sniperMacroLong.tier; primaryTf = sniperMacroLong.trigger_tf;
+  } else if (early1hBearTrap.triggered) {
+    active = true; triggered = true; tier = early1hBearTrap.tier; primaryTf = '1H';
+  } else if (intra4hStShield.active) {
+    active = true; triggered = false; tier = intra4hStShield.tier; primaryTf = '4H_GUARD';
+  } else if (sniperMacroLong.active) {
+    active = true; triggered = false; tier = sniperMacroLong.tier; primaryTf = '2H';
+  } else if (early1hBearTrap.active) {
+    active = true; triggered = false; tier = early1hBearTrap.tier; primaryTf = '1H';
+  }
+
+  return {
+    active,
+    triggered,
+    tier,
+    primary_timeframe: primaryTf,
+    regime_mode: isBullMacro ? 'BULL_MACRO' : (isBearElastic ? 'BEAR_ELASTIC_DISCOUNT' : 'BEAR_SUB_200D'),
+    latest_2h_st_dir: st2h?.stDir ?? null,
+    latest_2h_st_line_usd: st2h?.stLine ? Math.round(st2h.stLine) : null,
+    spot_delta_30m_z: st30m?.sdZ ?? null,
+    spot_delta_1h_z: st1h?.sdZ ?? null,
+    sniper_macro_long: sniperMacroLong,
+    early_1h_bear_trap: early1hBearTrap,
+    intra_4h_st_shield: intra4hStShield,
+    bear_early_exit_alarm: bearEarlyExit,
+  };
+}
+
+export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null, rangePurge = null, shortCap = null, failedBrk = null, microScope = null) {
   const out = [];
+  if (microScope?.active) {
+    if (microScope.bear_early_exit_alarm?.triggered) {
+      const ex = microScope.bear_early_exit_alarm;
+      const forLong = ex.protect_side === 'PROTECT_SWING_LONG';
+      out.push(
+        `<b>🚨🔭 Alarm Mikroskop Swing ${escHtml(ex.trigger_tf)} (${forLong ? 'Amankan Profit Swing Long!' : 'Amankan Profit Swing Short!'} · Beat 4H ${ex.historical_beat_4h_pct}%):</b>`,
+        forLong
+          ? `• Setelah reli Bear <b>+${ex.move_from_extreme_pct}%</b> dari dasar <b>${fmtUsd(ex.ref_extreme_usd)}</b>, terdeteksi <b>${escHtml(ex.reason_label)}</b> di <b>${fmtUsd(ex.trigger_close_usd)}</b> (SpotΔ <b>${ex.spot_delta_btc} BTC</b>, CB AS <b>${fmtSigned(ex.cb_prem_bps, ' bps', 1)}</b>) — kunci mayoritas untung Long sebelum tergerus ke <b>Lapis 1 ${fmtUsd(ex.lapis1_retrace_usd)}</b> / <b>Lapis 2 ${fmtUsd(ex.lapis2_retrace_usd)}</b>!`
+          : `• Setelah penurunan Bear <b>-${ex.move_from_extreme_pct}%</b> dari pucuk <b>${fmtUsd(ex.ref_extreme_usd)}</b>, terdeteksi <b>${escHtml(ex.reason_label)}</b> di <b>${fmtUsd(ex.trigger_close_usd)}</b> (SpotΔ <b>+${ex.spot_delta_btc} BTC</b>, CB AS <b>${fmtSigned(ex.cb_prem_bps, ' bps', 1)}</b>) — amankan untung Short sebelum pantulan ke <b>Lapis 1 ${fmtUsd(ex.lapis1_retrace_usd)}</b> / <b>Lapis 2 ${fmtUsd(ex.lapis2_retrace_usd)}</b>!`
+      );
+    }
+    if (microScope.sniper_macro_long?.triggered) {
+      const sm = microScope.sniper_macro_long;
+      out.push(
+        `<b>🎯🔭 Sniper Entry ${escHtml(sm.trigger_tf)} Macro Swing Long Aktif! (${sm.trigger_tf === '2H' ? 'WR 61,3% · PF 3,43 · OOS PF 3,70' : 'WR 53,8% · PF 2,09 · OOS PF 2,11'}):</b>`,
+        `• Zona diskon 21H (<b>${sm.low_dd_21d_pct}%</b>) &amp; kapitulasi 5H sudah siap + Higher-Low <b>${escHtml(sm.trigger_tf)}</b> direbut di <b>${fmtUsd(sm.entry_usd)}</b> (SpotΔ <b>+${sm.spot_delta_btc} BTC</b>) — masuk lebih cepat &amp; murah dr 8H!`,
+        `• <b>Peta Target 2-Lapis (SL: ${fmtUsd(sm.stop_loss_usd)}):</b> <b>Lapis 1: ${fmtUsd(sm.lapis1_usd)}</b> • <b>Lapis 2 Domino (Atap 21H): ${fmtUsd(sm.lapis2_usd)}</b>.`
+      );
+    }
+    if (microScope.early_1h_bear_trap?.triggered && !failedBrk?.triggered) {
+      const eb = microScope.early_1h_bear_trap;
+      out.push(
+        `<b>⚡🪤 Deteksi Dini 1 Jam Bear-Trap Reclaim (+1–3 Jam Lebih Awal dr 4H · WR 75,0% · PF 2,62):</b>`,
+        `• Lantai 4H <b>${fmtUsd(eb.broken_support_usd)}</b> yang sempat patah ke <b>${fmtUsd(eb.trap_low_usd)}</b> sudah direbut naik oleh Close 1H <b>${fmtUsd(eb.entry_1h_usd)}</b> disertai belanja Spot (<b>+${eb.spot_delta_1h_btc} BTC</b>) — tutup Short bawah! (SL <b>${fmtUsd(eb.stop_loss_usd)}</b> • Lapis 1 <b>${fmtUsd(eb.lapis1_peak1_usd)}</b> • Lapis 2 <b>${fmtUsd(eb.lapis2_range_high_25d_usd)}</b>).`
+      );
+    }
+    if (microScope.intra_4h_st_shield?.active) {
+      const sh = microScope.intra_4h_st_shield;
+      out.push(
+        `<b>🛡️🔭 Perisai Anti-Noise 15m/1H di Garis 4H Supertrend (${fmtUsd(sh.st4_line_usd)}):</b>`,
+        `• Harga/candle kecil sedang menusuk tipis ke <b>${fmtUsd(sh.probe_price_usd)}</b> (-${sh.pierce_pct}% di bawah 4H ST), <b>TAPI candle 4 jam belum tutup</b>! Dalam sejarah, <b>36,2%</b> tusukan 15m batal sebelum 4H tutup &amp; <b>49,4%</b> mental +2% duluan (Short 15m OOS PF 0,79 rugi) — <b>wajib tunggu Close 4H resmi!</b>`
+      );
+    }
+  }
   if (failedBrk?.active) {
     if (failedBrk.tier === 'BLOCKED_HOLLOW_RECLAIM_NO_SPOT') {
       out.push(
@@ -5950,6 +6595,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const rangePurge = evaluateBearRangeHighPurge(micro, eng, bars4h);
   const shortCap = evaluateRetailShortCapitulation(micro);
   const failedBrk = evaluateFailedBreakdownSqueeze(micro, eng, bars4h);
+  const microScope = evaluateSwingMicroscope(micro, eng, bars4h);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -5975,7 +6621,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
   const bartRadarLines = formatBearBartTelegramLines(bartWatch);
-  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll, rangePurge, shortCap, failedBrk);
+  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll, rangePurge, shortCap, failedBrk, microScope);
 
   const lines = [
     header,
@@ -6424,6 +7070,7 @@ if (isMain) {
   const bearRangeHighPurge = evaluateBearRangeHighPurge(micro, eng, feeds.bars4h);
   const retailShortCapitulation = evaluateRetailShortCapitulation(micro);
   const failedBreakdownSqueeze = evaluateFailedBreakdownSqueeze(micro, eng, feeds.bars4h);
+  const swingMicroscope = evaluateSwingMicroscope(micro, eng, feeds.bars4h);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -6490,6 +7137,7 @@ if (isMain) {
     bear_m_top_rollover: bearMTopRollover,
     bear_range_high_purge: bearRangeHighPurge,
     failed_breakdown_squeeze: failedBreakdownSqueeze,
+    swing_microscope: swingMicroscope,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {

@@ -41,6 +41,7 @@ import {
   evaluateBearRangeHighPurge,
   evaluateRetailShortCapitulation,
   evaluateFailedBreakdownSqueeze,
+  evaluateSwingMicroscope,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -2459,12 +2460,12 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
   assert.ok(flowWalls.orderbook_walls.upside_air_pocket?.gap_usd >= 1000, 'celah ruang kosong atas terdeteksi');
 
   const radarsObj = buildLtfRadars({ micro: sampleMicro, eng: ltfOut, bars4h: feeds.bars4h, nowMs: nowDec30 });
-  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar && radarsObj.bear_range_high_purge && radarsObj.retail_short_capitulation && radarsObj.failed_breakdown_squeeze);
+  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar && radarsObj.bear_range_high_purge && radarsObj.retail_short_capitulation && radarsObj.failed_breakdown_squeeze && radarsObj.swing_microscope);
   const serialized = JSON.stringify(radarsObj);
   assert.ok(!/undefined|NaN/.test(serialized));
 
   const matrixRows = buildTrapMatrixRows(radarsObj);
-  assert.equal(matrixRows.length, 12);
+  assert.equal(matrixRows.length, 13);
   for (const row of matrixRows) {
     assert.ok(row.name && row.status && row.action, row.name);
     assert.ok(!/undefined|NaN/.test(`${row.name} ${row.status} ${row.numbers} ${row.action}`), JSON.stringify(row));
@@ -2568,9 +2569,9 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     for (const [name, txt] of [['Ringkasan', ringkasTxt], ['HTF', htfTxt], ['LTF', htfTxt && ltfTxt], ['Derivatif', derivTxt], ['Scalp', scalpTxt]]) {
       assert.ok(!/\bundefined\b|\bNaN\b/.test(txt), `${name} mengandung undefined/NaN`);
     }
-    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.27)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
+    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.28)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
     assert.ok(htfTxt.includes('Anatomi dasar siklus bear sejati vs palsu (Hukum #14') && htfTxt.includes('29JAN27'));
-    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('12 radar jebakan likuidasi'));
+    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('13 radar jebakan likuidasi') && ltfTxt.includes('Mikroskop Swing 30m / 1H / 2H'));
     assert.ok(derivTxt.includes('Diagnosa kontrak jangka pendek (Jam berjalan · 1 jam · 4 jam · 6 jam)') && derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
     assert.ok(scalpTxt.includes('7/7'));
 
@@ -2959,5 +2960,202 @@ test('LTF Alert v1.27.0 (Trigger #28): evaluateFailedBreakdownSqueeze (Hukum #17
   assert.equal(w2Spring.path, 'DOUBLE_BOTTOM_PERP_SPOT_SPRING');
   assert.equal(w2Spring.entry_usd, 47929);
 });
+
+test('LTF Alert v1.28.0 (Triggers #29–#31): evaluateSwingMicroscope — Pelajaran #18 2H Sniper Long, 1H Early Bear-Trap, Intra-4H ST Anti-Noise Shield, & Bear 30m/1H Orderflow Shock Exit', () => {
+  // 1) Module 1: 2H Sniper Macro Swing Long (Trigger #29) + Coinbase Dumping & Bear No-Man's-Land Guards
+  const t0 = Date.UTC(2026, 10, 1, 0, 0, 0);
+  const bull4h = [];
+  for (let i = 0; i < 140; i++) {
+    let o = 61200, h = 62000, l = 60800, c = 61400, delta = 40;
+    if (i >= 106 && i <= 134) {
+      const p = 61400 - ((61400 - 54600) * (i - 105)) / 29;
+      o = p + 180; h = p + 320; l = p - 240; c = p; delta = -80;
+    } else if (i === 135) {
+      o = 54600; h = 54700; l = 53200; c = 53400; delta = -2600; // 21D -14.19% drawdown + 5D capitulation
+    } else if (i >= 136) {
+      o = 54100; h = 54850; l = 53850; c = 54500; delta = 90;
+    }
+    bull4h.push({ t: t0 + i * H4, o, h, l, c, v: 2600, delta });
+  }
+  const end1hOpen = bull4h[139].t + 3 * 3600000; // closes on exact 2H/4H boundary
+  const sniper1h = [];
+  for (let k = 0; k < 36; k++) {
+    let o = 54200, h = 54500, l = 53950, c = 54150, v = 1200, delta = 30;
+    if (k === 30 || k === 31) { o = 54050; h = 54300; l = 53820; c = 54100; delta = 25; }
+    else if (k === 32 || k === 33) { o = 54100; h = 54400; l = 53960; c = 54250; delta = 60; }
+    else if (k === 34) { o = 54250; h = 54600; l = 54180; c = 54550; v = 1500; delta = 140; }
+    else if (k === 35) { o = 54550; h = 55050; l = 54480; c = 54950; v = 1700; delta = 220; }
+    sniper1h.push({ t: end1hOpen - (35 - k) * 3600000, o, h, l, c, v, delta });
+  }
+
+  const sniperOk = evaluateSwingMicroscope({
+    is_bull_regime: true,
+    live_spot_usd: 54950,
+    cb_prem_bps: 2.4,
+    okx_funding_8h_pct: -0.0025,
+    hl_funding_8h_pct: -0.0022,
+    bitget_funding_8h_pct: -0.0021,
+    bin_4h_bars: bull4h,
+    bin_1h_bars: sniper1h,
+  });
+  assert.equal(sniperOk.sniper_macro_long.triggered, true);
+  assert.equal(sniperOk.sniper_macro_long.tier, 'CONFIRMED_2H_SNIPER_SWING_LONG');
+  assert.equal(sniperOk.sniper_macro_long.trigger_tf, '2H');
+  assert.equal(sniperOk.sniper_macro_long.lapis2_usd, 62000);
+
+  const sniperBlockedCb = evaluateSwingMicroscope({
+    is_bull_regime: true,
+    live_spot_usd: 54950,
+    cb_prem_bps: -12.0,
+    cb_prem_improve72h_bps: 0,
+    okx_funding_8h_pct: -0.0025,
+    bin_4h_bars: bull4h,
+    bin_1h_bars: sniper1h,
+  });
+  assert.equal(sniperBlockedCb.sniper_macro_long.triggered, false);
+  assert.equal(sniperBlockedCb.sniper_macro_long.tier, 'BLOCKED_US_COINBASE_DUMPING');
+
+  const sniperBlockedNoMansLand = evaluateSwingMicroscope({
+    is_bull_regime: false,
+    is_bear_elastic: false,
+    ema200d_usd: 62000, // 54950 > 0.82 * 62000 = 50840 -> Bear No-Man's-Land
+    live_spot_usd: 54950,
+    cb_prem_bps: 2.4,
+    okx_funding_8h_pct: -0.0025,
+    bin_4h_bars: bull4h,
+    bin_1h_bars: sniper1h,
+  });
+  assert.equal(sniperBlockedNoMansLand.sniper_macro_long.triggered, false);
+  assert.equal(sniperBlockedNoMansLand.sniper_macro_long.tier, 'BLOCKED_BEAR_NO_MANS_LAND');
+
+  // 2) Module 2: 1H Early Bear-Trap Reclaim (+1–3h ahead of 4H Close, Trigger #30) + Hollow Spot Guard
+  const bt0 = Date.parse('2026-12-01T00:00:00Z');
+  const bt4h = [];
+  for (let i = 0; i < 159; i++) {
+    let o = 48600, h = 49100, l = 48200, c = 48500, delta = 40;
+    if (i === 20) { o = 44000; h = 44500; l = 40833; c = 42000; delta = -800; }
+    else if (i === 44) { o = 49800; h = 51100; l = 49200; c = 50400; delta = 350; }
+    else if (i >= 45 && i < 116) { o = 46800; h = 47500; l = 46200; c = 47000; }
+    else if (i >= 116 && i < 136) { o = 49100; h = 49700; l = 48800; c = 49300; }
+    else if (i === 136) { o = 49800; h = 50705; l = 49500; c = 50340; delta = 290; }
+    else if (i >= 137 && i <= 155) { o = 48400; h = 48950; l = 47920; c = 48008 + ((i % 3) * 120); delta = -80; }
+    else if (i === 156) { o = 48277; h = 48362; l = 47736; c = 47849; delta = -131; } // shallow break < $48,008
+    else if (i === 157) { o = 47849; h = 48278; l = 47830; c = 48075; delta = -90; }
+    else if (i === 158) { o = 48075; h = 48452; l = 47865; c = 47896; delta = 160; }  // 4H has NOT reclaimed yet
+    bt4h.push({ t: bt0 + i * H4, o, h, l, c, v: 2500, delta });
+  }
+  const last4Close = bt4h[158].t + H4;
+  // Last 1H closes +2h into the new 4H candle (intra-4H, NOT on a 4H boundary!)
+  const bt1h = Array.from({ length: 8 }, (_, k) => {
+    const t = last4Close - (6 - k) * 3600000;
+    if (k === 7) return { t, o: 48280, h: 48750, l: 48240, c: 48690, v: 1800, delta: 145 };
+    return { t, o: 47950, h: 48250, l: 47703, c: 48120, v: 1100, delta: 40 };
+  });
+
+  const earlyBtOk = evaluateSwingMicroscope({
+    is_bear_regime: true,
+    live_spot_usd: 48690,
+    cb_prem_bps: -10.5,
+    okx_funding_8h_pct: 0.001,
+    bin_4h_bars: bt4h,
+    bin_1h_bars: bt1h,
+  });
+  assert.equal(earlyBtOk.early_1h_bear_trap.triggered, true);
+  assert.equal(earlyBtOk.early_1h_bear_trap.tier, 'CONFIRMED_EARLY_1H_BEAR_TRAP');
+  assert.equal(earlyBtOk.early_1h_bear_trap.lapis1_peak1_usd, 50705);
+  assert.equal(earlyBtOk.early_1h_bear_trap.lapis2_range_high_25d_usd, 51100);
+
+  const earlyBtHollow = evaluateSwingMicroscope({
+    is_bear_regime: true,
+    live_spot_usd: 48690,
+    cb_prem_bps: -10.5,
+    okx_funding_8h_pct: 0.001,
+    bin_4h_bars: bt4h,
+    bin_1h_bars: bt1h.map((b, idx) => (idx >= 4 ? { ...b, delta: -110 } : b)),
+  });
+  assert.equal(earlyBtHollow.early_1h_bear_trap.triggered, false);
+  assert.equal(earlyBtHollow.early_1h_bear_trap.tier, 'BLOCKED_HOLLOW_1H_NO_SPOT');
+
+  // 3) Module 3: Intra-4H Supertrend Pierce Anti-Fakeout Shield (Mitos #18 — 36.2% cancel / 15m Short OOS PF 0.79)
+  const stShield = evaluateSwingMicroscope(
+    {
+      is_bear_regime: true,
+      live_spot_usd: 48290,
+      bin_4h_bars: bt4h,
+      bin_1h_bars: bt1h.map(b => ({ ...b, c: 48310, l: 48220 })),
+    },
+    { htf_4h_anchor: { supertrend_dir: 'UP', supertrend_line_usd: 48455 } }
+  );
+  assert.equal(stShield.intra_4h_st_shield.active, true);
+  assert.equal(stShield.intra_4h_st_shield.tier, 'INTRA_4H_ST_PIERCE_WAIT_4H_CLOSE');
+  assert.equal(stShield.intra_4h_st_shield.st4_line_usd, 48455);
+
+  // 4) Module 4: Bear-Regime 30m/1H Orderflow Shock Early Danger Exit (Trigger #31) + Bull Regime OFF Guard
+  const d0 = Date.UTC(2026, 11, 15, 0, 0, 0);
+  const bearRally4h = Array.from({ length: 96 }, (_, j) => {
+    let o = 48500, h = 49200, l = 47800, c = 48600;
+    if (j === 60) { o = 46500; h = 46800; l = 45800; c = 46200; } // lo7 = $45,800
+    else if (j === 92) { o = 50800; h = 51692; l = 50600; c = 51400; } // hi7 = $51,692 (+12.86% rally)
+    else if (j >= 93) { o = 51100; h = 51300; l = 50600; c = 50900; }
+    return { t: d0 + j * H4, o, h, l, c, v: 2200, delta: 30 };
+  });
+  const end30Open = bearRally4h[95].t + H4 - 1800000;
+  const shock30m = Array.from({ length: 60 }, (_, k) => {
+    const t = end30Open - (59 - k) * 1800000;
+    if (k === 59) return { t, o: 51050, h: 51080, l: 50150, c: 50250, v: 1350, delta: -720 }; // <= -2.0σ Spot dump + >= 1.8x Vol + < EMA20
+    return { t, o: 51000, h: 51150, l: 50900, c: 51050, v: 400, delta: 15 + (k % 3) * 5 };
+  });
+
+  const bearExitLong = evaluateSwingMicroscope({
+    is_bear_regime: true,
+    live_spot_usd: 50250,
+    cb_prem_bps: -9.8,
+    bin_4h_bars: bearRally4h,
+    bin_1h_bars: bt1h.slice(-6).map((b, idx) => ({ ...b, t: bearRally4h[95].t - (5 - idx) * 3600000, o: 51000, h: 51200, l: 50200, c: 50400, v: 800, delta: -40 })),
+    bin_30m_bars: shock30m,
+  });
+  assert.equal(bearExitLong.bear_early_exit_alarm.triggered, true);
+  assert.equal(bearExitLong.bear_early_exit_alarm.tier, 'DANGER_EXIT_BEAR_SWING_LONG');
+  assert.equal(bearExitLong.bear_early_exit_alarm.trigger_tf, '30m');
+
+  const tgMicro = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, null, null, null, null, null, bearExitLong).join('\n');
+  assert.ok(tgMicro.includes('Alarm Mikroskop Swing 30m') && tgMicro.includes('Lapis 1'), 'Telegram Alarm Mikroskop Swing 2-Lapis tercetak');
+
+  const bullHold4h = evaluateSwingMicroscope({
+    is_bull_regime: true,
+    live_spot_usd: 50250,
+    cb_prem_bps: -9.8,
+    bin_4h_bars: bearRally4h,
+    bin_30m_bars: shock30m,
+  });
+  assert.equal(bullHold4h.bear_early_exit_alarm.triggered, false);
+  assert.equal(bullHold4h.bear_early_exit_alarm.tier, 'BULL_REGIME_HOLD_4H_ST');
+
+  // Symmetric Bear Short Profit Protection (1H Institutional Spot Climax Buy + Coinbase Green)
+  const bearDrop4h = Array.from({ length: 96 }, (_, j) => {
+    let o = 48500, h = 49200, l = 47800, c = 48600;
+    if (j === 62) { o = 50800; h = 51692; l = 50600; c = 51400; } // hi7 = $51,692
+    else if (j === 93) { o = 46500; h = 46800; l = 45800; c = 46200; } // lo7 = $45,800 (-11.4% drop)
+    else if (j >= 94) { o = 46400; h = 46850; l = 46200; c = 46600; }
+    return { t: d0 + j * H4, o, h, l, c, v: 2200, delta: -30 };
+  });
+  const buyShock1h = Array.from({ length: 40 }, (_, k) => {
+    const t = bearDrop4h[95].t + 2 * 3600000 - (39 - k) * 3600000;
+    if (k === 39) return { t, o: 46600, h: 47600, l: 46550, c: 47500, v: 2600, delta: 920 };
+    return { t, o: 46650, h: 46800, l: 46450, c: 46600, v: 800, delta: -15 + (k % 3) * 5 };
+  });
+  const bearExitShort = evaluateSwingMicroscope({
+    is_bear_regime: true,
+    live_spot_usd: 47500,
+    cb_prem_bps: 3.4,
+    bin_4h_bars: bearDrop4h,
+    bin_1h_bars: buyShock1h,
+  });
+  assert.equal(bearExitShort.bear_early_exit_alarm.triggered, true);
+  assert.equal(bearExitShort.bear_early_exit_alarm.tier, 'DANGER_EXIT_BEAR_SWING_SHORT');
+  assert.equal(bearExitShort.bear_early_exit_alarm.protect_side, 'PROTECT_SWING_SHORT');
+  assert.equal(bearExitShort.bear_early_exit_alarm.trigger_tf, '1H');
+});
+
 
 

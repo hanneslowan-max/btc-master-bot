@@ -1,4 +1,4 @@
-// Screen 4 — Engine LTF: risk HUD, v1.3 Chop/3-Way Directional Break & Fakeout HUD, v1.27 Tactical Orderflow Radars, and calibrated probabilities.
+// Screen 4 — Engine LTF: risk HUD, v1.3 Chop/3-Way Directional Break & Fakeout HUD, v1.28 Tactical Orderflow & 30m/1H/2H Swing Microscope Radars, and calibrated probabilities.
 import { h, replace } from '../dom.js';
 import { card, chip, kv, table, meter, check, notice, empty } from '../ui.js';
 import { mountChart, coneChart, legend } from '../charts.js';
@@ -18,7 +18,7 @@ export function viewLtf() {
   const chopCard = chopHudCard(d);
   return [
     pageHead(d, ltf),
-    notice('warning', 'Bukan sinyal entry grafik mandiri.', 'Entry LTF murni dari indikator grafik dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini menampilkan HUD risiko, peluang arah 3-way (v1.3), dan 18 radar jeroan mikrostruktur kausal (v1.27).'),
+    notice('warning', 'Bukan sinyal entry grafik mandiri.', 'Entry LTF murni dari indikator grafik dan shorting sistematis gagal validasi (PRAREG_LTF_V1) dan diblokir permanen. Layar ini menampilkan HUD risiko, peluang arah 3-way (v1.3), dan 19 radar jeroan mikrostruktur + Mikroskop Swing 30m/1H/2H kausal (v1.28).'),
     h('div', { class: 'row' }, mtfCard(d), noiseCard(d)),
     chopCard ? h('div', { class: 'row' }, chopCard) : null,
     ...tacticalRadarsSection(),
@@ -136,7 +136,7 @@ function chopHudCard(d) {
   });
 }
 
-// ---------- Tactical Microstructure & Trap Radars (btc_ltf_alert.mjs v1.27.0) ----------
+// ---------- Tactical Microstructure & Trap Radars (btc_ltf_alert.mjs v1.28.0) ----------
 export function buildTrapMatrixRows(r = {}) {
   const fb = r.funding_breadth_radar || {};
   const srg = r.short_reload_guard || {};
@@ -150,6 +150,7 @@ export function buildTrapMatrixRows(r = {}) {
   const rp = r.bear_range_high_purge || {};
   const sc = r.retail_short_capitulation || {};
   const fbs = r.failed_breakdown_squeeze || {};
+  const sm = r.swing_microscope || {};
 
   const fbMeta = L.fundingBreadthMeta(fb.tier);
   const srgMeta = L.shortReloadMeta(srg.stage);
@@ -158,6 +159,7 @@ export function buildTrapMatrixRows(r = {}) {
   const rpMeta = L.rangePurgeMeta(rp.tier);
   const scMeta = L.shortCapMeta(sc.stage);
   const fbsMeta = L.failedBreakMeta(fbs.tier);
+  const smMeta = L.swingMicroscopeMeta(sm.tier);
 
   return [
     {
@@ -304,6 +306,29 @@ export function buildTrapMatrixRows(r = {}) {
           ? 'Jangan kejar beli! Reclaim tanpa beli Spot (SpotΔ ≤ 0) gagal secara kausal (PF 0,91).'
           : 'Belum ada jebakan gagal jebol lantai 4H (Bear-Trap) yang aktif.',
     },
+    {
+      name: '13. Mikroskop Swing 30m / 1H / 2H & Perisai Anti-Noise 15m (Hukum #18)',
+      tone: smMeta.tone,
+      status: smMeta.label,
+      numbers: sm.bear_early_exit_alarm?.triggered
+        ? `${sm.bear_early_exit_alarm.trigger_tf} ${sm.bear_early_exit_alarm.protect_side === 'PROTECT_SWING_LONG' ? 'Dump' : 'Buy'}-Shock @ ${usd(sm.bear_early_exit_alarm.trigger_close_usd)} (SpotΔ ${signed(sm.bear_early_exit_alarm.spot_delta_btc, 0, ' BTC')} [${signed(sm.bear_early_exit_alarm.spot_delta_z, 2, 'σ')}]) · Lapis 1 ${usd(sm.bear_early_exit_alarm.lapis1_retrace_usd)} · Lapis 2 ${usd(sm.bear_early_exit_alarm.lapis2_retrace_usd)}`
+        : sm.sniper_macro_long?.triggered
+          ? `Sniper ${sm.sniper_macro_long.trigger_tf} @ ${usd(sm.sniper_macro_long.entry_usd)} · SL ${usd(sm.sniper_macro_long.stop_loss_usd)} · Lapis 1 ${usd(sm.sniper_macro_long.lapis1_usd)} · Lapis 2 ${usd(sm.sniper_macro_long.lapis2_usd)}`
+          : sm.early_1h_bear_trap?.triggered
+            ? `1H Reclaim ${usd(sm.early_1h_bear_trap.entry_1h_usd)} > lantai ${usd(sm.early_1h_bear_trap.broken_support_usd)} · SL ${usd(sm.early_1h_bear_trap.stop_loss_usd)} · Lapis 1 ${usd(sm.early_1h_bear_trap.lapis1_peak1_usd)}`
+            : sm.intra_4h_st_shield?.active
+              ? `4H ST ${usd(sm.intra_4h_st_shield.st4_line_usd)} tertusuk ke ${usd(sm.intra_4h_st_shield.probe_price_usd)} (-${num(sm.intra_4h_st_shield.pierce_pct, 2)}%) sblm 4H tutup`
+              : (sm.latest_2h_st_line_usd ? `2H ST ${sm.latest_2h_st_dir || '–'} ${usd(sm.latest_2h_st_line_usd)} · SpotΔ 30m ${signed(sm.spot_delta_30m_z, 2, 'σ')} · 1H ${signed(sm.spot_delta_1h_z, 2, 'σ')}` : '–'),
+      action: sm.bear_early_exit_alarm?.triggered
+        ? `Alarm Dini Bear (${num(sm.bear_early_exit_alarm.historical_beat_4h_pct, 1)}% mengalahkan 4H, OOS PF ${num(sm.bear_early_exit_alarm.oos_pf, 2)}): segera kunci mayoritas profit ${sm.bear_early_exit_alarm.protect_side === 'PROTECT_SWING_LONG' ? 'Swing Long' : 'Swing Short'}!`
+        : sm.sniper_macro_long?.triggered
+          ? `Sniper ${sm.sniper_macro_long.trigger_tf} Macro Swing Long aktif (2H WR 61,3% PF 3,43 / OOS PF 3,70) — masuk ~0,85% lebih murah & cepat dr 8H!`
+          : sm.early_1h_bear_trap?.triggered
+            ? 'Deteksi dini 1H Bear-Trap (+1–3 jam lebih cepat dr 4H, WR 75% PF 2,62) — tutup semua Short bawah!'
+            : sm.intra_4h_st_shield?.active
+              ? 'DILARANG kejar breakdown Short dari 15m/1H (36,2% batal sblm 4H tutup & 49,4% mental +2% dulu; OOS PF 0,79 rugi) — wajib tunggu 4H Close!'
+              : 'Aturan Hukum #18: 2H/1H untuk Sniper Macro Long, 1H untuk Bear-Trap dini, 4H wajib untuk Breakdown Short, & 30m/1H/2H untuk Early-Exit Bear (15m murni ditolak untuk Swing).',
+    },
   ];
 }
 
@@ -311,7 +336,7 @@ function tacticalRadarsSection() {
   const rad = radarsModel(), mic = microModel();
   if (!rad) {
     return [h('div', { class: 'row' }, card({
-      title: 'Radar taktis jeroan & mikrostruktur (v1.27)',
+      title: 'Radar taktis jeroan & mikrostruktur (v1.28)',
       sub: 'Keluaran btc_ltf_alert.mjs pada snapshot server',
       body: [empty('Menunggu data radar taktis dari snapshot server…')],
     }))];
@@ -320,6 +345,7 @@ function tacticalRadarsSection() {
   return [
     h('div', { class: 'row' }, spotVsPerpOiCard(r, m, liveMs), orderbookWallsCard(r, liveMs)),
     h('div', { class: 'row' }, swing8hCard(r), washoutSpotCard(r, m)),
+    h('div', { class: 'row' }, swingMicroscopeCard(r)),
     h('div', { class: 'row' }, trapMatrixCard(r, rad.at_utc)),
   ];
 }
@@ -488,6 +514,71 @@ function washoutSpotCard(r, m) {
   });
 }
 
+function swingMicroscopeCard(r) {
+  const sm = r.swing_microscope || {};
+  const meta = L.swingMicroscopeMeta(sm.tier);
+  const sn = sm.sniper_macro_long || {};
+  const eb = sm.early_1h_bear_trap || {};
+  const sh = sm.intra_4h_st_shield || {};
+  const ex = sm.bear_early_exit_alarm || {};
+
+  const rows = [
+    [
+      '1. Sniper Macro Swing Long (2H Juara #1 · 1H #2)',
+      chip(sn.triggered ? 'good' : sn.active ? 'info' : 'neutral', sn.triggered ? `AKTIF (${sn.trigger_tf})` : sn.tier === 'BLOCKED_US_COINBASE_DUMPING' ? 'Ditahan Coinbase AS' : sn.active ? 'Siaga zona diskon' : 'Belum di zona diskon', { strong: false }),
+      sn.triggered
+        ? `Entry ${usd(sn.entry_usd)} · SL ${usd(sn.stop_loss_usd)} · Lapis 1 ${usd(sn.lapis1_usd)} · Lapis 2 ${usd(sn.lapis2_usd)}`
+        : (sn.low_dd_21d_pct != null ? `Diskon 21h ${pct(sn.low_dd_21d_pct, 1)} · posisi kotak ${num(sn.pos_21d_pct, 0)}%` : 'Menunggu koreksi ≥ −10,5% & kapitulasi 5H'),
+      '2H (WR 61,3%, PF 3,43, OOS PF 3,70) masuk ~0,85% lebih murah dr 8H & memangkas drawdown 15m (−29,9% → −12,6%).',
+    ],
+    [
+      '2. Deteksi Dini 1H Bear-Trap Reclaim (+1–3j < 4H)',
+      chip(eb.triggered ? 'good' : eb.active ? 'warning' : 'neutral', eb.triggered ? 'RECLAIM 1H AKTIF' : eb.tier === 'BLOCKED_HOLLOW_1H_NO_SPOT' ? 'Kosong tanpa Spot' : 'Tenang', { strong: false }),
+      eb.triggered
+        ? `Lantai ${usd(eb.broken_support_usd)} → 1H ${usd(eb.entry_1h_usd)} (SpotΔ +${num(eb.spot_delta_1h_btc)} BTC) · SL ${usd(eb.stop_loss_usd)} · Lapis 1 ${usd(eb.lapis1_peak1_usd)}`
+        : 'Menunggu lantai 4H patah dangkal lalu direbut Close 1H + SpotΔ > 0',
+      '1H Close (WR 75,0%, PF 2,62, OOS PF 1,74) memberi sinyal tutup Short bawah 1–3 jam sebelum 4H tutup.',
+    ],
+    [
+      '3. Perisai Anti-Noise 15m/1H di Garis 4H Supertrend',
+      chip(sh.active ? 'warning' : 'good', sh.active ? 'AWAS FAKEOUT!' : 'Aman (patuh 4H Close)', { strong: false }),
+      sh.active
+        ? `4H ST ${usd(sh.st4_line_usd)} tertusuk ke ${usd(sh.probe_price_usd)} (-${num(sh.pierce_pct, 2)}%)${sh.mins_to_4h_close != null ? ` · sisa ${num(sh.mins_to_4h_close)} mnt ke 4H tutup` : ''}`
+        : 'Tidak ada tusukan intra-4H di bawah garis 4H Supertrend UP',
+      'DILARANG Short tembusan 15m/1H (36,2% batal sblm 4H tutup & 49,4% mental +2% dulu; Short 15m OOS PF 0,79 rugi)!',
+    ],
+    [
+      '4. Alarm Bahaya Dini 30m / 1H / 2H (Early-Exit Bear)',
+      chip(ex.triggered ? 'critical' : ex.tier === 'BULL_REGIME_HOLD_4H_ST' ? 'info' : 'neutral', ex.triggered ? `BAHAYA (${ex.trigger_tf})` : ex.tier === 'BULL_REGIME_HOLD_4H_ST' ? 'OFF (Musim Naik)' : 'Siaga kawal profit', { strong: false }),
+      ex.triggered
+        ? `${ex.reason_label} @ ${usd(ex.trigger_close_usd)} · retrace Lapis 1 ${usd(ex.lapis1_retrace_usd)} → Lapis 2 ${usd(ex.lapis2_retrace_usd)}`
+        : `2H ST ${sm.latest_2h_st_dir || '–'}${sm.latest_2h_st_line_usd ? ` (${usd(sm.latest_2h_st_line_usd)})` : ''} · SpotΔ Z: 30m ${signed(sm.spot_delta_30m_z, 2, 'σ')} / 1H ${signed(sm.spot_delta_1h_z, 2, 'σ')}`,
+      ex.tier === 'BULL_REGIME_HOLD_4H_ST'
+        ? 'Di Bull Market semua early-exit LTF dimatikan agar tren besar tidak terpotong (kawal murni 4H ST).'
+        : 'Di Bear Market: 30m/1H FlowShock (Beat 76,5%–83,3%, OOS PF 9,20–9,77) & 2H ST (Beat 84,2%, OOS PF 39,03); 15m EMA/ST ditolak!',
+    ],
+  ];
+
+  return card({
+    title: 'Mikroskop Swing 30m / 1H / 2H & Perisai Anti-Noise 15m (Hukum #18 · v1.28)',
+    sub: 'Pembagian tugas timeframe tervalidasi 181.152 candle 15m (2022–2026, bersih fee 0,12%): cepat tanpa terjebak noise 15m',
+    aside: chip(meta.tone, meta.label),
+    cls: 'wide',
+    body: [
+      table(
+        [
+          { label: 'Modul mikroskop (Hukum #18)' },
+          { label: 'Status live' },
+          { label: 'Angka & peta 2-lapis' },
+          { label: 'Aturan backtest kausal (ELI15)' },
+        ],
+        rows,
+        { minWidth: 780 }
+      ),
+    ],
+  });
+}
+
 function trapMatrixCard(r, atUtc) {
   const rows = buildTrapMatrixRows(r).map(row => [
     row.name,
@@ -496,8 +587,8 @@ function trapMatrixCard(r, atUtc) {
     row.action,
   ]);
   return card({
-    title: '12 radar jebakan likuidasi, pola pucuk/dasar & sebaran funding (v1.27)',
-    sub: atUtc ? `Dihitung kausal tanpa intip masa depan pada snapshot ${wibDateTime(atUtc)} (${ago(atUtc)})` : '12 radar orderflow tervalidasi IS & OOS (bersih fee 0,12%)',
+    title: '13 radar jebakan likuidasi, pola pucuk/dasar & mikroskop swing (v1.28)',
+    sub: atUtc ? `Dihitung kausal tanpa intip masa depan pada snapshot ${wibDateTime(atUtc)} (${ago(atUtc)})` : '13 radar orderflow tervalidasi IS & OOS (bersih fee 0,12%)',
     cls: 'wide',
     body: [
       table(

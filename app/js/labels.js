@@ -317,6 +317,22 @@ const FAILED_BREAK_TIER = {
 };
 export const failedBreakMeta = tier => FAILED_BREAK_TIER[tier] ?? { label: tidy(tier), tone: 'neutral' };
 
+const SWING_MICROSCOPE_TIER = {
+  DANGER_EXIT_BEAR_SWING_LONG: { label: 'ALARM DINI 30m/1H/2H: Amankan untung Swing Long Bear!', tone: 'critical' },
+  DANGER_EXIT_BEAR_SWING_SHORT: { label: 'ALARM DINI 30m/1H/2H: Amankan untung Swing Short Bear!', tone: 'warning' },
+  CONFIRMED_2H_SNIPER_SWING_LONG: { label: 'Sniper 2H Macro Swing Long AKTIF (WR 61,3% · PF 3,43)', tone: 'good' },
+  CONFIRMED_1H_EARLY_SWING_LONG: { label: 'Sniper Dini 1H Macro Swing Long AKTIF (PF 2,09)', tone: 'good' },
+  CONFIRMED_EARLY_1H_BEAR_TRAP: { label: 'Deteksi Dini 1H Bear-Trap Reclaim (+1–3j < 4H · PF 2,62)', tone: 'good' },
+  INTRA_4H_ST_PIERCE_WAIT_4H_CLOSE: { label: 'Tusukan di bawah 4H ST: tahan! 49,4% mental +2% (tunggu 4H tutup)', tone: 'warning' },
+  WATCH_VALUE_ZONE_WAIT_2H_RECLAIM: { label: 'Zona diskon siap — tunggu Higher-Low 2H + Spot beli', tone: 'info' },
+  BLOCKED_US_COINBASE_DUMPING: { label: 'Sniper LTF ditahan: Coinbase AS masih jualan', tone: 'warning' },
+  BLOCKED_BEAR_NO_MANS_LAND: { label: 'Sniper LTF dikunci: Bear tanggung (> 0,82x 200D EMA)', tone: 'warning' },
+  BLOCKED_HOLLOW_1H_NO_SPOT: { label: 'Reclaim 1H kosong tanpa beli Spot (diblokir)', tone: 'warning' },
+  BULL_REGIME_HOLD_4H_ST: { label: 'Musim Naik: alarm early-exit dimatikan (kawal 4H ST)', tone: 'info' },
+  INACTIVE: { label: 'Tenang / mikroskop siaga di zona HTF', tone: 'neutral' },
+};
+export const swingMicroscopeMeta = tier => SWING_MICROSCOPE_TIER[tier] ?? { label: tidy(tier), tone: 'neutral' };
+
 const DOMINANT_3WAY = {
   STAY_INSIDE_CHOP: 'Bertahan menyamping di dalam rentang',
   BREAK_UP_FAVORED: 'Condong menembus atap atas',
