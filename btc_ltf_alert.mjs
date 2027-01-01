@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================================
-// BTC 1H LTF HOURLY ALERT ENGINE v1.28.0 (Simplified ELI15 Telegram Copy + 31-Trigger Multi-Venue Orderflow & 30m/1H/2H Swing Microscope Suite)
+// BTC 1H LTF HOURLY ALERT ENGINE v1.29.0 (Simplified ELI15 Telegram Copy + 32-Trigger Multi-Venue Orderflow, Swing Microscope & 15m/30m High-Bounce Rocket Suite)
 // (Companion to btc_ltf_engine.mjs v1.3.0 — Event-Driven Zero-Spam Telegram HUD)
 // ============================================================================
 // Monitors closed 1H candles + live microstructure every hour and ONLY emits a
@@ -37,7 +37,7 @@ import { loadLtfFeeds, evaluateLtfEngine } from './btc_ltf_engine.mjs';
 
 dns.setDefaultResultOrder('ipv4first');
 
-export const LTF_ALERT_VERSION = '1.28.0';
+export const LTF_ALERT_VERSION = '1.29.0';
 
 const DEFAULT_WATCH_LEVELS = [
   { price: 40000, id: 'BENTENG_40K',    label: 'Benteng Monster CB ($40,0k)',        wickAlert: true,  side: 'DN' },
@@ -135,7 +135,7 @@ export async function fetchMicrostructure(spotRef) {
     bin4hP1, bin4hP2, bin4hP3, cb1hHist, hlFundHist,
     okxSwapOiHist, bybitOi1h, binPerp1h,
     gateContract, derPerpTick, htxFund, krkTick, binPerpPrem, bybTick,
-    binGlobalLs1h, bybitLs1h, bin30m,
+    binGlobalLs1h, bybitLs1h, bin30m, bin15m,
   ] = await Promise.all([
     safeJson('https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=30'),
     safeJson('https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP'),
@@ -178,6 +178,7 @@ export async function fetchMicrostructure(spotRef) {
     safeJson('https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=48', 4500),
     safeJson('https://api.bybit.com/v5/market/account-ratio?category=linear&symbol=BTCUSDT&period=1h&limit=48', 4500),
     safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=30m&limit=200', 5500),
+    safeJson('https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=320', 5500),
   ]);
   const bin4hMap = new Map();
   for (const pg of [bin4hP3, bin4hP2, bin4hP1]) {
@@ -842,6 +843,14 @@ export async function fetchMicrostructure(spotRef) {
           delta: +(2 * +k[9] - +k[5]).toFixed(0),
         }))
     : [];
+  const closed15mParsed = Array.isArray(bin15m)
+    ? bin15m
+        .filter(k => Array.isArray(k) && nowFetchMs > +k[6])
+        .map(k => ({
+          t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5],
+          delta: +(2 * +k[9] - +k[5]).toFixed(0),
+        }))
+    : [];
   microOut.funding_breadth = summarizeMultiVenueFunding(microOut);
   Object.defineProperty(microOut, 'bin_4h_bars', { value: closed4hParsed, enumerable: false });
   Object.defineProperty(microOut, 'retail_ls_1h_histories', {
@@ -850,6 +859,7 @@ export async function fetchMicrostructure(spotRef) {
   });
   Object.defineProperty(microOut, 'bin_1h_bars', { value: closedBinParsed, enumerable: false });
   Object.defineProperty(microOut, 'bin_30m_bars', { value: closed30mParsed, enumerable: false });
+  Object.defineProperty(microOut, 'bin_15m_bars', { value: closed15mParsed, enumerable: false });
   Object.defineProperty(microOut, 'perp_oi_1h_map', { value: perpOi1hMap, enumerable: false });
   return microOut;
 }
@@ -1713,6 +1723,30 @@ export function evaluateHourlyAlerts({ eng, prev4hEng, micro, state, watchLevels
         forLong
           ? `Setelah reli Bear +${ex.move_from_extreme_pct}% dari dasar ${fmtUsd(ex.ref_extreme_usd)}, mikroskop ${ex.trigger_tf} mendeteksi ${ex.reason_label} di ${fmtUsd(ex.trigger_close_usd)} (SpotΔ ${ex.spot_delta_btc} BTC [${ex.spot_delta_z}σ], CB AS ${fmtSigned(ex.cb_prem_bps, ' bps', 1)}) — kunci mayoritas profit Long sebelum tergerus balik ke Lapis 1 ${fmtUsd(ex.lapis1_retrace_usd)} / Lapis 2 ${fmtUsd(ex.lapis2_retrace_usd)}!`
           : `Setelah penurunan Bear -${ex.move_from_extreme_pct}% dari pucuk ${fmtUsd(ex.ref_extreme_usd)}, mikroskop ${ex.trigger_tf} mendeteksi ${ex.reason_label} di ${fmtUsd(ex.trigger_close_usd)} (SpotΔ +${ex.spot_delta_btc} BTC [+${ex.spot_delta_z}σ], CB AS ${fmtSigned(ex.cb_prem_bps, ' bps', 1)}) — amankan profit Short sebelum pantulan ke Lapis 1 ${fmtUsd(ex.lapis1_retrace_usd)} / Lapis 2 ${fmtUsd(ex.lapis2_retrace_usd)}!`
+      );
+    }
+  }
+
+  // 32. 15m/30m Scale-Invariant High-Bounce Rocket Ignition vs Hollow Dead-Cat Trap-Longs (Pelajaran #19: 181,152 15m Bars 2022–2026 Net 12bps)
+  const bounceRadar = evaluateHighBounceRocketRadar(micro, eng, bars4h);
+  if (bounceRadar.triggered && bounceRadar.tier === 'HIGH_BOUNCE_ROCKET_IGNITION') {
+    const lastHbMs = state.last_fired_ms?.HIGH_BOUNCE_ROCKET_IGNITION ?? 0;
+    if (nowMs - lastHbMs >= 8 * 3600000) {
+      pushAlert(
+        'HIGH_BOUNCE_ROCKET_IGNITION',
+        'CRITICAL',
+        `🚀🔥 ROKET PANTULAN TINGGI ${bounceRadar.trigger_tf} MENYALA (Bensin Short + Api Spot/AS! · Stay-Short PF 0,67 · OOS Long PF 1,30)`,
+        `Dari dasar 12J ${fmtUsd(bounceRadar.low_12h_usd)} (pasca-turun ${bounceRadar.drop_72h_pct}%), harga mantul +${bounceRadar.bounce_from_low_pct}% tembus ${bounceRadar.trigger_tf} EMA20 di ${fmtUsd(bounceRadar.trigger_close_usd)} disertai Spot 3J +${bounceRadar.spot_share_3h_pct}% vol (+${bounceRadar.spot_delta_3h_btc} BTC) & CB AS ${fmtSigned(bounceRadar.cb_prem_bps, ' bps', 1)} • Segera amankan profit Short! • SL Long ${fmtUsd(bounceRadar.stop_loss_usd)} • Lapis 1 (~75%): ${fmtUsd(bounceRadar.lapis1_usd)} • Lapis 2 Domino (~25% Squeeze Tinggi): ${fmtUsd(bounceRadar.lapis2_domino_usd)}`
+      );
+    }
+  } else if (bounceRadar.triggered && bounceRadar.tier === 'HOLLOW_DEAD_CAT_TRAP_LONGS') {
+    const lastDcMs = state.last_fired_ms?.HOLLOW_DEAD_CAT_TRAP_LONGS ?? 0;
+    if (nowMs - lastDcMs >= 8 * 3600000) {
+      pushAlert(
+        'HOLLOW_DEAD_CAT_TRAP_LONGS',
+        'HIGH',
+        `💀🩸 PANTULAN KOSONG DEAD-CAT ${bounceRadar.trigger_tf} — TRAPPED LONGS MASUK TAPI SPOT & AS JUALAN! (OOS Short PF 1,53–2,24)`,
+        `Pantulan +${bounceRadar.bounce_from_low_pct}% dari dasar 12J ${fmtUsd(bounceRadar.low_12h_usd)} berbalik merah di ${fmtUsd(bounceRadar.trigger_close_usd)}: ritel kejar Long utang tapi Spot 3J jualan (${bounceRadar.spot_share_3h_pct}% vol, ${bounceRadar.spot_delta_3h_btc} BTC) & CB AS ${fmtSigned(bounceRadar.cb_prem_bps, ' bps', 1)} (Long Chase OOS PF 0,32–0,49 hancur!) • Aman tahan Short • SL atas ${fmtUsd(bounceRadar.stop_loss_usd)} • Lapis 1: ${fmtUsd(bounceRadar.lapis1_usd)} • Lapis 2 Domino: ${fmtUsd(bounceRadar.lapis2_domino_usd)}`
       );
     }
   }
@@ -3066,6 +3100,11 @@ function summarizeEventsPlain(alerts, top = null) {
   }
 
   // 3. Radar Jebakan Trader Nyangkut, Penularan Funding & Serapan Spot
+  if (keys.has('HIGH_BOUNCE_ROCKET_IGNITION')) {
+    sentences.push('Bensin shorters telat di dasar baru saja disulut oleh belanja uang tunai (Spot) dan masuknya pembeli Coinbase AS — dalam sejarah (181.152 bar 15m, Stay-Short PF 0,67 hancur), harga siap meledak memantul tinggi!');
+  } else if (keys.has('HOLLOW_DEAD_CAT_TRAP_LONGS')) {
+    sentences.push('Pantulan awal di tren turun barusan berbalik merah: ritel FOMO beli pakai utang di atas, TAPI paus Spot dan investor Amerika justru jualan — pantulan kosong (Dead-Cat) siap dibilas turun lagi!');
+  }
   if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
     sentences.push('Banyak trader yang telat pasang taruhan turun (Short) di harga bawah dan sekarang terjebak rugi — rawan ditarik naik cepat buat menyapu mereka.');
   }
@@ -3231,6 +3270,10 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
     badge = '🚀 DORONGAN NAIK KUAT BTC';
   } else if (keys.has('BEAR_TRAP_FAILED_BREAKDOWN_SQUEEZE')) {
     badge = '🚨🪤 BREAKDOWN 4H GAGAL (BEAR-TRAP) — TUTUP SHORT, SAPU ATAS!';
+  } else if (keys.has('HIGH_BOUNCE_ROCKET_IGNITION')) {
+    badge = '🚀🔥 BENSIN SHORT + API TUNAI MENYALA — AWAS PANTULAN TINGGI!';
+  } else if (keys.has('HOLLOW_DEAD_CAT_TRAP_LONGS')) {
+    badge = '💀🩸 PANTULAN KOSONG DEAD-CAT — TRAPPED LONGS SIAP DIBILAS!';
   } else if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
     badge = '🚨🔥 SHORT KEPENUHAN + AMERIKA BELI — TUTUP SHORT!';
   } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
@@ -3347,6 +3390,10 @@ export function interpretAlertNarrative({ eng, micro, alerts, wash, shortWash = 
   let action = '';
   if (keys.has('BEAR_TRAP_FAILED_BREAKDOWN_SQUEEZE')) {
     action = `<b>WAJIB TUTUP SEMUA POSISI SHORT BAWAH SEKARANG!</b> Penembusan lantai 4 jam terbukti gagal (Bear-Trap) dan sudah direbut naik oleh pembeli Spot (menahan Short di kondisi ini hancur: PF 0,15 / Bear WR 0%). Jangan tertipu diskon Coinbase AS — shorters yang terjebak di lantai bakal memicu roket sapu naik ke <b>Lapis 1 (pucuk 7 hari, WR 77,8% · PF 4,45)</b> hingga <b>Lapis 2 Domino (atap range 25 hari, 87,5% lanjut tersapu bila jaraknya rapat ≤ +2,5%)</b>!`;
+  } else if (keys.has('HIGH_BOUNCE_ROCKET_IGNITION')) {
+    action = `<b>SEGERA AMANKAN / KUNCI UNTUNG POSISI SHORT SEKARANG!</b> Bensin shorters telat di dasar baru saja disulut oleh belanja uang tunai (Spot) dan masuknya pembeli Coinbase AS (Hukum #19: ngotot tahan Short hancur dengan PF 0,67). Harga berpeluang memantul tinggi menuju <b>Lapis 1 (~75% bensin saat ini)</b> hingga <b>Lapis 2 Domino (~25% squeeze tinggi)</b>!`;
+  } else if (keys.has('HOLLOW_DEAD_CAT_TRAP_LONGS')) {
+    action = `<b>DILARANG KEJAR BELI (LONG) — AMAN TAHAN POSISI SHORT!</b> Pantulan ini terbukti cuma pantulan kosong (Dead-Cat): ritel FOMO beli pakai utang, tapi paus Spot dan investor Amerika justru jualan (Long Chase OOS PF 0,32–0,49 hancur, lanjut Short OOS PF 1,53–2,24).`;
   } else if (keys.has('BROAD_FUNDING_CONTAGION_SQUEEZE')) {
     action = `<b>Kalau pegang posisi turun (Short), segera tutup/amankan untung sekarang!</b> Mayoritas bursa sudah kepenuhan orang pasang Short dan Amerika barusan masuk beli — peluang harga memantul naik sangat kuat.`;
   } else if (keys.has('TRAPPED_LATE_SHORTS_AT_LOWS')) {
@@ -6307,8 +6354,370 @@ export function evaluateSwingMicroscope(micro, eng = null, bars4h = null) {
   };
 }
 
-export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null, rangePurge = null, shortCap = null, failedBrk = null, microScope = null) {
+// ============================================================================
+// PELAJARAN #19 — 15m/30m HIGH-BOUNCE ROCKET IGNITION vs HOLLOW DEAD-CAT RADAR
+// (181,152 15m Bars 2022–2026 Causal Walk-Forward, Net 12 bps:
+//  - HIGH_BOUNCE_ROCKET_IGNITION: 15m Stay-Short PF 0.67 [OOS 0.63], Long OOS PF 1.30;
+//    30m Stay-Short PF 0.69 [OOS 0.62], Long OOS PF 1.30; 1H Dislocation OOS PF 1.84.
+//  - HOLLOW_DEAD_CAT_TRAP_LONGS: Long Chase OOS PF 0.32–0.49; Short OOS PF 1.53–2.24.
+//  - Bridges early Trapped Late-Shorts [Pelajaran #10] & Trapped Late-Longs [Pelajaran #11])
+// ============================================================================
+export function evaluateHighBounceRocketRadar(micro, eng = null, bars4h = null) {
+  const raw4h = (Array.isArray(micro?.bin_4h_bars) && micro.bin_4h_bars.length >= (Array.isArray(bars4h) ? bars4h.length : 0))
+    ? micro.bin_4h_bars
+    : (Array.isArray(bars4h) ? bars4h : []);
+  const raw1h = Array.isArray(micro?.bin_1h_bars) ? micro.bin_1h_bars : [];
+  const raw30m = Array.isArray(micro?.bin_30m_bars) ? micro.bin_30m_bars : [];
+  const raw15m = Array.isArray(micro?.bin_15m_bars) ? micro.bin_15m_bars : [];
+
+  const n4 = raw4h.length, n1 = raw1h.length, n30 = raw30m.length, n15 = raw15m.length;
+  const trappedShorts = evaluateTrappedLateShorts(micro, eng, bars4h);
+  const trappedLongs = evaluateTrappedLateLongs(micro, eng, bars4h);
+
+  const calcTfStat = (arr, winBase) => {
+    if (!Array.isArray(arr) || arr.length < 5) return null;
+    const cArr = arr.map(x => +x.c);
+    const e20 = ema(cArr, 20);
+    const idx = arr.length - 1;
+    const cur = arr[idx];
+    const calcZAt = (k) => {
+      const w = Math.min(k, winBase * 3);
+      if (w < Math.min(6, winBase)) return 0;
+      let sD = 0, sD2 = 0;
+      for (let j = k - w; j < k; j++) {
+        const d = +(arr[j].delta ?? 0);
+        sD += d; sD2 += d * d;
+      }
+      const mD = sD / w;
+      const stdD = Math.sqrt(Math.max(1, sD2 / w - mD * mD));
+      return (+(arr[k].delta ?? 0) - mD) / stdD;
+    };
+    return {
+      cur,
+      prev1: idx >= 1 ? arr[idx - 1] : null,
+      ema20: e20[idx],
+      sdZ: +calcZAt(idx).toFixed(2),
+      prevSdZ: idx >= 1 ? +calcZAt(idx - 1).toFixed(2) : 0,
+    };
+  };
+
+  const st30 = calcTfStat(raw30m, 48);
+  const st15 = calcTfStat(raw15m, 96);
+
+  let ema20_4h = null, ema50_4h = null, ema1200_4h = null;
+  if (n4 >= 20) {
+    const c4 = raw4h.map(x => +x.c);
+    ema20_4h = ema(c4, 20)[n4 - 1];
+    if (n4 >= 50) ema50_4h = ema(c4, 50)[n4 - 1];
+    if (n4 >= 300) ema1200_4h = ema(c4, 1200)[n4 - 1];
+  }
+
+  const refClose = (n15 > 0 ? +raw15m[n15 - 1].c : null)
+    ?? (n30 > 0 ? +raw30m[n30 - 1].c : null)
+    ?? (n1 > 0 ? +raw1h[n1 - 1].c : null)
+    ?? micro?.live_spot_usd
+    ?? eng?.price_usd
+    ?? (n4 > 0 ? +raw4h[n4 - 1].c : null);
+
+  if (!refClose || !isFinite(refClose)) {
+    return { active: false, triggered: false, tier: 'INACTIVE' };
+  }
+
+  const bearFromEng = Boolean(micro?.is_bear_regime)
+    || eng?.htf_4h_anchor?.regime_4h === 'BEAR'
+    || eng?.htf_4h_anchor?.supertrend_dir === 'DOWN';
+  const last4c = n4 > 0 ? +raw4h[n4 - 1].c : refClose;
+  const bearFrom4h = (ema1200_4h != null && last4c < ema1200_4h)
+    || (ema50_4h != null && ema20_4h != null && last4c < ema50_4h && last4c < ema20_4h)
+    || (ema20_4h != null && refClose < ema20_4h * 0.99);
+  const inDowntrend = micro?.is_bull_regime === true ? false : Boolean(bearFromEng || bearFrom4h);
+
+  // Compute 72H high, 12H low, 12H high, 6H bounce high, and prior 2–14D floor
+  let hi72 = -Infinity, hi12 = -Infinity, lo12 = Infinity, hi6 = -Infinity, priorFloor2to14d = Infinity;
+  for (const b of raw4h.slice(-18)) if (+b.h > hi72) hi72 = +b.h;
+  for (const b of raw1h.slice(-72)) if (+b.h > hi72) hi72 = +b.h;
+  for (const b of raw30m.slice(-144)) if (+b.h > hi72) hi72 = +b.h;
+  for (const b of raw15m.slice(-288)) if (+b.h > hi72) hi72 = +b.h;
+
+  if (n15 >= 8) {
+    for (const b of raw15m.slice(-48)) {
+      if (+b.l < lo12) lo12 = +b.l;
+      if (+b.h > hi12) hi12 = +b.h;
+    }
+    for (const b of raw15m.slice(-24)) if (+b.h > hi6) hi6 = +b.h;
+  }
+  if (n30 >= 4) {
+    for (const b of raw30m.slice(-24)) {
+      if (+b.l < lo12) lo12 = +b.l;
+      if (+b.h > hi12) hi12 = +b.h;
+    }
+    for (const b of raw30m.slice(-12)) if (+b.h > hi6) hi6 = +b.h;
+  }
+  if (!isFinite(lo12) && n1 >= 2) {
+    for (const b of raw1h.slice(-12)) {
+      if (+b.l < lo12) lo12 = +b.l;
+      if (+b.h > hi12) hi12 = +b.h;
+    }
+    for (const b of raw1h.slice(-6)) if (+b.h > hi6) hi6 = +b.h;
+  }
+  if (!isFinite(lo12) && n4 >= 1) {
+    for (const b of raw4h.slice(-3)) {
+      if (+b.l < lo12) lo12 = +b.l;
+      if (+b.h > hi12) hi12 = +b.h;
+    }
+    hi6 = hi12;
+  }
+  if (!isFinite(hi6)) hi6 = Math.max(refClose, isFinite(lo12) ? lo12 : refClose);
+  if (!isFinite(hi72) || hi72 <= 0) hi72 = Math.max(hi12, refClose);
+  if (n4 >= 15) {
+    for (let j = Math.max(0, n4 - 84); j <= n4 - 12; j++) {
+      if (+raw4h[j].l < priorFloor2to14d) priorFloor2to14d = +raw4h[j].l;
+    }
+  }
+
+  // 3H scale-invariant Spot flow (Pelajaran #19: SpotΔ 3H / Vol 3H)
+  let spotDelta3h = 0, vol3h = 0;
+  if (n15 >= 12) {
+    for (const b of raw15m.slice(-12)) { spotDelta3h += +(b.delta ?? 0); vol3h += +(b.v ?? 0); }
+  } else if (n30 >= 6) {
+    for (const b of raw30m.slice(-6)) { spotDelta3h += +(b.delta ?? 0); vol3h += +(b.v ?? 0); }
+  } else if (n1 >= 3) {
+    for (const b of raw1h.slice(-3)) { spotDelta3h += +(b.delta ?? 0); vol3h += +(b.v ?? 0); }
+  }
+  const spotDelta3hBtc = Math.round(spotDelta3h);
+  const spotShare3hPct = vol3h > 0 ? +((spotDelta3h / vol3h) * 100).toFixed(2) : 0;
+
+  const zCandidatesUp = [st30?.sdZ, st30?.prevSdZ, st15?.sdZ, st15?.prevSdZ].filter(x => x != null && isFinite(x));
+  const maxSpotZ = zCandidatesUp.length ? Math.max(...zCandidatesUp) : 0;
+  const minSpotZ = zCandidatesUp.length ? Math.min(...zCandidatesUp) : 0;
+
+  const cbPrem = micro?.cb_prem_bps ?? micro?.cb_prem_closed_1h_bps ?? null;
+  const cbImp24 = micro?.cb_prem_improve24h_bps ?? 0;
+  const hlPremBps = micro?.hl_prem_bps ?? null;
+  const funds = [
+    micro?.deribit_funding_8h_pct,
+    micro?.okx_funding_8h_pct,
+    micro?.binance_funding_8h_pct,
+    micro?.bybit_funding_8h_pct,
+    micro?.hl_funding_8h_pct,
+    micro?.funding_breadth?.median_funding_8h_pct,
+    micro?.funding_breadth?.median_pct,
+  ].filter(v => typeof v === 'number' && isFinite(v));
+  const minFund = funds.length ? Math.min(...funds) : null;
+  const maxFund = funds.length ? Math.max(...funds) : null;
+
+  const drop72Pct = (isFinite(lo12) && hi72 > 0) ? +(((lo12 / hi72) - 1) * 100).toFixed(2) : 0;
+  const drop12Pct = (isFinite(lo12) && hi12 > 0) ? +(((lo12 / hi12) - 1) * 100).toFixed(2) : 0;
+  const bounceFromLowPct = (isFinite(lo12) && lo12 > 0) ? +(((refClose / lo12) - 1) * 100).toFixed(2) : 0;
+  const maxBounce6hPct = (isFinite(lo12) && lo12 > 0) ? +(((hi6 / lo12) - 1) * 100).toFixed(2) : 0;
+  const dist4hEma20Pct = (ema20_4h && ema20_4h > 0) ? +(((refClose / ema20_4h) - 1) * 100).toFixed(2) : 0;
+
+  // 3 Fuels + 1 Cash Igniter (Pelajaran #19 Section 2 & 3)
+  const fuel1LateShorts = Boolean(trappedShorts?.active)
+    || (minFund != null && minFund <= 0.0015)
+    || (hlPremBps != null && hlPremBps <= -2.5);
+  const fuel2DislocationFlush = (drop12Pct <= -4.5)
+    || (ema20_4h != null && (((lo12 / ema20_4h) - 1) * 100) <= -4.5)
+    || (micro?.okx_oi_24h_chg_pct != null && micro.okx_oi_24h_chg_pct <= -2.5);
+  const fuel3FloorSpring = isFinite(priorFloor2to14d) && isFinite(lo12) && lo12 < priorFloor2to14d && refClose > priorFloor2to14d;
+  const fuelCount = [fuel1LateShorts, fuel2DislocationFlush, fuel3FloorSpring].filter(Boolean).length;
+
+  const cashIgniterUp = (spotShare3hPct >= 6.0 || maxSpotZ >= 1.5)
+    && (cbPrem != null && (cbPrem >= 0.0 || (cbPrem >= -2.5 && cbImp24 >= 3.5)));
+
+  const hit30Up = Boolean(st30 && +st30.cur.c > +st30.cur.o && +st30.cur.c > st30.ema20 && +(st30.cur.delta ?? 0) > 0);
+  const hit15Up = Boolean(st15 && +st15.cur.c > +st15.cur.o && +st15.cur.c > st15.ema20 && +(st15.cur.delta ?? 0) > 0);
+
+  const inRocketWindow = inDowntrend
+    && drop72Pct <= -4.0
+    && refClose < hi72 * 0.99
+    && (
+      (bounceFromLowPct >= 1.5 && bounceFromLowPct <= 3.8)
+      || (dist4hEma20Pct <= -3.5 && bounceFromLowPct >= 1.0 && bounceFromLowPct <= 3.8)
+    );
+
+  if (inRocketWindow && (hit30Up || hit15Up) && cashIgniterUp && (fuel1LateShorts || fuelCount >= 2)) {
+    const trigTf = hit30Up ? '30m' : '15m';
+    const trigBar = hit30Up ? st30.cur : st15.cur;
+    const trigEma = Math.round(hit30Up ? st30.ema20 : st15.ema20);
+    const slUsd = Math.round(lo12 * 0.996);
+    const baseL1 = (ema20_4h && ema20_4h > +trigBar.c * 1.015) ? ema20_4h : (lo12 * 1.055);
+    const lapis1Usd = Math.round(Math.max(+trigBar.c * 1.028, Math.min(hi72 * 0.995, baseL1)));
+    const lapis2Usd = Math.round(Math.max(lapis1Usd * 1.022, Math.min(hi72 * 1.005, lo12 * 1.082)));
+    return {
+      active: true,
+      triggered: true,
+      tier: 'HIGH_BOUNCE_ROCKET_IGNITION',
+      trigger_tf: trigTf,
+      short_action: 'PROTECT_SHORT_LOCK_PROFIT_OR_TIGHTEN_SL',
+      trigger_close_usd: Math.round(+trigBar.c),
+      ema20_trigger_usd: trigEma,
+      low_12h_usd: Math.round(lo12),
+      high_72h_usd: Math.round(hi72),
+      drop_72h_pct: drop72Pct,
+      bounce_from_low_pct: bounceFromLowPct,
+      spot_delta_3h_btc: spotDelta3hBtc,
+      spot_share_3h_pct: spotShare3hPct,
+      max_spot_z: maxSpotZ,
+      cb_prem_bps: cbPrem,
+      cb_improve_24h_bps: cbImp24,
+      min_funding_8h_pct: minFund,
+      fuel_count: fuelCount,
+      fuels: {
+        late_shorts: fuel1LateShorts,
+        dislocation_flush: fuel2DislocationFlush,
+        floor_spring: fuel3FloorSpring,
+      },
+      trapped_shorts_active: Boolean(trappedShorts?.active),
+      stop_loss_usd: slUsd,
+      lapis1_usd: lapis1Usd,
+      lapis2_domino_usd: lapis2Usd,
+    };
+  }
+
+  // Hollow Dead-Cat Bounce / Trap-Longs (Pelajaran #19 Section 3B-2)
+  const hit30Dn = Boolean(st30 && +st30.cur.c < +st30.cur.o && +(st30.cur.delta ?? 0) < 0);
+  const hit15Dn = Boolean(st15 && +st15.cur.c < +st15.cur.o && +(st15.cur.delta ?? 0) < 0);
+  const spotSelling3h = spotShare3hPct <= -4.0 || minSpotZ <= -1.3;
+  const usSelling = cbPrem != null && cbPrem <= -3.0 && cbImp24 <= 1.0;
+  const longsCrowded = Boolean(trappedLongs?.active) || (maxFund != null && maxFund >= 0.0030);
+  const inDeadCatWindow = inDowntrend
+    && drop72Pct <= -4.0
+    && refClose < hi72 * 0.99
+    && maxBounce6hPct >= 1.5
+    && maxBounce6hPct <= 4.5
+    && bounceFromLowPct >= 0.8
+    && bounceFromLowPct <= 3.8;
+
+  if (inDeadCatWindow && (hit30Dn || hit15Dn) && spotSelling3h && usSelling && longsCrowded) {
+    const trigTf = hit30Dn ? '30m' : '15m';
+    const trigBar = hit30Dn ? st30.cur : st15.cur;
+    const slUsd = Math.round(hi6 * 1.004);
+    const lapis1Usd = Math.round(lo12 * 0.998);
+    const lapis2Usd = Math.round(lo12 * 0.972);
+    return {
+      active: true,
+      triggered: true,
+      tier: 'HOLLOW_DEAD_CAT_TRAP_LONGS',
+      trigger_tf: trigTf,
+      short_action: 'HOLD_SHORT_DEAD_CAT_CONFIRMED',
+      trigger_close_usd: Math.round(+trigBar.c),
+      low_12h_usd: Math.round(lo12),
+      high_72h_usd: Math.round(hi72),
+      bounce_peak_6h_usd: Math.round(hi6),
+      drop_72h_pct: drop72Pct,
+      bounce_from_low_pct: bounceFromLowPct,
+      spot_delta_3h_btc: spotDelta3hBtc,
+      spot_share_3h_pct: spotShare3hPct,
+      cb_prem_bps: cbPrem,
+      max_funding_8h_pct: maxFund,
+      trapped_longs_active: Boolean(trappedLongs?.active),
+      stop_loss_usd: slUsd,
+      lapis1_usd: lapis1Usd,
+      lapis2_domino_usd: lapis2Usd,
+    };
+  }
+
+  // Early Fuel-Building Watch States (Bridging 15m Live Trapped Shorts / Trapped Longs / Mid-Bounce Window)
+  if (trappedShorts?.active) {
+    const l1 = trappedShorts.immediate_liq_pocket_usd ?? Math.round(refClose * 1.02);
+    const l2 = trappedShorts.collateral_cascade_pocket_usd ?? Math.round(l1 * 1.022);
+    return {
+      active: true,
+      triggered: false,
+      tier: 'TRAPPED_SHORTS_FUEL_BUILDING',
+      trigger_tf: null,
+      short_action: trappedShorts.triggered ? 'EXIT_SHORT_AT_BREAKEVEN' : 'TIGHTEN_SHORT_SL_WATCH_SPOT_IGNITION',
+      low_12h_usd: isFinite(lo12) ? Math.round(lo12) : trappedShorts.trough_low_usd,
+      bounce_from_low_pct: bounceFromLowPct,
+      spot_delta_3h_btc: spotDelta3hBtc,
+      spot_share_3h_pct: spotShare3hPct,
+      cb_prem_bps: cbPrem,
+      trapped_short_vwap_usd: trappedShorts.trapped_short_vwap_usd,
+      oi_spike_pct: trappedShorts.oi_spike_14h_pct,
+      hrs_underwater: trappedShorts.hrs_above_vwap,
+      cash_igniter_ready: cashIgniterUp,
+      lapis1_usd: l1,
+      lapis2_domino_usd: l2,
+    };
+  }
+
+  if (trappedLongs?.active && trappedLongs.tier !== 'BULL_SPOT_SUPPORTED_NO_SHORT') {
+    const l1 = trappedLongs.immediate_liq_pocket_usd ?? Math.round(refClose * 0.98);
+    const l2 = trappedLongs.collateral_cascade_pocket_usd ?? Math.round(l1 * 0.978);
+    return {
+      active: true,
+      triggered: false,
+      tier: 'TRAPPED_LONGS_FUEL_BUILDING',
+      trigger_tf: null,
+      short_action: 'HOLD_SHORT_TRAPPED_LONGS_ABOVE',
+      low_12h_usd: isFinite(lo12) ? Math.round(lo12) : null,
+      bounce_from_low_pct: bounceFromLowPct,
+      spot_delta_3h_btc: spotDelta3hBtc,
+      spot_share_3h_pct: spotShare3hPct,
+      cb_prem_bps: cbPrem,
+      trapped_long_vwap_usd: trappedLongs.trapped_long_vwap_usd,
+      oi_spike_pct: trappedLongs.oi_spike_pct,
+      hrs_underwater: trappedLongs.hrs_below_vwap,
+      lapis1_usd: l1,
+      lapis2_domino_usd: l2,
+    };
+  }
+
+  if (inDowntrend && drop72Pct <= -4.0 && refClose < hi72 * 0.99 && bounceFromLowPct >= 1.2 && bounceFromLowPct <= 3.8) {
+    const l1 = Math.round(Math.max(refClose * 1.025, lo12 * 1.055));
+    const l2 = Math.round(Math.max(l1 * 1.02, Math.min(hi72, lo12 * 1.082)));
+    return {
+      active: true,
+      triggered: false,
+      tier: 'WATCH_BOUNCE_WINDOW_WAIT_CASH_IGNITION',
+      trigger_tf: null,
+      short_action: 'MONITOR_SPOT_AND_COINBASE_IGNITION',
+      low_12h_usd: Math.round(lo12),
+      high_72h_usd: Math.round(hi72),
+      drop_72h_pct: drop72Pct,
+      bounce_from_low_pct: bounceFromLowPct,
+      spot_delta_3h_btc: spotDelta3hBtc,
+      spot_share_3h_pct: spotShare3hPct,
+      cb_prem_bps: cbPrem,
+      fuel_count: fuelCount,
+      cash_igniter_ready: cashIgniterUp,
+      lapis1_usd: l1,
+      lapis2_domino_usd: l2,
+    };
+  }
+
+  return {
+    active: false,
+    triggered: false,
+    tier: 'INACTIVE',
+    low_12h_usd: isFinite(lo12) ? Math.round(lo12) : null,
+    drop_72h_pct: drop72Pct,
+    bounce_from_low_pct: bounceFromLowPct,
+    spot_delta_3h_btc: spotDelta3hBtc,
+    spot_share_3h_pct: spotShare3hPct,
+    cb_prem_bps: cbPrem,
+    fuel_count: fuelCount,
+  };
+}
+
+export function formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy = null, srGuard = null, expPin = null, trappedShorts = null, trappedLongs = null, fundBreadth = null, mTopRoll = null, rangePurge = null, shortCap = null, failedBrk = null, microScope = null, bounceRadar = null) {
   const out = [];
+  if (bounceRadar?.triggered) {
+    if (bounceRadar.tier === 'HIGH_BOUNCE_ROCKET_IGNITION') {
+      out.push(
+        `<b>🚀🔥 Alarm Pantulan Tinggi ${escHtml(bounceRadar.trigger_tf)} — Bensin Short + Api Tunai Menyala! (Hukum #19 · Stay-Short PF 0,67):</b>`,
+        `• Dari dasar 12 jam <b>${fmtUsd(bounceRadar.low_12h_usd)}</b>, harga memantul <b>+${bounceRadar.bounce_from_low_pct}%</b> menembus <b>${escHtml(bounceRadar.trigger_tf)} EMA20</b> di <b>${fmtUsd(bounceRadar.trigger_close_usd)}</b> disertai <b>belanja Spot 3J +${bounceRadar.spot_share_3h_pct}% vol (+${bounceRadar.spot_delta_3h_btc} BTC)</b> &amp; <b>Coinbase AS ${fmtSigned(bounceRadar.cb_prem_bps, ' bps', 1)}</b>!`,
+        `• <b>Tindakan &amp; Peta 2-Lapis (SL Long: ${fmtUsd(bounceRadar.stop_loss_usd)}):</b> Segera amankan/kunci profit Short! <b>Lapis 1 (~75% Bensin Saat Ini): ${fmtUsd(bounceRadar.lapis1_usd)}</b> • <b>Lapis 2 Domino (~25% Squeeze Tinggi): ${fmtUsd(bounceRadar.lapis2_domino_usd)}</b>.`
+      );
+    } else if (bounceRadar.tier === 'HOLLOW_DEAD_CAT_TRAP_LONGS') {
+      out.push(
+        `<b>💀🩸 Pantulan Kosong Dead-Cat ${escHtml(bounceRadar.trigger_tf)} — Trapped Longs Masuk tapi Spot &amp; AS Jualan! (OOS Short PF 1,53–2,24):</b>`,
+        `• Pantulan <b>+${bounceRadar.bounce_from_low_pct}%</b> dari dasar <b>${fmtUsd(bounceRadar.low_12h_usd)}</b> berbalik merah di <b>${fmtUsd(bounceRadar.trigger_close_usd)}</b>: ritel FOMO beli utang tapi <b>Spot 3J jualan (${bounceRadar.spot_share_3h_pct}% vol)</b> &amp; <b>Coinbase AS ${fmtSigned(bounceRadar.cb_prem_bps, ' bps', 1)}</b> (Long Chase OOS PF 0,32–0,49 hancur).`,
+        `• <b>Peta Bilasan Turun 2-Lapis (SL: ${fmtUsd(bounceRadar.stop_loss_usd)}):</b> Aman tahan Short menuju <b>Lapis 1: ${fmtUsd(bounceRadar.lapis1_usd)}</b> • <b>Lapis 2 Domino: ${fmtUsd(bounceRadar.lapis2_domino_usd)}</b>.`
+      );
+    }
+  }
   if (microScope?.active) {
     if (microScope.bear_early_exit_alarm?.triggered) {
       const ex = microScope.bear_early_exit_alarm;
@@ -6596,6 +7005,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
   const shortCap = evaluateRetailShortCapitulation(micro);
   const failedBrk = evaluateFailedBreakdownSqueeze(micro, eng, bars4h);
   const microScope = evaluateSwingMicroscope(micro, eng, bars4h);
+  const bounceRadar = evaluateHighBounceRocketRadar(micro, eng, bars4h);
   const nar = interpretAlertNarrative({ eng, micro, alerts, wash, shortWash, bottom, top });
 
   const header = isManualForce && alerts.length === 0
@@ -6621,7 +7031,7 @@ export function buildTelegramHtml({ eng, micro, alerts, isManualForce = false, b
 
   const swingRadarLines = formatSwingRadarTelegramLines(bottom);
   const bartRadarLines = formatBearBartTelegramLines(bartWatch);
-  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll, rangePurge, shortCap, failedBrk, microScope);
+  const liqMicroLines = formatLiquidityMicroRadarLines(woFake, w2Sweep, spotBuy, srGuard, expPin, trappedShorts, trappedLongs, fundBreadth, mTopRoll, rangePurge, shortCap, failedBrk, microScope, bounceRadar);
 
   const lines = [
     header,
@@ -7071,6 +7481,7 @@ if (isMain) {
   const retailShortCapitulation = evaluateRetailShortCapitulation(micro);
   const failedBreakdownSqueeze = evaluateFailedBreakdownSqueeze(micro, eng, feeds.bars4h);
   const swingMicroscope = evaluateSwingMicroscope(micro, eng, feeds.bars4h);
+  const highBounceRocketRadar = evaluateHighBounceRocketRadar(micro, eng, feeds.bars4h);
   const supportResistance = computeSupportResistance({ eng, micro });
 
   // Persist updated cooldown state (skip if --dry-run)
@@ -7138,6 +7549,7 @@ if (isMain) {
     bear_range_high_purge: bearRangeHighPurge,
     failed_breakdown_squeeze: failedBreakdownSqueeze,
     swing_microscope: swingMicroscope,
+    high_bounce_rocket_radar: highBounceRocketRadar,
     h1_st: { dir: eng.ltf_1h_hud.supertrend_10_3_dir, line: eng.ltf_1h_hud.supertrend_line_usd, flipped: eng.ltf_1h_hud.supertrend_flipped_this_bar },
     h4_st: { dir: eng.htf_4h_anchor.supertrend_dir, line: eng.htf_4h_anchor.supertrend_line_usd, e1b: eng.htf_4h_anchor.e1b_long_only_status, e1b_changed: eng.htf_4h_anchor.e1b_changed },
     ltf_engine_signals: {

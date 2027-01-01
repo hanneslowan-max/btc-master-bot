@@ -333,6 +333,16 @@ const SWING_MICROSCOPE_TIER = {
 };
 export const swingMicroscopeMeta = tier => SWING_MICROSCOPE_TIER[tier] ?? { label: tidy(tier), tone: 'neutral' };
 
+const HIGH_BOUNCE_ROCKET_TIER = {
+  HIGH_BOUNCE_ROCKET_IGNITION: { label: 'ROKET PANTULAN TINGGI AKTIF (Bensin Short + Api Tunai!)', tone: 'critical' },
+  HOLLOW_DEAD_CAT_TRAP_LONGS: { label: 'PANTULAN KOSONG DEAD-CAT (Trapped Longs · Aman Tahan Short)', tone: 'good' },
+  TRAPPED_SHORTS_FUEL_BUILDING: { label: 'Siaga: Trapped Short menumpuk di bawah (awas pantulan!)', tone: 'warning' },
+  TRAPPED_LONGS_FUEL_BUILDING: { label: 'Siaga: Trapped Long nyangkut di atas (rawan dibilas)', tone: 'info' },
+  WATCH_BOUNCE_WINDOW_WAIT_CASH_IGNITION: { label: 'Pantulan awal +1,5%..+3,8% (cek api Spot & Coinbase AS)', tone: 'warning' },
+  INACTIVE: { label: 'Belum ada bensin pantulan tinggi / jebakan baru', tone: 'neutral' },
+};
+export const highBounceRocketMeta = tier => HIGH_BOUNCE_ROCKET_TIER[tier] ?? { label: tidy(tier), tone: 'neutral' };
+
 const DOMINANT_3WAY = {
   STAY_INSIDE_CHOP: 'Bertahan menyamping di dalam rentang',
   BREAK_UP_FAVORED: 'Condong menembus atap atas',

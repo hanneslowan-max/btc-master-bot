@@ -10,7 +10,7 @@ export function viewRingkasan() {
   const htf = htfModel(), ltf = ltfModel(), scalp = scalpModel(), radars = radarsModel(), micro = microModel();
   return [
     h('div', { class: 'page-head' }, h('h1', null, 'Ringkasan pasar BTC'),
-      h('p', { class: 'sub' }, 'Harga bergerak langsung. Jeroan (Coinbase, SpotΔ vs PerpΔ, ΔOI & tembok orderbook) diperbarui otomatis tiap 2 menit, Scalp tiap 15m, LTF tiap 30m, & snapshot 17 radar penuh tiap jam.')),
+      h('p', { class: 'sub' }, 'Harga bergerak langsung. Jeroan (Coinbase, SpotΔ vs PerpΔ, ΔOI & tembok orderbook) diperbarui otomatis tiap 2 menit, Scalp tiap 15m, LTF tiap 30m, & snapshot 20 radar penuh tiap jam.')),
     h('div', { class: 'row' }, heroCard(ltf)),
     h('div', { class: 'row' }, htfVerdict(htf), ltfVerdict(ltf), scalpVerdict(scalp)),
     h('div', { class: 'row' }, jeroanRadarCard(radars, micro), cycleBottomSummaryCard(htf, micro)),
@@ -133,12 +133,12 @@ function scalpVerdict(scalp) {
   });
 }
 
-// High-signal summary of the 19 microstructure, trap & swing-microscope radars from btc_ltf_alert.mjs (v1.28).
+// High-signal summary of the 20 microstructure, trap, swing-microscope & high-bounce radars from btc_ltf_alert.mjs (v1.29).
 function jeroanRadarCard(radars, micro) {
   if (!radars && !micro) {
     return card({
-      title: 'Radar jeroan & jebakan pasar (v1.28)',
-      sub: 'Arus investor AS, sebaran funding 9 bursa, trader nyangkut, & mikroskop swing 30m/1H/2H',
+      title: 'Radar jeroan & jebakan pasar (v1.29)',
+      sub: 'Arus investor AS, sebaran funding 9 bursa, trader nyangkut, mikroskop swing & roket pantulan 15m/30m',
       cls: 'wide',
       body: [empty('Data radar jeroan mikrostruktur sedang dimuat dari snapshot server…')],
     });
@@ -148,14 +148,20 @@ function jeroanRadarCard(radars, micro) {
   const srg = r.short_reload_guard || {}, ts = r.trapped_late_shorts || {}, tl = r.trapped_late_longs || {};
   const mt = r.bear_m_top_rollover || {}, bw = r.bear_pump_bart_watch || {}, wo = r.weekly_open_fakeout || {};
   const rp = r.bear_range_high_purge || {}, sc = r.retail_short_capitulation || {};
-  const fbs = r.failed_breakdown_squeeze || {}, sm = r.swing_microscope || {};
+  const fbs = r.failed_breakdown_squeeze || {}, sm = r.swing_microscope || {}, hbr = r.high_bounce_rocket_radar || {};
   const w2 = r.intra_range_w2_sweep || {}, sbr = r.spot_buying_return || {};
   const lw = r.long_washout || {}, sw = r.short_washout || {}, sr = r.support_resistance || {};
   const bt = r.bottoming_process || {};
 
   let badge = ['info', 'Pantau tenang'];
   let headline = 'Belum ada jebakan likuidasi ekstrem di jam terakhir. Pantau arus investor Amerika (Coinbase) dan sebaran funding sebelum buka posisi.';
-  if (sm.bear_early_exit_alarm?.triggered) {
+  if (hbr.triggered && hbr.tier === 'HIGH_BOUNCE_ROCKET_IGNITION') {
+    badge = ['critical', `Roket Pantulan ${hbr.trigger_tf}!`];
+    headline = `Bensin Short + Api Tunai menyala (${hbr.trigger_tf} > EMA20, Spot 3j +${num(hbr.spot_share_3h_pct, 1)}% vol, CB ${signed(hbr.cb_prem_bps, 1, ' bps')}) — amankan profit Short! Lapis 1 ${usd(hbr.lapis1_usd)} · Lapis 2 Domino ${usd(hbr.lapis2_domino_usd)}.`;
+  } else if (hbr.triggered && hbr.tier === 'HOLLOW_DEAD_CAT_TRAP_LONGS') {
+    badge = ['good', `Dead-Cat ${hbr.trigger_tf} (Tahan Short)`];
+    headline = `Pantulan +${num(hbr.bounce_from_low_pct, 1)}% dari ${usd(hbr.low_12h_usd)} berbalik merah: Trapped Longs masuk tapi Spot 3j (${signed(hbr.spot_share_3h_pct, 1, '% vol')}) & AS (${signed(hbr.cb_prem_bps, 1, ' bps')}) jualan — aman tahan Short ke Lapis 1 ${usd(hbr.lapis1_usd)} / Lapis 2 ${usd(hbr.lapis2_domino_usd)}.`;
+  } else if (sm.bear_early_exit_alarm?.triggered) {
     const ex = sm.bear_early_exit_alarm;
     const forLong = ex.protect_side === 'PROTECT_SWING_LONG';
     badge = ['critical', `Alarm Exit ${ex.trigger_tf}!`];
@@ -228,12 +234,13 @@ function jeroanRadarCard(radars, micro) {
   const fbMeta = L.fundingBreadthMeta(fbTier);
 
   const trapParts = [];
+  if (hbr.triggered) trapParts.push(`${L.highBounceRocketMeta(hbr.tier).label} (Lapis 1 ${usd(hbr.lapis1_usd)} → Lapis 2 ${usd(hbr.lapis2_domino_usd)})`);
   if (sc.active) trapParts.push(`${L.shortCapMeta(sc.stage).label}${sc.venue_summary ? ` (${idText(sc.venue_summary)})` : ''}`);
   if (srg.active) trapParts.push(L.shortReloadMeta(srg.stage).label);
   if (ts.active) trapParts.push(`Shorts nyangkut (VWAP ${usd(ts.trapped_short_vwap_usd)} → sapu ${usd(ts.immediate_liq_pocket_usd)})`);
   if (tl.active) trapParts.push(`Longs nyangkut (VWAP ${usd(tl.trapped_long_vwap_usd)} → bilas ${usd(tl.immediate_liq_pocket_usd)})`);
-  const trapTone = (tl.triggered || sc.capitulated || srg.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE') ? 'critical'
-    : (ts.triggered || sc.active || srg.active || ts.active || tl.active) ? 'warning' : 'good';
+  const trapTone = (hbr.tier === 'HIGH_BOUNCE_ROCKET_IGNITION' || tl.triggered || sc.capitulated || srg.stage === 'POST_SQUEEZE_SHORTS_FLUSHED_FADE') ? 'critical'
+    : (hbr.active || ts.triggered || sc.active || srg.active || ts.active || tl.active) ? 'warning' : 'good';
 
   const structParts = [];
   if (sm.active) structParts.push(L.swingMicroscopeMeta(sm.tier).label);
@@ -267,8 +274,8 @@ function jeroanRadarCard(radars, micro) {
   const liveMs = radars?.live_at_ms || micro?.live_at_ms || null;
   const microBusy = state.microLiveStatus === 'loading';
   const subTxt = liveMs
-    ? `Jeroan langsung tiap 2 mnt (${wibTime(liveMs)})${atStamp ? ` · snapshot 19 radar ${wibDateTime(atStamp)}` : ''}`
-    : (atStamp ? `Snapshot mikrostruktur ${wibDateTime(atStamp)} (${ago(atStamp)})` : '19 radar orderflow kausal 30m / 1H / 2H / 4H / 8H / 12H');
+    ? `Jeroan langsung tiap 2 mnt (${wibTime(liveMs)})${atStamp ? ` · snapshot 20 radar ${wibDateTime(atStamp)}` : ''}`
+    : (atStamp ? `Snapshot mikrostruktur ${wibDateTime(atStamp)} (${ago(atStamp)})` : '20 radar orderflow kausal 15m / 30m / 1H / 2H / 4H / 8H / 12H');
 
   const spotLiveVal = fl.spot_delta_live_1h_btc ?? m.binance_spot_delta_live_1h_btc;
   const oiParts = [];
@@ -286,7 +293,7 @@ function jeroanRadarCard(radars, micro) {
   }
 
   return card({
-    title: 'Radar jeroan & jebakan pasar (v1.28)',
+    title: 'Radar jeroan & jebakan pasar (v1.29)',
     sub: subTxt,
     aside: chip(badge[0], badge[1]),
     cls: 'wide',
@@ -340,7 +347,7 @@ function jeroanRadarCard(radars, micro) {
           onClick: () => document.dispatchEvent(new CustomEvent('app:refresh-micro')),
         }, microBusy ? 'Memperbarui jeroan…' : 'Perbarui jeroan sekarang'),
         h('a', { class: 'more', href: '#/derivatif' }, 'Tabel L/S Ritel vs Paus 6 bursa'),
-        h('a', { class: 'more', href: '#/ltf' }, 'Tabel tembok BTC & 17 radar di Engine LTF')),
+        h('a', { class: 'more', href: '#/ltf' }, 'Tabel tembok BTC & 20 radar di Engine LTF')),
     ],
   });
 }
@@ -483,6 +490,12 @@ export function collectLevels(htf, ltf, radars = null) {
     }
     if (r.swing_microscope?.intra_4h_st_shield?.active) {
       add('Garis 4H Supertrend · Wajib Tunggu Close 4H (Hukum #18)', r.swing_microscope.intra_4h_st_shield.st4_line_usd, 'RADAR');
+    }
+    if (r.high_bounce_rocket_radar?.triggered) {
+      const hbr = r.high_bounce_rocket_radar;
+      const isUp = hbr.tier === 'HIGH_BOUNCE_ROCKET_IGNITION';
+      add(isUp ? 'Target Lapis 1 Roket Pantulan (Hukum #19)' : 'Target Lapis 1 Bilasan Dead-Cat (Hukum #19)', hbr.lapis1_usd, 'RADAR');
+      add(isUp ? 'Target Lapis 2 Domino Roket Pantulan (Hukum #19)' : 'Target Lapis 2 Domino Dead-Cat (Hukum #19)', hbr.lapis2_domino_usd, 'RADAR');
     }
     if (r.bear_pump_bart_watch?.active) {
       add('Pangkal pra-pump pola Bart', r.bear_pump_bart_watch.origin_low_usd, 'RADAR');

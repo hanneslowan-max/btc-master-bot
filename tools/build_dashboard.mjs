@@ -37,6 +37,7 @@ import {
   evaluateBearRangeHighPurge,
   evaluateBottomingProcess,
   evaluateFailedBreakdownSqueeze,
+  evaluateHighBounceRocketRadar,
   evaluateHourlyAlerts,
   evaluateIntraRangeW2Sweep,
   evaluateLongWashout,
@@ -581,6 +582,7 @@ export function buildLtfRadars({ micro, eng = null, bars4h = null, derivs = null
     retail_short_capitulation: evaluateRetailShortCapitulation(micro),
     failed_breakdown_squeeze: evaluateFailedBreakdownSqueeze(micro, eng, bars4h),
     swing_microscope: evaluateSwingMicroscope(micro, eng, bars4h),
+    high_bounce_rocket_radar: evaluateHighBounceRocketRadar(micro, eng, bars4h),
   };
 }
 

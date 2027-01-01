@@ -42,6 +42,7 @@ import {
   evaluateRetailShortCapitulation,
   evaluateFailedBreakdownSqueeze,
   evaluateSwingMicroscope,
+  evaluateHighBounceRocketRadar,
   parseDeribitMajorExpiry,
   formatBearBartTelegramLines,
   formatSwingRadarTelegramLines,
@@ -2460,12 +2461,12 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
   assert.ok(flowWalls.orderbook_walls.upside_air_pocket?.gap_usd >= 1000, 'celah ruang kosong atas terdeteksi');
 
   const radarsObj = buildLtfRadars({ micro: sampleMicro, eng: ltfOut, bars4h: feeds.bars4h, nowMs: nowDec30 });
-  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar && radarsObj.bear_range_high_purge && radarsObj.retail_short_capitulation && radarsObj.failed_breakdown_squeeze && radarsObj.swing_microscope);
+  assert.ok(radarsObj && radarsObj.support_resistance && radarsObj.bottoming_process && radarsObj.funding_breadth_radar && radarsObj.bear_range_high_purge && radarsObj.retail_short_capitulation && radarsObj.failed_breakdown_squeeze && radarsObj.swing_microscope && radarsObj.high_bounce_rocket_radar);
   const serialized = JSON.stringify(radarsObj);
   assert.ok(!/undefined|NaN/.test(serialized));
 
   const matrixRows = buildTrapMatrixRows(radarsObj);
-  assert.equal(matrixRows.length, 13);
+  assert.equal(matrixRows.length, 14);
   for (const row of matrixRows) {
     assert.ok(row.name && row.status && row.action, row.name);
     assert.ok(!/undefined|NaN/.test(`${row.name} ${row.status} ${row.numbers} ${row.action}`), JSON.stringify(row));
@@ -2569,9 +2570,9 @@ test('Dashboard v1.25 upgrade: buildLtfRadars, Hukum #14 Cycle Bottom Checklist,
     for (const [name, txt] of [['Ringkasan', ringkasTxt], ['HTF', htfTxt], ['LTF', htfTxt && ltfTxt], ['Derivatif', derivTxt], ['Scalp', scalpTxt]]) {
       assert.ok(!/\bundefined\b|\bNaN\b/.test(txt), `${name} mengandung undefined/NaN`);
     }
-    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.28)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
+    assert.ok(ringkasTxt.includes('Radar jeroan & jebakan pasar (v1.29)') && ringkasTxt.includes('Short covering') && ringkasTxt.includes('Ruang kosong bawah'));
     assert.ok(htfTxt.includes('Anatomi dasar siklus bear sejati vs palsu (Hukum #14') && htfTxt.includes('29JAN27'));
-    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('13 radar jebakan likuidasi') && ltfTxt.includes('Mikroskop Swing 30m / 1H / 2H'));
+    assert.ok(ltfTxt.includes('Adu Tunai (Spot) vs Utang (Perp) & Diagnosa OI 1J / 4J') && ltfTxt.includes('Tembok antrean orderbook (Spot) & ruang kosong') && ltfTxt.includes('14 radar jebakan likuidasi') && ltfTxt.includes('Mikroskop Swing 30m / 1H / 2H'));
     assert.ok(derivTxt.includes('Diagnosa kontrak jangka pendek (Jam berjalan · 1 jam · 4 jam · 6 jam)') && derivTxt.includes('Sebaran funding 9 bursa · Split vs Penularan (Hukum #12)') && derivTxt.includes('Active-Band Max Pain'));
     assert.ok(scalpTxt.includes('7/7'));
 
@@ -3156,6 +3157,122 @@ test('LTF Alert v1.28.0 (Triggers #29–#31): evaluateSwingMicroscope — Pelaja
   assert.equal(bearExitShort.bear_early_exit_alarm.protect_side, 'PROTECT_SWING_SHORT');
   assert.equal(bearExitShort.bear_early_exit_alarm.trigger_tf, '1H');
 });
+
+test('LTF Alert v1.29.0 (Trigger #32): evaluateHighBounceRocketRadar — Pelajaran #19 15m/30m High-Bounce Rocket Ignition vs Hollow Dead-Cat Trap-Longs & Mitos #19 Cash-Igniter Guard', () => {
+  const t0 = Date.UTC(2026, 11, 20, 0, 0, 0);
+  const bear4h = Array.from({ length: 64 }, (_, i) => {
+    let o = 50200, h = 50600, l = 49800, c = 50000;
+    if (i >= 46 && i <= 60) {
+      const p = 50100 - ((50100 - 47600) * (i - 46)) / 14;
+      o = p + 180; h = i === 46 ? 50100 : p + 250; l = p - 220; c = p;
+    } else if (i >= 61) {
+      o = 47600; h = 48450; l = 47200; c = 48100;
+    }
+    return { t: t0 + i * H4, o, h, l, c, v: 2400, delta: -60 };
+  });
+
+  const endMs = bear4h[63].t + H4;
+  // Build 48 closed 15m bars (12H) + 24 closed 30m bars (12H): trough at $47,200 (-5.79% from $50,100), bouncing +2.40% to $48,333 > EMA20
+  const rocket15m = Array.from({ length: 48 }, (_, k) => {
+    const t = endMs - (48 - k) * M15;
+    if (k < 24) return { t, o: 47800, h: 47950, l: 47620, c: 47720, v: 300, delta: -15 };
+    if (k === 24) return { t, o: 47700, h: 47740, l: 47200, c: 47310, v: 550, delta: -90 }; // 12H low = $47,200
+    if (k >= 25 && k <= 35) return { t, o: 47400, h: 47680, l: 47340, c: 47580, v: 310, delta: 8 };
+    // Last 12 x 15m bars (3H): strong Spot cash buying (+9.6% of volume) lifting price above EMA20 to $48,333 (+2.40%)
+    const step = 47600 + ((48333 - 47600) * (k - 35)) / 12;
+    return { t, o: step - 55, h: step + 30, l: step - 70, c: Math.round(step), v: 420, delta: 42 };
+  });
+  const rocket30m = [];
+  for (let i = 0; i < rocket15m.length; i += 2) {
+    const a = rocket15m[i], b = rocket15m[i + 1];
+    rocket30m.push({ t: a.t, o: a.o, h: Math.max(a.h, b.h), l: Math.min(a.l, b.l), c: b.c, v: a.v + b.v, delta: a.delta + b.delta });
+  }
+
+  // 1) Valid High-Bounce Rocket Ignition (Shorters Fuel + 3H Spot >= +6% Vol + Coinbase Green/Recovering + Close > EMA20)
+  const rocketOk = evaluateHighBounceRocketRadar({
+    is_bear_regime: true,
+    live_spot_usd: 48333,
+    cb_prem_bps: 1.4,
+    cb_prem_improve24h_bps: 4.9,
+    deribit_funding_8h_pct: -0.0012,
+    okx_funding_8h_pct: 0.0005,
+    hl_prem_bps: -3.2,
+    bin_4h_bars: bear4h,
+    bin_30m_bars: rocket30m,
+    bin_15m_bars: rocket15m,
+  });
+  assert.equal(rocketOk.triggered, true);
+  assert.equal(rocketOk.tier, 'HIGH_BOUNCE_ROCKET_IGNITION');
+  assert.equal(rocketOk.trigger_tf, '30m');
+  assert.equal(rocketOk.short_action, 'PROTECT_SHORT_LOCK_PROFIT_OR_TIGHTEN_SL');
+  assert.equal(rocketOk.low_12h_usd, 47200);
+  assert.ok(rocketOk.spot_share_3h_pct >= 6.0);
+  assert.ok(rocketOk.stop_loss_usd < 47200);
+  assert.ok(rocketOk.lapis1_usd > 48333 && rocketOk.lapis2_domino_usd > rocketOk.lapis1_usd);
+
+  // 2) Falsification Control (Mitos #19): Same +2.4% green bounce > EMA20 WITHOUT Spot & Coinbase cash ignition MUST NOT trigger!
+  const hollowBounce15m = rocket15m.map((b, k) => (k >= 36 ? { ...b, delta: -6 } : b));
+  const hollowBounce30m = rocket30m.map((b, k) => (k >= 18 ? { ...b, delta: -12 } : b));
+  const noCashIgniter = evaluateHighBounceRocketRadar({
+    is_bear_regime: true,
+    live_spot_usd: 48333,
+    cb_prem_bps: -8.5,
+    cb_prem_improve24h_bps: 0.2,
+    deribit_funding_8h_pct: -0.0012,
+    bin_4h_bars: bear4h,
+    bin_30m_bars: hollowBounce30m,
+    bin_15m_bars: hollowBounce15m,
+  });
+  assert.equal(noCashIgniter.triggered, false);
+  assert.equal(noCashIgniter.tier, 'WATCH_BOUNCE_WINDOW_WAIT_CASH_IGNITION');
+
+  // 3) Valid Hollow Dead-Cat Trap-Longs (Bounce +2.86% -> turns RED at +2.01% w/ 3H Spot <= -4% Vol selling + Coinbase <= -3 bps + Positive Funding >= +0.003%)
+  const deadCat15m = rocket15m.map((b, k) => {
+    if (k >= 36 && k <= 44) return { ...b, h: 48550, c: 48420, o: 48360, v: 400, delta: -28 };
+    if (k >= 45) return { ...b, o: 48380, h: 48410, l: 48110, c: 48150, v: 460, delta: -55 };
+    return b;
+  });
+  const deadCat30m = [];
+  for (let i = 0; i < deadCat15m.length; i += 2) {
+    const a = deadCat15m[i], b = deadCat15m[i + 1];
+    deadCat30m.push({ t: a.t, o: a.o, h: Math.max(a.h, b.h), l: Math.min(a.l, b.l), c: b.c, v: a.v + b.v, delta: a.delta + b.delta });
+  }
+  const deadCatOk = evaluateHighBounceRocketRadar({
+    is_bear_regime: true,
+    live_spot_usd: 48150,
+    cb_prem_bps: -7.4,
+    cb_prem_improve24h_bps: -1.1,
+    okx_funding_8h_pct: 0.0065,
+    binance_funding_8h_pct: 0.0085,
+    bin_4h_bars: bear4h,
+    bin_30m_bars: deadCat30m,
+    bin_15m_bars: deadCat15m,
+  });
+  assert.equal(deadCatOk.triggered, true);
+  assert.equal(deadCatOk.tier, 'HOLLOW_DEAD_CAT_TRAP_LONGS');
+  assert.equal(deadCatOk.short_action, 'HOLD_SHORT_DEAD_CAT_CONFIRMED');
+  assert.ok(deadCatOk.spot_share_3h_pct <= -4.0);
+  assert.ok(deadCatOk.lapis1_usd < 48150 && deadCatOk.lapis2_domino_usd < deadCatOk.lapis1_usd);
+
+  // 4) Bull Regime Guard + Telegram & Dashboard Row #14 2-Lapis rendering
+  const bullGuard = evaluateHighBounceRocketRadar({
+    is_bull_regime: true,
+    live_spot_usd: 48333,
+    cb_prem_bps: 1.4,
+    deribit_funding_8h_pct: -0.0012,
+    bin_4h_bars: bear4h,
+    bin_30m_bars: rocket30m,
+    bin_15m_bars: rocket15m,
+  });
+  assert.equal(bullGuard.triggered, false);
+  assert.equal(bullGuard.tier, 'INACTIVE');
+
+  const tgRocket = formatLiquidityMicroRadarLines(null, null, null, null, null, null, null, null, null, null, null, null, null, rocketOk).join('\n');
+  assert.ok(tgRocket.includes('Alarm Pantulan Tinggi 30m') && tgRocket.includes('Lapis 1') && tgRocket.includes('Lapis 2 Domino'));
+  const row14 = buildTrapMatrixRows({ high_bounce_rocket_radar: rocketOk })[13];
+  assert.ok(row14.name.includes('14.') && row14.status.includes('ROKET PANTULAN TINGGI AKTIF') && !/undefined|NaN/.test(`${row14.numbers} ${row14.action}`));
+});
+
 
 
 
