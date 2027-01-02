@@ -174,11 +174,23 @@ jobs:
           HBR_LAST=$(jq -r '.high_bounce_last_ts // 0' watch_daemon_state.json 2>/dev/null || echo "0")
           HBR_LAST_TIER=$(jq -r '.high_bounce_last_tier // ""' watch_daemon_state.json 2>/dev/null || true)
           MSE_LAST=$(jq -r '.micro_exit_last_ts // 0' watch_daemon_state.json 2>/dev/null || echo "0")
+          EZC_LAST=$(jq -r '.exit_zone_cand_last_ts // 0' watch_daemon_state.json 2>/dev/null || echo "0")
+          EZC_LAST_TIER=$(jq -r '.exit_zone_cand_last_tier // ""' watch_daemon_state.json 2>/dev/null || true)
+
+          FB_NEG=$(jq -r '.microstructure.funding_breadth.neg_count // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          FB_TOT=$(jq -r '.microstructure.funding_breadth.venue_count // 9' <<< "$OUT" 2>/dev/null || echo "9")
+          FB_MED=$(jq -r '.microstructure.funding_breadth.median_pct // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          FB_TIER=$(jq -r '.funding_breadth_radar.tier // "INACTIVE"' <<< "$OUT" 2>/dev/null || echo "INACTIVE")
+          HL_BASIS=$(jq -r '.microstructure.hl_prem_bps // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          HBR_SD3=$(jq -r '.high_bounce_rocket_radar.spot_delta_3h_btc // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          HBR_FUEL=$(jq -r '.high_bounce_rocket_radar.fuel_count // 0' <<< "$OUT" 2>/dev/null || echo "0")
+          PURGE_HI=$(jq -r '.bear_range_high_purge.range_high_usd // 51692' <<< "$OUT" 2>/dev/null || echo "51692")
+          PURGE_LO=$(jq -r '.bear_range_high_purge.crash_low_usd // 40833' <<< "$OUT" 2>/dev/null || echo "40833")
 
           SC_SHOULD=$(jq -r '.should_alert // false' <<< "$SC_OUT" 2>/dev/null || echo "false")
           SC_SIG=$(jq -r '.signal // ""' <<< "$SC_OUT" 2>/dev/null || true)
 
-          echo "$(date -u +%FT%TZ) [1-SHOT PULSE] px=${PX:-?} ltf=${LTF_SHOULD}(${LTF_CNT}) scalp=${SC_SHOULD}(${SC_SIG}) sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} cb=${CB_LIVE}bps srg=${SRG_STAGE} rsc=${RSC_STAGE} tls=${TLS_TIER} tll=${TLL_TIER} hbr=${HBR_TIER} sb_live=${SB_LIVE} bart=${BART_STAGE}(${BART_SCORE}/4)"
+          echo "$(date -u +%FT%TZ) [1-SHOT PULSE] px=${PX:-?} ltf=${LTF_SHOULD}(${LTF_CNT}) scalp=${SC_SHOULD}(${SC_SIG}) sd_live=${SD_LIVE} sd_1h=${SD_CLOSE} sd_3h=${HBR_SD3}(${HBR_SPSH}%) cb=${CB_LIVE}bps(imp24=${CB_IMP24}) fb=${FB_NEG}/${FB_TOT}neg srg=${SRG_STAGE} rsc=${RSC_STAGE} tls=${TLS_TIER} tll=${TLL_TIER} hbr=${HBR_TIER} sb_live=${SB_LIVE} bart=${BART_STAGE}(${BART_SCORE}/4)"
 
           # A) Closed-1H LTF Alert Push (All 32 Triggers or Manual force_notify)
           if [ "$LTF_SHOULD" = "true" ]; then
@@ -301,27 +313,90 @@ jobs:
           🎯 <b>Peta Pembalikan 2-Lapis:</b> <b>Lapis 1: \$${MSE_L1}</b> • <b>Lapis 2 Domino: \$${MSE_L2}</b>"
           fi
 
-          # J) Optional custom watch_levels checkpoints (24h cooldown per level)
-          IFS=',' read -r -a LV <<< "${WATCH_LEVELS:-}"
-          if [ -n "$PX" ] && [ "${#LV[@]}" -gt 0 ]; then
+          # J) Short Harvest Exit-Zone Checkpoints & 15-Minute Early High-Bounce Candidate Watcher (Pelajaran #15 & #19)
+          if [ -n "$PX" ]; then
+            FIB50=$(awk -v hi="${PURGE_HI:-51692}" -v lo="${PURGE_LO:-40833}" 'BEGIN{printf "%.0f", hi - 0.500*(hi-lo)}')
+            FIB618=$(awk -v hi="${PURGE_HI:-51692}" -v lo="${PURGE_LO:-40833}" 'BEGIN{printf "%.0f", hi - 0.618*(hi-lo)}')
+            EXIT_CORRIDOR_TOP=$(awk -v f="${FIB50:-46263}" 'BEGIN{printf "%.0f", (f*1.011 > 46650 ? f*1.011 : 46650)}')
+            BNC_L1=$(awk -v p="$PX" 'BEGIN{printf "%.0f", p*1.045}')
+            BNC_L2=$(awk -v p="$PX" 'BEGIN{printf "%.0f", p*1.078}')
+
+            HAS_SHORT_FUEL="false"
+            if awk -v fn="${FB_NEG:-0}" -v ft="${FB_TOT:-9}" -v bs="${HL_BASIS:-0}" -v fc="${HBR_FUEL:-0}" 'BEGIN{exit !((ft>0 && fn/ft>=0.55) || bs<=-5.0 || fc>=2)}'; then
+              HAS_SHORT_FUEL="true"
+            fi
+            EARLY_CASH_SPARK="false"
+            if [ "$SB_LIVE" = "true" ] || [ "$SB_TRIG" = "true" ] || awk -v sl="${SD_LIVE:-0}" -v s3="${HBR_SPSH:-0}" -v cb="${CB_LIVE:--20}" -v imp="${CB_IMP24:-0}" 'BEGIN{exit !((sl>=75 || s3>=3.0) && (cb>=-3.5 || (cb>=-6.5 && imp>=4.0)))}'; then
+              EARLY_CASH_SPARK="true"
+            fi
+            CONFIRMED_BOUNCE="false"
+            if [ "$HBR_TIER" = "HIGH_BOUNCE_ROCKET_IGNITION" ] || [ "$FB_TIER" = "BROAD_FUNDING_CONTAGION_SQUEEZE" ] || [ "$TLS_TRIG" = "true" ] || { [ "$MSE_TRIG" = "true" ] && [ "$MSE_SIDE" = "PROTECT_SWING_SHORT" ]; }; then
+              CONFIRMED_BOUNCE="true"
+            fi
+
+            if [ "$CONFIRMED_BOUNCE" = "true" ]; then
+              CAND_VERDICT="🚀🔥 <b>ROKET PANTULAN KENCENG SUDAH MENYALA!</b> — Bensin Short + Api Tunai Spot &amp; Coinbase AS sudah aktif. <b>Segera amankan/bungkus profit Short!</b>"
+            elif [ "$HAS_SHORT_FUEL" = "true" ] && [ "$EARLY_CASH_SPARK" = "true" ]; then
+              CAND_VERDICT="🟡⚡ <b>AWAS CALON PANTULAN KENCENG MULAI MUNCUL!</b> — Bensin Short penuh (${FB_NEG}/${FB_TOT} bursa funding minus) DAN pembeli tunai Spot/Coinbase AS mulai masuk menadah. <i>Siap panen profit Short / perketat SL (jangan FOMO balik Long sebelum candle 15m/30m tutup di atas EMA20)!</i>"
+            elif [ "$HAS_SHORT_FUEL" = "true" ]; then
+              CAND_VERDICT="🟠⏳ <b>Bensin Funding Minus Ada (${FB_NEG}/${FB_TOT} bursa), TAPI Api Tunai Masih Mati</b> (Spot 3J: <b>${HBR_SD3} BTC</b>, Coinbase AS: <b>${CB_LIVE} bps</b>). <i>Selama Spot &amp; AS belum beli, 79,3% gagal mantul tinggi — tetap kawal antrean TP Exit sesuai rencana!</i>"
+            else
+              CAND_VERDICT="🔴✅ <b>BELUM ADA CALON PANTULAN KENCENG</b> — Pembeli tunai Spot &amp; Amerika masih jualan, aman kawal turun ke pos Exit berikutnya."
+            fi
+
+            # J-1) Checkpoint Alerts (Default: Approaching Exit 1 $46.500 -> Exit 1 $46.150 -> Exit 2 $45.514 -> Exit 2 Floor $44.950 -> Exit 3 $42.500, plus any custom WATCH_LEVELS)
+            EFFECTIVE_LEVELS="${WATCH_LEVELS:-46500,46150,45514,44950,42500}"
+            IFS=',' read -r -a LV <<< "$EFFECTIVE_LEVELS"
             for raw_l in "${LV[@]}"; do
               l=$(echo "$raw_l" | tr -cd '0-9.')
               [ -z "$l" ] && continue
               LAST_HIT=$(jq -r --arg lv "$l" '.hit_levels[$lv] // 0' watch_daemon_state.json 2>/dev/null || echo "0")
-              if [ $((NOW - LAST_HIT)) -ge 86400 ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<=b)}'; then
+              if [ $((NOW - LAST_HIT)) -ge 64800 ] && awk -v a="$PX" -v b="$l" 'BEGIN{exit !(a<=b)}'; then
                 jq --arg lv "$l" --argjson ts "$NOW" '.hit_levels[$lv] = $ts' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
-                SPOT_STAT="🔴 <b>Pembeli tunai BELUM masuk</b> (orang masih jualan — jangan buru-buru beli dulu, awas masih lanjut turun)"
-                if [ "$SB_LIVE" = "true" ] || [ "$SB_TRIG" = "true" ] || [ "$BART_STAGE" = "ORIGIN_RETEST_ABSORBED" ]; then
-                  SPOT_STAT="🟢 <b>PEMBELI TUNAI MULAI MENADAH MASUK!</b> (mulai menarik buat dipantau beli)"
-                elif awk -v s="${SD_LIVE:-0}" -v c="${CB_LIVE:--20}" 'BEGIN{exit !(s>80 && c>=-7.5)}'; then
-                  SPOT_STAT="🟡 <b>Mulai ada yang menadah sedikit</b> (sabar tunggu tutup jam ini dulu biar yakin)"
-                fi
-                send "📍 <b>Harga BTC Menyentuh Level Pantauanmu (&lt;= \$${l})</b> — Sekarang di <b>\$${PX}</b> ($(wib "$NOW") WIB)
-          • Aliran Beli/Jual Tunai Jam Ini: <b>${SD_LIVE} BTC</b> (jam lalu: ${SD_CLOSE} BTC)
-          • Tanda Tadahan di Lantai: <b>${BART_SCORE}/4 syarat aman</b>
-          • Kesimpulan Saat Ini: ${SPOT_STAT}"
+                ZONE_LBL="Level Pantauan &lt;= \$${l}"
+                [ "$l" = "46500" ] && ZONE_LBL="DEKAT EXIT 1 (\$46.150 – \$46.050, Cicil 45%)"
+                [ "$l" = "46150" ] && ZONE_LBL="MENYENTUH EXIT 1 (\$46.150 — Panen 45% &amp; Geser SL ke \$48.550!)"
+                [ "$l" = "45514" ] && ZONE_LBL="MASUK ZONA EXIT 2 (\$45.514 – \$44.950 — Pusat Pantulan Utama 80%–92%!)"
+                [ "$l" = "44950" ] && ZONE_LBL="DASAR EXIT 2 (0.618 Fib \$44.950 — Total 80% Profit Beres!)"
+                [ "$l" = "42500" ] && ZONE_LBL="ZONA LAPIS 2 EXIT 3 (\$42.500 → \$40.833 — Sisa 20% Runner)"
+                send "📍🎯 <b>POS EXIT SHORT: ${ZONE_LBL}</b>
+          Harga sekarang: <b>\$${PX}</b> ($(wib "$NOW") WIB) • <i>Zona Fib 0.50–0.618: \$${FIB50} – \$${FIB618}</i>
+          • <b>Aliran Tunai Spot:</b> Jam ini <b>${SD_LIVE} BTC</b> • 3 Jam <b>${HBR_SD3} BTC (${HBR_SPSH}% vol)</b>
+          • <b>Institusi AS (Coinbase):</b> <b>${CB_LIVE} bps</b> (perubahan 24J: ${CB_IMP24} bps)
+          • <b>Bensin Shorter:</b> <b>${FB_NEG}/${FB_TOT} bursa funding minus</b> (median ${FB_MED}%, basis ${HL_BASIS} bps)
+          • <b>Cek Calon Pantulan Kenceng:</b> ${CAND_VERDICT}
+          🎯 <b>Peta Pantulan 2-Lapis Jika Memantul dari Area Ini:</b> <b>Lapis 1 (~75%): ~\$${BNC_L1}</b> • <b>Lapis 2 Domino (~25%): ~\$${BNC_L2}</b>"
               fi
             done
+
+            # J-2) Dedicated 15-Minute Early High-Bounce Candidate Push Inside Exit Corridor (even between checkpoints!)
+            if awk -v a="$PX" -v top="$EXIT_CORRIDOR_TOP" 'BEGIN{exit !(a<=top)}'; then
+              EZC_TIER="NONE"
+              if [ "$CONFIRMED_BOUNCE" = "true" ]; then
+                EZC_TIER="CONFIRMED_EXIT_BOUNCE"
+              elif [ "$HAS_SHORT_FUEL" = "true" ] && [ "$EARLY_CASH_SPARK" = "true" ]; then
+                EZC_TIER="CANDIDATE_PRE_IGNITION"
+              fi
+              if [ "$EZC_TIER" != "NONE" ]; then
+                if [ $((NOW - EZC_LAST)) -ge 7200 ] || { [ "$EZC_TIER" = "CONFIRMED_EXIT_BOUNCE" ] && [ "$EZC_LAST_TIER" != "CONFIRMED_EXIT_BOUNCE" ]; }; then
+                  jq --argjson ts "$NOW" --arg tr "$EZC_TIER" '.exit_zone_cand_last_ts = $ts | .exit_zone_cand_last_tier = $tr' watch_daemon_state.json > watch_daemon_state.tmp && mv watch_daemon_state.tmp watch_daemon_state.json
+                  if [ "$EZC_TIER" = "CONFIRMED_EXIT_BOUNCE" ]; then
+                    send "🚨🚀 <b>ALARM ZONA EXIT: PANTULAN KENCENG RESMI MENYALA DI DEKAT TARGET EXIT!</b>
+          Harga sekarang: <b>\$${PX}</b> ($(wib "$NOW") WIB) • <i>Koridor Exit Fib 0.50–0.618: \$${FIB50} – \$${FIB618}</i>
+          • <b>Bensin Short + Api Tunai Aktif:</b> ${FB_NEG}/${FB_TOT} bursa funding minus + Spot 3J <b>${HBR_SD3} BTC (${HBR_SPSH}% vol, live ${SD_LIVE} BTC)</b> + Coinbase AS <b>${CB_LIVE} bps</b>!
+          👉 <b>Tindakan Short:</b> <b>SEGERA KUNCI / AMANKAN PROFIT SHORT</b> (jangan biarkan profit tergerus pantulan keras!).
+          🎯 <b>Peta Target Pantulan 2-Lapis:</b> <b>Lapis 1 (~75%): ~\$${BNC_L1}</b> • <b>Lapis 2 Domino (~25%): ~\$${BNC_L2}</b>"
+                  else
+                    send "⚠️⚡ <b>SIAGA ZONA EXIT: CALON-CALON PANTULAN KENCENG MULAI MUNCUL!</b>
+          Harga sekarang: <b>\$${PX}</b> ($(wib "$NOW") WIB) • <i>Sudah di koridor Exit (\$${FIB50} – \$${FIB618})</i>
+          • <b>1. Bensin Shorter Siap:</b> <b>${FB_NEG}/${FB_TOT} bursa funding minus</b> (basis ${HL_BASIS} bps).
+          • <b>2. Calon Api Tunai Mulai Masuk:</b> Spot jam ini <b>+${SD_LIVE} BTC</b> (3J: ${HBR_SD3} BTC / ${HBR_SPSH}% vol) &amp; Coinbase AS membaik ke <b>${CB_LIVE} bps</b>!
+          👉 <b>Tindakan:</b> Siap amankan profit Short di Exit 1 / Exit 2 &amp; perketat Stop-Loss profit! <i>(Catatan: Jika ingin balik Long, wajib sabar tunggu candle 15m/30m tutup resmi di atas garis EMA20 agar tidak tertipu pantulan palsu).</i>
+          🎯 <b>Peta Potensi Pantulan 2-Lapis:</b> <b>Lapis 1 (~75%): ~\$${BNC_L1}</b> • <b>Lapis 2 Domino (~25%): ~\$${BNC_L2}</b>"
+                  fi
+                fi
+              fi
+            fi
           fi
 
           # Step summary for easy inspection in GitHub Actions UI
@@ -329,7 +404,7 @@ jobs:
             echo "## BTC Unified 1-Shot Pulse (LTF v$(jq -r '.version // "1.29.0"' <<< "$OUT"))"
             echo "- **Live / Closed 1H:** \$$PX / \$$(jq -r '.closed_1h_usd // "?"' <<< "$OUT")"
             echo "- **1H Alerts:** ${LTF_CNT} (\`should_alert=${LTF_SHOULD}\`) | **15m Scalp:** \`${SC_SIG}\` (\`should_alert=${SC_SHOULD}\`)"
-            echo "- **Micro:** SpotΔ Live \`${SD_LIVE} BTC\` (1H \`${SD_CLOSE} BTC\`) | CB Prem \`${CB_LIVE} bps\` | TrappedS \`${TLS_TIER}\` | TrappedL \`${TLL_TIER}\` | HighBounce \`${HBR_TIER}\` | Short-Kapok \`${RSC_STAGE}\`"
+            echo "- **Micro:** SpotΔ Live \`${SD_LIVE} BTC\` (1H \`${SD_CLOSE} BTC\`, 3H \`${HBR_SD3} BTC / ${HBR_SPSH}%\`) | CB Prem \`${CB_LIVE} bps\` | Funding \`${FB_NEG}/${FB_TOT} neg\` | TrappedS \`${TLS_TIER}\` | TrappedL \`${TLL_TIER}\` | HighBounce \`${HBR_TIER}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save unified anti-duplicate state
